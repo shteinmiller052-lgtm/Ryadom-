@@ -1,0 +1,100 @@
+name: ryadom
+
+networks:
+  inner:
+    ipam:
+      config:
+        - subnet: 172.29.77.0/24
+
+volumes:
+  postgres:
+  synapse:
+  gate:
+  caddy:
+
+x-common: &common
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options: { max-size: "10m", max-file: "3" }
+
+services:
+  postgres:
+    <<: *common
+    image: postgres:17-alpine
+    networks: [inner]
+    environment:
+      POSTGRES_USER: synapse
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: synapse
+      POSTGRES_INITDB_ARGS: "--encoding=UTF8 --locale=C"
+    volumes: [ "postgres:/var/lib/postgresql/data" ]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U synapse"]
+      interval: 5s
+      retries: 20
+
+  synapse:
+    <<: *common
+    image: matrixdotorg/synapse:v1.167.1
+    networks: [inner]
+    depends_on:
+      postgres: { condition: service_healthy }
+    volumes:
+      - synapse:/data
+      - ./generated/homeserver.yaml:/config/homeserver.yaml:ro
+      - ./synapse/log.config:/config/log.config:ro
+    environment:
+      SYNAPSE_CONFIG_PATH: /config/homeserver.yaml
+
+  gate:
+    <<: *common
+    build: ./gate
+    networks: [inner]
+    depends_on:
+      synapse: { condition: service_healthy }
+    env_file: [ .env ]
+    volumes:
+      - gate:/data
+      - ./secrets:/secrets:ro
+
+  caddy:
+    <<: *common
+    image: caddy:2-alpine
+    networks: [inner]
+    depends_on: [gate]
+    ports: [ "80:80" ]
+    environment:
+      DOMAIN: ${DOMAIN}
+      CADDY_GLOBAL: ${CADDY_GLOBAL:-}
+    volumes:
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./caddy/site:/srv:ro
+      - ./caddy/extra:/etc/caddy/extra:ro
+      - caddy:/data
+
+  # Делит порт 443: turn.<домен> уходит в coturn, всё остальное в Caddy.
+  haproxy:
+    <<: *common
+    image: haproxy:3.2-alpine
+    networks: [inner]
+    depends_on: [caddy]
+    ports: [ "443:8443" ]
+    extra_hosts: [ "host.docker.internal:host-gateway" ]
+    environment:
+      DOMAIN: ${DOMAIN}
+    volumes: [ "./haproxy/haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro" ]
+
+  coturn:
+    <<: *common
+    image: coturn/coturn:4.19.2
+    network_mode: host
+    user: "0"
+    entrypoint: ["/bin/sh", "/start.sh"]
+    environment:
+      DOMAIN: ${DOMAIN}
+      TURN_SECRET: ${TURN_SECRET}
+      PUBLIC_IP: ${PUBLIC_IP}
+    volumes:
+      - ./coturn/start.sh:/start.sh:ro
+      - caddy:/caddy:ro

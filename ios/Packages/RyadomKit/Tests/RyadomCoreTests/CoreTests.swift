@@ -1,0 +1,106 @@
+import Foundation
+import XCTest
+@testable import RyadomCore
+
+final class CoreTests: XCTestCase {
+    let token = String(repeating: "a2", count: 16)
+
+    func testInviteLinks() {
+        let web = InviteLink("  https://chat.example.ru/i#t=\(token)\n")
+        XCTAssertEqual(web?.server.absoluteString, "https://chat.example.ru")
+        XCTAssertEqual(web?.token, token)
+        XCTAssertEqual(web?.deepLink.flatMap { InviteLink($0.absoluteString) }, web)
+        for bad in ["http://chat.example.ru/i#t=\(token)", "https://chat.example.ru/x#t=\(token)", "https://chat.example.ru/i#t=short",
+                    "ryadom://invite?s=evil.com/x&t=\(token)", "ryadom://invite?s=a@evil.com&t=\(token)", "привет", ""] {
+            XCTAssertNil(InviteLink(bad), bad)
+        }
+    }
+
+    func testPairingCodeDependsOnKeyAndClaim() {
+        let a = DeviceKey().publicKey, b = DeviceKey().publicKey
+        XCTAssertEqual(PairingCode.make(claimID: "x", publicKey: a), PairingCode.make(claimID: "x", publicKey: a))
+        XCTAssertNotEqual(PairingCode.make(claimID: "x", publicKey: a) + PairingCode.make(claimID: "z", publicKey: a),
+                          PairingCode.make(claimID: "x", publicKey: b) + PairingCode.make(claimID: "z", publicKey: b))
+        XCTAssertEqual(PairingCode.make(claimID: "x", publicKey: a).count, 7)
+    }
+
+    func testBirthday() throws {
+        XCTAssertEqual(Birthday("02-29")?.text, "02-29")
+        XCTAssertEqual(Birthday("1960-03-08")?.year, 1960)
+        for bad in ["1961-02-29", "13-01", "", "a-b", "1-2-3-4"] { XCTAssertNil(Birthday(bad), bad) }
+        let member = try JSONDecoder().decode(Member.self, from: Data(#"{"userId":"u","displayName":"n","role":"member","birthday":""}"#.utf8))
+        XCTAssertNil(member.birthday)
+    }
+
+    func testSignalRoundTrip() throws {
+        let bodies: [CallSignal.Body] = [.offer(sdp: "v=0", video: true, restart: false), .answer(sdp: "v=1"),
+                                         .candidates([.init(sdp: "c", line: 0, mid: "0")]), .hangup]
+        for body in bodies {
+            let s = CallSignal(callID: "id", device: "D", sentAt: Date(timeIntervalSince1970: 1_700_000_000), body: body)
+            XCTAssertEqual(try JSONDecoder().decode(CallSignal.self, from: JSONEncoder().encode(s)), s)
+        }
+        XCTAssertThrowsError(try JSONDecoder().decode(CallSignal.self, from: Data(#"{"v":2,"call":"x","device":"d","ts":1,"type":"hangup"}"#.utf8)))
+    }
+
+    // MARK: Звонок
+
+    let good = SignalSender(userID: "@b", deviceID: "B1", isTrusted: true)
+    func signal(_ body: CallSignal.Body, device: String = "B1", call: String = "c") -> CallSignal { .init(callID: call, device: device, body: body) }
+    func machine(_ d: CallMachine.Direction) -> CallMachine { .init(callID: "c", peer: "@b", ownDevice: "A1", direction: d) }
+    func record(_ s: CallRecord.State, by: String? = nil) -> CallRecord { .init(id: "c", from: "@b", to: "@a", video: false, state: s, answeredBy: by) }
+    let candidate = CallSignal.Candidate(sdp: "c", line: 0, mid: "0")
+
+    func testOutgoingHappyPathAndReconnect() {
+        var m = machine(.outgoing)
+        XCTAssertEqual(m.handle(.signal(signal(.candidates([candidate])), good)), [])
+        XCTAssertEqual(m.handle(.signal(signal(.answer(sdp: "s")), good)), [.applyAnswer(sdp: "s"), .addCandidates([candidate])])
+        XCTAssertEqual(m.handle(.mediaConnected), [.cancelReconnectTimer, .connected])
+        XCTAssertEqual(m.handle(.mediaDisconnected), [.startReconnectTimer, .restartICE])
+        XCTAssertEqual(m.handle(.signal(signal(.answer(sdp: "s2")), good)), [.applyAnswer(sdp: "s2")])
+        XCTAssertEqual(m.handle(.mediaConnected), [.cancelReconnectTimer, .connected])
+        XCTAssertEqual(m.handle(.signal(signal(.hangup), good)), [.cancelReconnectTimer, .finish(.remote)])
+        XCTAssertEqual(m.handle(.userEnded), [])
+    }
+
+    func testIncomingAnswerBeforeAndAfterOffer() {
+        var m = machine(.incoming)
+        XCTAssertEqual(m.handle(.userAnswered), [.claimAnswer])
+        XCTAssertEqual(m.handle(.signal(signal(.offer(sdp: "o", video: false, restart: false)), good)), [.applyOffer(sdp: "o")])
+        var n = machine(.incoming)
+        XCTAssertEqual(n.handle(.signal(signal(.offer(sdp: "o", video: false, restart: false)), good)), [])
+        XCTAssertEqual(n.handle(.signal(signal(.candidates([candidate])), good)), [])
+        XCTAssertEqual(n.handle(.userAnswered), [.claimAnswer, .applyOffer(sdp: "o"), .addCandidates([candidate])])
+        XCTAssertEqual(n.handle(.signal(signal(.offer(sdp: "o2", video: false, restart: true)), good)), [.applyOffer(sdp: "o2")])
+    }
+
+    func testImpostorsAreIgnored() {
+        let bad = [SignalSender(userID: "@b", deviceID: "B1", isTrusted: false), SignalSender(userID: "@evil", deviceID: "B1", isTrusted: true),
+                   SignalSender(userID: "@b", deviceID: "OTHER", isTrusted: true)]
+        for sender in bad {
+            var m = machine(.outgoing)
+            XCTAssertEqual(m.handle(.signal(signal(.answer(sdp: "x")), sender)), [])
+            XCTAssertEqual(m.phase, .ringing)
+        }
+        var m = machine(.outgoing)
+        _ = m.handle(.signal(signal(.answer(sdp: "x")), good))
+        let second = SignalSender(userID: "@b", deviceID: "B2", isTrusted: true)
+        XCTAssertEqual(m.handle(.signal(signal(.hangup, device: "B2"), second)), [])
+        XCTAssertEqual(m.handle(.signal(signal(.answer(sdp: "y"), device: "B2"), second)), [])
+    }
+
+    func testCancelDeclineElsewhere() {
+        var m = machine(.incoming)
+        XCTAssertEqual(m.handle(.server(record(.missed))).last, .finish(.missed))
+        m = machine(.incoming)
+        XCTAssertEqual(m.handle(.server(record(.answered, by: "A2"))).last, .finish(.elsewhere))
+        m = machine(.incoming)
+        _ = m.handle(.userAnswered)
+        XCTAssertEqual(m.handle(.server(record(.answered, by: "A1"))), [])
+        m = machine(.incoming)
+        XCTAssertEqual(m.handle(.userEnded), [.sendHangup, .reportServer(.decline), .cancelReconnectTimer, .finish(.local)])
+        m = machine(.outgoing)
+        XCTAssertEqual(m.handle(.server(record(.declined))).last, .finish(.declined))
+        m = machine(.outgoing)
+        XCTAssertEqual(m.handle(.reconnectTimeout), [])
+    }
+}

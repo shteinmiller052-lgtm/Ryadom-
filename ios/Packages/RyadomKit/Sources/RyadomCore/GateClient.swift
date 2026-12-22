@@ -1,0 +1,233 @@
+import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+
+public struct GateError: Error, Decodable, LocalizedError, Equatable, Sendable {
+    public let code: String
+    public let message: String
+    public var errorDescription: String? { message }
+    public init(code: String, message: String) {
+        self.code = code
+        self.message = message
+    }
+}
+
+public struct ClaimResult: Codable, Sendable {
+    public let claimId, displayName, familyName, status: String
+}
+
+public struct Credentials: Codable, Sendable {
+    public let homeserver, userId, password, displayName, role: String
+    public let newDevice: Bool
+}
+
+public struct Member: Codable, Identifiable, Hashable, Sendable {
+    public let userId, displayName, role: String
+    public let birthday: Birthday?
+    public var id: String { userId }
+    public var isAdmin: Bool { role == "admin" }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        userId = try c.decode(String.self, forKey: .userId)
+        displayName = try c.decode(String.self, forKey: .displayName)
+        role = try c.decode(String.self, forKey: .role)
+        birthday = (try c.decodeIfPresent(String.self, forKey: .birthday)).flatMap { Birthday($0) } // пустая строка: даты нет
+    }
+}
+
+public struct Me: Codable, Sendable {
+    public let userId, displayName, role, deviceId, familyName: String
+    public var isAdmin: Bool { role == "admin" }
+}
+
+public struct NewInvite: Codable, Identifiable, Sendable {
+    public let id, link, code: String
+    public let expiresAt: Int64
+}
+
+public struct OpenInvite: Codable, Identifiable, Sendable {
+    public let id, displayName: String
+    public let expiresAt: Int64
+    public let attempts: Int
+}
+
+public struct PendingClaim: Codable, Identifiable, Sendable {
+    public let id, displayName, publicKey, deviceModel, ip: String
+    public let createdAt: Int64
+    public let newDevice: Bool
+    public var pairingCode: String {
+        PairingCode.make(claimID: id, publicKey: Data(base64Encoded: publicKey) ?? Data())
+    }
+}
+
+public struct FamilyDevice: Codable, Identifiable, Sendable {
+    public let deviceId: String
+    public let displayName: String?
+    public let lastSeen: Int64?
+    public var id: String { deviceId }
+    enum CodingKeys: String, CodingKey {
+        case deviceId = "device_id", displayName = "display_name", lastSeen = "last_seen_ts"
+    }
+}
+
+public struct ICEServer: Codable, Sendable {
+    public let urls: [String]
+    public let username, credential: String?
+}
+
+public struct CallRecord: Codable, Equatable, Sendable {
+    public enum State: String, Codable, Sendable { case ringing, answered, ended, missed, declined }
+    public let id, from, to: String
+    public let video: Bool
+    public let state: State
+    public let answeredBy: String?
+}
+
+public enum PushKind: String, Sendable { case voip, alert }
+
+/// Клиент сервера `gate`: приглашения, push, состояние звонков, устройства.
+public struct GateClient: Sendable {
+    public typealias TokenProvider = @Sendable () throws -> String
+    private let base: URL
+    private let token: TokenProvider?
+    private let session: URLSession
+
+    public init(server: URL, token: TokenProvider? = nil) {
+        base = server
+        self.token = token
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 35
+        config.httpShouldSetCookies = false
+        session = URLSession(configuration: config)
+    }
+
+    // MARK: Регистрация
+
+    public func claim(_ invite: InviteLink, code: String, key: DeviceKey, deviceModel: String, birthday: Birthday?) async throws -> ClaimResult {
+        try await send("POST", "invites/claim", body: [
+            "token": invite.token, "code": code, "publicKey": key.publicKey.base64EncodedString(), "deviceModel": deviceModel,
+            "birthday": birthday?.text ?? "",
+        ])
+    }
+
+    public func claimStatus(_ id: String, key: DeviceKey) async throws -> String {
+        struct Reply: Decodable { let status: String }
+        let reply: Reply = try await send("POST", "claims/\(id)/status", body: key.sign(claimID: id, action: "status"))
+        return reply.status
+    }
+
+    public func redeem(_ id: String, key: DeviceKey) async throws -> Credentials {
+        try await send("POST", "claims/\(id)/redeem", body: key.sign(claimID: id, action: "redeem"))
+    }
+
+    public func completeClaim(_ id: String) async throws { try await run("POST", "claims/\(id)/complete") }
+
+    // MARK: Семья
+
+    public func me() async throws -> Me { try await send("GET", "me") }
+    public func members() async throws -> [Member] { try await send("GET", "members") }
+    public func devices() async throws -> [FamilyDevice] { try await send("GET", "devices") }
+    public func revokeDevice(_ id: String) async throws { try await run("DELETE", "devices/\(escape(id))") }
+
+    // MARK: Уведомления
+
+    public func registerPush(_ kind: PushKind, token: String, sandbox: Bool) async throws {
+        struct Body: Encodable { let token: String; let sandbox: Bool }
+        let _: Ignored = try await send("PUT", "push/\(kind.rawValue)", body: Body(token: token, sandbox: sandbox))
+    }
+
+    public func sendTestPush() async throws { try await run("POST", "push/test") }
+
+    public func isHealthy() async throws -> Bool {
+        struct Reply: Decodable { let ok, push: Bool }
+        let reply: Reply = try await send("GET", "health")
+        return reply.ok && reply.push
+    }
+
+    // MARK: Звонки
+
+    public func iceServers() async throws -> [ICEServer] {
+        struct Reply: Decodable { let iceServers: [ICEServer] }
+        let reply: Reply = try await send("GET", "turn")
+        return reply.iceServers
+    }
+
+    public func startCall(id: String, to: String, video: Bool) async throws -> CallRecord {
+        struct Body: Encodable { let id, to: String; let video: Bool }
+        struct Reply: Decodable { let call: CallRecord }
+        let reply: Reply = try await send("POST", "calls", body: Body(id: id, to: to, video: video))
+        return reply.call
+    }
+
+    /// Отвечает сразу, если состояние уже не `known`, иначе ждёт изменения до 25 секунд.
+    public func waitCall(id: String, known: CallRecord.State) async throws -> CallRecord {
+        try await send("GET", "calls/\(escape(id))?known=\(known.rawValue)")
+    }
+
+    @discardableResult
+    public func answerCall(id: String) async throws -> CallRecord { try await send("POST", "calls/\(escape(id))/answer") }
+    @discardableResult
+    public func declineCall(id: String) async throws -> CallRecord { try await send("POST", "calls/\(escape(id))/decline") }
+    @discardableResult
+    public func endCall(id: String) async throws -> CallRecord { try await send("POST", "calls/\(escape(id))/end") }
+
+    // MARK: Администратор
+
+    public func createInvite(name: String, admin: Bool = false) async throws -> NewInvite {
+        try await send("POST", "admin/invites", body: ["displayName": name, "role": admin ? "admin" : "member"])
+    }
+
+    /// Приглашение для нового телефона человека, который уже есть в семье.
+    public func createDeviceInvite(userID: String) async throws -> NewInvite {
+        try await send("POST", "admin/invites", body: ["userId": userID])
+    }
+
+    public func openInvites() async throws -> [OpenInvite] { try await send("GET", "admin/invites") }
+    public func revokeInvite(_ id: String) async throws { try await run("DELETE", "admin/invites/\(id)") }
+    public func pendingClaims() async throws -> [PendingClaim] { try await send("GET", "admin/claims") }
+    public func decide(_ claimID: String, approve: Bool) async throws {
+        try await run("POST", "admin/claims/\(claimID)/\(approve ? "approve" : "reject")")
+    }
+    public func devices(of userID: String) async throws -> [FamilyDevice] { try await send("GET", "admin/members/\(escape(userID))/devices") }
+    public func revokeDevice(_ id: String, of userID: String) async throws {
+        try await run("DELETE", "admin/members/\(escape(userID))/devices/\(escape(id))")
+    }
+    public func removeMember(_ userID: String) async throws { try await run("DELETE", "admin/members/\(escape(userID))") }
+
+    // MARK: Внутреннее
+
+    private struct Ignored: Decodable { init(from decoder: Decoder) throws {} }
+    private struct Empty: Encodable {}
+
+    private func escape(_ s: String) -> String {
+        s.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(.init(charactersIn: "-._~"))) ?? s
+    }
+
+    private func run(_ method: String, _ path: String) async throws {
+        let _: Ignored = try await send(method, path)
+    }
+
+    private func send<R: Decodable>(_ method: String, _ path: String) async throws -> R {
+        try await send(method, path, body: Optional<Empty>.none)
+    }
+
+    private func send<B: Encodable, R: Decodable>(_ method: String, _ path: String, body: B?) async throws -> R {
+        guard let url = URL(string: base.absoluteString + "/gate/v1/" + path) else { throw URLError(.badURL) }
+        var request = URLRequest(url: url)
+        request.httpMethod = method
+        if let token { request.setValue("Bearer " + (try token()), forHTTPHeaderField: "Authorization") }
+        if let body {
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try JSONEncoder().encode(body)
+        }
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+        guard http.statusCode == 200 else {
+            throw (try? JSONDecoder().decode(GateError.self, from: data))
+                ?? GateError(code: "http_\(http.statusCode)", message: "Сервер ответил ошибкой \(http.statusCode)")
+        }
+        return try JSONDecoder().decode(R.self, from: data)
+    }
+}

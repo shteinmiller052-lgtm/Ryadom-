@@ -1,0 +1,52 @@
+# Создаётся скриптом setup.sh. Правьте шаблон synapse/homeserver.yaml.tmpl.
+server_name: "chat.@DOMAIN@"
+public_baseurl: "https://chat.@DOMAIN@/"
+pid_file: /data/homeserver.pid
+signing_key_path: /data/signing.key
+media_store_path: /data/media
+log_config: /config/log.config
+report_stats: false
+
+listeners:
+  - port: 8008
+    type: http
+    x_forwarded: true
+    bind_addresses: ["0.0.0.0"]
+    resources:
+      - names: [client]
+        compress: false
+
+database:
+  name: psycopg2
+  args: { user: synapse, password: "@POSTGRES_PASSWORD@", dbname: synapse, host: postgres, cp_min: 2, cp_max: 10 }
+
+# Закрытый сервер: никаких чужих серверов, гостей и самостоятельной регистрации.
+federation_domain_whitelist: []
+trusted_key_servers: []
+enable_registration: false
+allow_guest_access: false
+registration_shared_secret: "@SYNAPSE_SHARED_SECRET@"
+macaroon_secret_key: "@MACAROON_SECRET@"
+form_secret: "@FORM_SECRET@"
+allow_public_rooms_without_auth: false
+allow_public_rooms_over_federation: false
+room_list_publication_rules: [ { action: deny } ]
+user_directory: { enabled: false }
+password_config: { enabled: true }
+
+# Каждая новая комната шифруется, даже если клиент об этом забыл.
+encryption_enabled_by_default_for_room_type: all
+
+push:
+  include_content: false
+ip_range_whitelist: ["172.29.77.0/24"]   # Synapse отправляет push в gate внутри сети Docker
+
+url_preview_enabled: false               # иначе сервер узнавал бы о ссылках из переписки
+max_upload_size: 500M
+media_retention:
+  remote_media_lifetime: 30d
+
+rc_login:
+  address: { per_second: 0.1, burst_count: 10 }
+  account: { per_second: 0.1, burst_count: 10 }
+  failed_attempts: { per_second: 0.05, burst_count: 5 }

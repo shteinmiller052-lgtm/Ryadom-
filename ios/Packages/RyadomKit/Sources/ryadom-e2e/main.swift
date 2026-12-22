@@ -1,0 +1,215 @@
+// Сквозная проверка ядра приложения на настоящем сервере (см. server/tests/up.sh).
+// Аргументы: ссылка и код администратора, папка для баз, файл с push от фальшивого APNs.
+import Foundation
+import RyadomCore
+import RyadomMatrix
+
+struct Failure: Error, CustomStringConvertible { let description: String }
+func check(_ name: String, _ ok: Bool) throws {
+    print(ok ? "✓ \(name)" : "✗ \(name)")
+    if !ok { throw Failure(description: name) }
+}
+
+final class Box<T>: @unchecked Sendable {
+    private var value: T
+    private let lock = NSLock()
+    init(_ v: T) { value = v }
+    var get: T { lock.lock(); defer { lock.unlock() }; return value }
+    func set(_ v: T) { lock.lock(); value = v; lock.unlock() }
+    func update(_ f: (inout T) -> Void) { lock.lock(); f(&value); lock.unlock() }
+}
+
+func wait(_ name: String, seconds: Double = 25, _ ready: () async throws -> Bool) async throws {
+    let end = Date().addingTimeInterval(seconds)
+    while Date() < end {
+        if try await ready() { return try check(name, true) }
+        try await Task.sleep(nanoseconds: 150_000_000)
+    }
+    try check(name, false)
+}
+
+final class Phone: @unchecked Sendable {
+    let name: String
+    let key = DeviceKey()
+    let root: URL
+    var matrix: MatrixSession!
+    let keychain = Box<StoredSession?>(nil)
+    var stored: StoredSession! { keychain.get }
+    var gate: GateClient!
+    let chats = Box<[ChatSummary]>([])
+    let signals = Box<[(CallSignal, SignalSender)]>([])
+    init(_ name: String, _ root: URL) { self.name = name; self.root = root.appendingPathComponent(UUID().uuidString) }
+
+    func signIn(claim: ClaimResult, server: URL) async throws {
+        let open = GateClient(server: server)
+        let credentials = try await open.redeem(claim.claimId, key: key)
+        let storeKey = Data((0 ..< 32).map { _ in UInt8.random(in: 0 ... 255) })
+        (matrix, _) = try await MatrixSession.login(credentials, deviceName: name, root: root, storeKey: storeKey, load: { [keychain] in
+            guard let s = keychain.get else { throw Failure(description: "нет сессии") }
+            return s
+        }, save: { [keychain] in keychain.set($0) })
+        let token = stored.accessToken
+        gate = GateClient(server: server, token: { token })
+        try await gate.completeClaim(claim.claimId)
+        matrix.onChats = { [chats] in chats.set($0) }
+        matrix.onSignal = { [signals] s, from in signals.update { $0.append((s, from)) } }
+    }
+}
+
+func run() async throws {
+    let args = CommandLine.arguments
+    let invite = InviteLink(args[1])!, code = args[2], root = URL(fileURLWithPath: args[3]), pushLog = args[4]
+    let server = invite.server, open = GateClient(server: server)
+    func pushes() -> [[String: Any]] {
+        ((try? String(contentsOfFile: pushLog, encoding: .utf8)) ?? "").split(separator: "\n")
+            .compactMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
+    }
+    func payload(_ kind: String, after n: Int = 0) -> [String: Any]? {
+        pushes().dropFirst(n).compactMap { $0["body"] as? [String: Any] }.last { $0["kind"] as? String == kind }
+    }
+
+    print("— Регистрация")
+    let admin = Phone("Миша", root)
+    let c1 = try await open.claim(invite, code: code, key: admin.key, deviceModel: "iPhone", birthday: Birthday(day: 8, month: 3))
+    try check("первый администратор входит по приглашению с сервера", c1.status == "approved")
+    try await admin.signIn(claim: c1, server: server)
+    let me = try await admin.gate.me()
+    try check("роль администратора", me.isAdmin)
+    try await admin.gate.registerPush(.alert, token: String(repeating: "a1", count: 32), sandbox: false)
+
+    let mama = Phone("Мама", root)
+    let new = try await admin.gate.createInvite(name: "Мама")
+    let link = InviteLink(new.link)!
+    do { _ = try await open.claim(link, code: new.code == "000000" ? "1" : "000000", key: mama.key, deviceModel: "iPhone", birthday: Birthday(day: 8, month: 3)); try check("неверный код отклонён", false) }
+    catch let e as GateError { try check("неверный код отклонён", e.code == "code_wrong") }
+    do { _ = try await open.claim(link, code: new.code, key: mama.key, deviceModel: "iPhone 13", birthday: nil); try check("день рождения обязателен", false) }
+    catch let e as GateError { try check("день рождения обязателен", e.code == "birthday_required") }
+    let c2 = try await open.claim(link, code: new.code, key: mama.key, deviceModel: "iPhone 13", birthday: Birthday(day: 8, month: 3))
+    do { _ = try await open.redeem(c2.claimId, key: mama.key); try check("до решения администратора входа нет", false) }
+    catch let e as GateError { try check("до решения администратора входа нет", e.code == "state") }
+    try await wait("администратор получил push о заявке") { payload("claim") != nil }
+    let pending = try await admin.gate.pendingClaims()
+    try check("цифры для сверки совпали на двух телефонах",
+              pending.first?.pairingCode == PairingCode.make(claimID: c2.claimId, publicKey: mama.key.publicKey))
+    try await admin.gate.decide(c2.claimId, approve: true)
+    let status = try await open.claimStatus(c2.claimId, key: mama.key)
+    try check("заявка одобрена", status == "approved")
+    try await mama.signIn(claim: c2, server: server)
+    let family = try await mama.gate.members()
+    try check("оба видят друг друга в составе семьи", Set(family.map(\.userId)).isSuperset(of: [admin.matrix.userID, mama.matrix.userID]))
+    try check("день рождения виден семье", family.first { $0.userId == mama.matrix.userID }?.birthday?.text == "03-08")
+
+    print("— Ключи")
+    try await admin.matrix.start()
+    try await mama.matrix.start()
+    try await wait("оба телефона подписаны своими владельцами") {
+        let a = await admin.matrix.isDeviceTrusted(), m = await mama.matrix.isDeviceTrusted()
+        return a && m
+    }
+    let recovery = try await mama.matrix.createRecoveryKey()
+    try check("ключ восстановления создан", recovery.count > 40)
+
+    print("— Сообщения")
+    try await mama.gate.registerPush(.voip, token: String(repeating: "b2", count: 32), sandbox: false)
+    try await mama.matrix.registerPusher(token: String(repeating: "c3", count: 32), appID: "app.ryadom.test", deviceName: "Мама")
+    let room = try await admin.matrix.directRoom(with: mama.matrix.userID)
+    try await wait("чат появился у мамы сам") { mama.chats.get.contains { $0.id == room } }
+    let a = try await admin.matrix.chat(room), m = try await mama.matrix.chat(room)
+    let aList = Box<[ChatMessage]>([]), mList = Box<[ChatMessage]>([])
+    await a.observe { aList.set($0) }
+    await m.observe { mList.set($0) }
+    let secret = "Мама, привет! СЕКРЕТ-7319"
+    let before = pushes().count
+    try await a.send(secret)
+    try await wait("мама прочитала расшифрованное сообщение") { mList.get.contains { $0.text == secret && $0.isContent } }
+    let event = mList.get.last { $0.text == secret }!.eventID!
+    await m.markRead()
+    try await wait("у отправителя статус «прочитано»") { aList.get.contains { $0.text == secret && $0.status == .read } }
+    try await m.react(event, emoji: "❤️")
+    try await m.send("И тебе привет", replyTo: event)
+    try await wait("реакция и ответ дошли") {
+        aList.get.contains { $0.reactions.first?.emoji == "❤️" } && aList.get.contains { $0.text == "И тебе привет" && $0.quote?.text == secret }
+    }
+    try await a.edit(event, text: "Исправлено")
+    try await wait("правка дошла") { mList.get.contains { $0.text == "Исправлено" && $0.isEdited } }
+    await mama.matrix.stop()
+    try await a.send("Второе СЕКРЕТ-7319")
+    try await wait("push о сообщении ушёл") { payload("message", after: before) != nil }
+    try await wait("текст уведомления расшифрован на телефоне") {
+        guard let p = payload("message", after: before), let r = p["room_id"] as? String, let e = p["event_id"] as? String else { return false }
+        let stored = mama.stored!
+        let nse = try await MatrixSession.restore(stored, root: mama.root, process: .notifications, roomID: r, load: { stored }, save: { _ in })
+        let text = try await nse.notificationText(roomID: r, eventID: e)
+        return text?.body == "Второе СЕКРЕТ-7319" && text?.sender == "Миша"
+    }
+    let raw = (try? String(contentsOfFile: pushLog, encoding: .utf8)) ?? ""
+    try check("в push нет ни текста, ни имён", !raw.contains("СЕКРЕТ") && !raw.contains("Миша") && !raw.contains("\\u0421\\u0415\\u041a") && raw.count > 100)
+    try await mama.matrix.start()
+
+    print("— Звонок")
+    let call = UUID().uuidString.lowercased()
+    _ = try await admin.gate.startCall(id: call, to: mama.matrix.userID, video: false)
+    var out = CallMachine(callID: call, peer: mama.matrix.userID, ownDevice: admin.matrix.deviceID, direction: .outgoing)
+    var inc = CallMachine(callID: call, peer: admin.matrix.userID, ownDevice: mama.matrix.deviceID, direction: .incoming)
+    try await admin.matrix.send(.init(callID: call, device: admin.matrix.deviceID, body: .offer(sdp: "OFFER", video: false, restart: false)), to: mama.matrix.userID, device: nil)
+    try await wait("VoIP push разбудил телефон") { payload("call")?["call_id"] as? String == call }
+    try await wait("предложение звонка пришло от подтверждённого устройства") {
+        mama.signals.get.contains { $0.0.callID == call && $0.1.isTrusted && $0.1.userID == admin.matrix.userID }
+    }
+    for (s, from) in mama.signals.get { _ = inc.handle(.signal(s, from)) }
+    try check("ответ принят автоматом звонка", inc.handle(.userAnswered) == [.claimAnswer, .applyOffer(sdp: "OFFER")])
+    try await mama.gate.answerCall(id: call)
+    try await mama.matrix.send(.init(callID: call, device: mama.matrix.deviceID, body: .answer(sdp: "ANSWER")), to: admin.matrix.userID, device: admin.matrix.deviceID)
+    try await wait("ответ дошёл до звонящего") { !admin.signals.get.isEmpty }
+    let (s, from) = admin.signals.get[0]
+    try check("звонящий соединяется именно с маминым телефоном", out.handle(.signal(s, from)) == [.applyAnswer(sdp: "ANSWER")] && out.peerDevice == mama.matrix.deviceID)
+    let ice = try await mama.gate.iceServers()
+    try check("выданы адреса TURN", ice.contains { $0.credential != nil && $0.urls.contains { $0.hasPrefix("turns:") } })
+    async let ended = mama.gate.waitCall(id: call, known: .answered)
+    try await Task.sleep(nanoseconds: 300_000_000)
+    try await admin.gate.endCall(id: call)
+    let final = try await ended
+    try check("отбой виден второму телефону сразу", final.state == .ended)
+
+    print("— Новый телефон мамы")
+    let phone2 = Phone("Мама, новый", root)
+    let di = try await admin.gate.createDeviceInvite(userID: mama.matrix.userID)
+    let c3 = try await open.claim(InviteLink(di.link)!, code: di.code, key: phone2.key, deviceModel: "iPhone 17", birthday: Birthday(day: 8, month: 3))
+    try await admin.gate.decide(c3.claimId, approve: true)
+    try await phone2.signIn(claim: c3, server: server)
+    let early = await phone2.matrix.isDeviceTrusted()
+    try check("без ключа восстановления новому телефону не доверяют", phone2.matrix.userID == mama.matrix.userID && !early)
+    let fake = UUID().uuidString.lowercased(), count = admin.signals.get.count
+    try await phone2.matrix.start()
+    try await phone2.matrix.send(.init(callID: fake, device: phone2.matrix.deviceID, body: .hangup), to: admin.matrix.userID, device: nil)
+    // Контрольный сигнал от подписанного телефона уходит позже: когда он дошёл, первый точно уже обработан.
+    let control = UUID().uuidString.lowercased()
+    try await mama.matrix.send(.init(callID: control, device: mama.matrix.deviceID, body: .hangup), to: admin.matrix.userID, device: nil)
+    try await wait("сигнал подписанного телефона дошёл") { admin.signals.get.contains { $0.0.callID == control && $0.1.isTrusted } }
+    let suspicious = admin.signals.get.dropFirst(count).filter { $0.0.callID == fake }
+    print("  сигнал неподписанного телефона:", suspicious.isEmpty ? "отброшен SDK" : "доставлен с пометкой")
+    try check("сигналу неподписанного телефона не доверяют", suspicious.allSatisfy { !$0.1.isTrusted })
+    try await a.send("Только для подписанных СЕКРЕТ-7319")
+    try await wait("старый телефон новое сообщение видит") { mList.get.contains { $0.text.hasPrefix("Только для") } }
+    try await wait("чат виден на новом телефоне") { phone2.chats.get.contains { $0.id == room } }
+    let p2 = try await phone2.matrix.chat(room), pList = Box<[ChatMessage]>([])
+    await p2.observe { pList.set($0) }
+    try await Task.sleep(nanoseconds: 2_500_000_000)
+    try check("неподписанный телефон не может прочитать переписку", !pList.get.isEmpty && !pList.get.contains { $0.text.contains("СЕКРЕТ") || $0.text == "Исправлено" })
+    try await phone2.matrix.recover(key: recovery)
+    try await wait("после ключа восстановления телефон подтверждён") { await phone2.matrix.isDeviceTrusted() }
+    try await wait("старая переписка открылась") { pList.get.contains { $0.text == "Исправлено" } }
+
+    print("— Отзыв потерянного телефона")
+    let revoked = Box(false)
+    mama.matrix.onRevoked = { revoked.set(true) }
+    try await admin.gate.revokeDevice(mama.matrix.deviceID, of: mama.matrix.userID)
+    do { _ = try await mama.gate.members(); try check("отозванный телефон потерял доступ", false) }
+    catch let e as GateError { try check("отозванный телефон потерял доступ", e.code == "unauthorized") }
+    try await wait("приложение узнало об отзыве") { revoked.get }
+    let still = try await phone2.gate.members()
+    try check("новый телефон работает", still.contains { $0.userId == mama.matrix.userID })
+}
+
+if ProcessInfo.processInfo.environment["SDK_LOG"] != nil { try? enableSDKLog() }
+do { try await run(); print("ВСЁ ПРОШЛО"); exit(0) } catch { print("СБОЙ:", error); exit(1) }

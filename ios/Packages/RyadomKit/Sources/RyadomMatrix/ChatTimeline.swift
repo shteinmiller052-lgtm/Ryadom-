@@ -1,0 +1,197 @@
+import Foundation
+import MatrixRustSDK
+import RyadomCore
+
+public struct ChatMessage: Identifiable, Equatable, Sendable {
+    public enum Status: Equatable, Sendable { case sending, sent, read, failed(String) }
+    public struct Reaction: Equatable, Sendable, Identifiable {
+        public let emoji: String
+        public let count: Int
+        public let isMine: Bool
+        public var id: String { emoji }
+    }
+    public struct Quote: Equatable, Sendable { public let sender, text: String }
+
+    public let id: String
+    public let eventID: String?
+    public let sender: String
+    public let isOwn: Bool
+    public let text: String
+    public let date: Date
+    public let isEdited: Bool
+    /// Настоящий текст, а не служебная строка вроде «Сообщение удалено».
+    public let isContent: Bool
+    public let quote: Quote?
+    public let reactions: [Reaction]
+    public internal(set) var status: Status
+
+    static func text(of type: MessageType) -> String {
+        switch type {
+        case let .text(content): content.body
+        case let .emote(content): content.body
+        case let .notice(content): content.body
+        case .image: "Фотография"
+        case .video: "Видео"
+        case .audio: "Голосовое сообщение"
+        case let .file(content): "Файл: " + content.filename
+        case .gallery: "Фотографии"
+        case .location: "Местоположение"
+        case let .other(_, body): body
+        }
+    }
+
+    static func preview(_ content: TimelineItemContent) -> String {
+        guard case let .msgLike(like) = content else { return "" }
+        switch like.kind {
+        case let .message(message): return text(of: message.msgType)
+        case .redacted: return "Сообщение удалено"
+        case .unableToDecrypt: return "Сообщение пока не расшифровано"
+        default: return "Сообщение"
+        }
+    }
+}
+
+/// Открытый чат: лента, отправка, ответы, реакции, правка и удаление.
+public final class ChatTimeline: @unchecked Sendable {
+    private final class Observer: TimelineListener {
+        let f: @Sendable ([TimelineDiff]) -> Void
+        init(_ f: @escaping @Sendable ([TimelineDiff]) -> Void) { self.f = f }
+        func onUpdate(diff: [TimelineDiff]) { f(diff) }
+    }
+
+    public let roomID: String
+    private let room: Room
+    private let timeline: Timeline
+    private let queue = DispatchQueue(label: "ryadom.timeline")
+    private var items: [TimelineItem] = []
+    private var handle: TaskHandle?
+    private var observer: (@Sendable ([ChatMessage]) -> Void)?
+
+    init(room: Room) async throws {
+        self.room = room
+        roomID = room.id()
+        timeline = try await room.timeline()
+    }
+
+    deinit { handle?.cancel() }
+
+    public func observe(_ f: @escaping @Sendable ([ChatMessage]) -> Void) async {
+        queue.sync { observer = f }
+        handle = await timeline.addListener(listener: Observer { [weak self] diffs in self?.apply(diffs) })
+        _ = try? await timeline.paginateBackwards(numEvents: 40)
+    }
+
+    @discardableResult
+    public func loadOlder() async throws -> Bool { try await timeline.paginateBackwards(numEvents: 40) }
+
+    private func apply(_ diffs: [TimelineDiff]) {
+        queue.async { [weak self] in
+            guard let self else { return }
+            for diff in diffs {
+                switch diff {
+                case let .append(values): items += values
+                case .clear: items = []
+                case let .pushFront(value): items.insert(value, at: 0)
+                case let .pushBack(value): items.append(value)
+                case .popFront: if !items.isEmpty { items.removeFirst() }
+                case .popBack: _ = items.popLast()
+                case let .insert(index, value): items.insert(value, at: Int(index))
+                case let .set(index, value): items[Int(index)] = value
+                case let .remove(index): items.remove(at: Int(index))
+                case let .truncate(length): items = Array(items.prefix(Int(length)))
+                case let .reset(values): items = values
+                }
+            }
+            observer?(render())
+        }
+    }
+
+    private func render() -> [ChatMessage] {
+        let me = room.ownUserId()
+        var messages: [ChatMessage] = []
+        var readUpTo: Int?
+        for item in items {
+            guard let event = item.asEvent() else { continue }
+            if event.readReceipts.keys.contains(where: { $0 != me }) { readUpTo = messages.count } // включая это сообщение
+            guard case let .msgLike(like) = event.content else { continue }
+            var edited = false, isContent = false
+            let text: String
+            switch like.kind {
+            case let .message(message):
+                text = ChatMessage.text(of: message.msgType)
+                edited = message.isEdited
+                isContent = true
+            case .redacted: text = "Сообщение удалено"
+            case .unableToDecrypt: text = "Сообщение пока не расшифровано"
+            default: text = "Это сообщение не поддерживается"
+            }
+            var quote: ChatMessage.Quote?
+            if let reply = like.inReplyTo, case let .ready(content, sender, _, _, _) = reply.event() {
+                quote = .init(sender: sender, text: ChatMessage.preview(content))
+            }
+            var eventID: String?
+            if case let .eventId(id) = event.eventOrTransactionId { eventID = id }
+            let status: ChatMessage.Status = switch event.localSendState {
+            case .notSentYet: .sending
+            case let .sendingFailed(error, _): .failed(Self.explain(error))
+            case .sent, nil: .sent
+            }
+            messages.append(ChatMessage(
+                id: item.uniqueId().id, eventID: eventID, sender: event.sender, isOwn: event.isOwn, text: text, date: event.timestamp.date,
+                isEdited: edited, isContent: isContent, quote: quote,
+                reactions: event.reactions.map { r in .init(emoji: r.key, count: r.senders.count, isMine: r.senders.contains { $0.senderId == me }) },
+                status: status))
+        }
+        if let readUpTo {
+            for i in messages.indices where i <= readUpTo && messages[i].isOwn && messages[i].status == .sent { messages[i].status = .read }
+        }
+        return messages
+    }
+
+    static func explain(_ error: QueueWedgeError) -> String {
+        switch error {
+        case .insecureDevices: "Не отправлено: у собеседника есть неподтверждённое устройство."
+        case .identityViolations: "Не отправлено: ключ безопасности собеседника изменился. Сверьте его голосом."
+        case .crossVerificationRequired: "Не отправлено: сначала подтвердите этот телефон ключом восстановления."
+        case .expiredAccessToken: "Не отправлено: доступ этого телефона отозван."
+        case .missingMediaContent, .invalidMimeType: "Не отправлено: файл повреждён."
+        case .genericApiError: "Не отправлено. Проверьте интернет и повторите."
+        }
+    }
+
+    // MARK: Действия
+
+    private func content(_ text: String) throws -> RoomMessageEventContentWithoutRelation {
+        try messageEventContentNew(msgtype: .text(content: .init(body: text, formatted: nil)))
+    }
+
+    /// Чат мог потерять шифрование только при вмешательстве, поэтому проверяем перед каждой отправкой.
+    private func requireEncryption() throws {
+        guard room.encryptionState() == .encrypted else { throw MatrixError.notEncrypted }
+    }
+
+    public func send(_ text: String, replyTo eventID: String? = nil) async throws {
+        try requireEncryption()
+        if let eventID {
+            _ = try await timeline.sendReply(msg: content(text), eventId: eventID)
+        } else {
+            _ = try await timeline.send(msg: content(text))
+        }
+    }
+
+    public func edit(_ eventID: String, text: String) async throws {
+        try requireEncryption()
+        try await timeline.edit(eventOrTransactionId: .eventId(eventId: eventID), newContent: .roomMessage(content: content(text)))
+    }
+
+    public func delete(_ eventID: String) async throws {
+        try await timeline.redactEvent(eventOrTransactionId: .eventId(eventId: eventID), reason: nil)
+    }
+
+    public func react(_ eventID: String, emoji: String) async throws {
+        _ = try await timeline.toggleReaction(itemId: .eventId(eventId: eventID), key: emoji)
+    }
+
+    public func markRead() async { try? await timeline.markAsRead(receiptType: .read) }
+    public func setFavourite(_ on: Bool) async throws { try await room.setIsFavourite(isFavourite: on, tagOrder: nil) }
+}

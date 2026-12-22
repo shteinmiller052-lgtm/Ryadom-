@@ -1,0 +1,102 @@
+name: Ryadom
+options:
+  minimumXcodeGenVersion: 2.40.0
+  deploymentTarget: { iOS: "17.0" }
+  developmentLanguage: ru
+  createIntermediateGroups: true
+configFiles:
+  Debug: Config/Base.xcconfig
+  Release: Config/Base.xcconfig
+settings:
+  SWIFT_VERSION: "5.0"
+  TARGETED_DEVICE_FAMILY: "1"
+  ENABLE_USER_SCRIPT_SANDBOXING: YES
+  DEAD_CODE_STRIPPING: YES
+packages:
+  RyadomKit: { path: Packages/RyadomKit }
+  WebRTC: { url: "https://github.com/stasel/WebRTC", exactVersion: 159.0.0 }
+
+targetTemplates:
+  App:
+    type: application
+    platform: iOS
+    sources: [App, Shared]
+    dependencies:
+      - { package: RyadomKit, product: RyadomCore }
+      - { package: RyadomKit, product: RyadomMatrix }
+      - { package: WebRTC }
+    settings:
+      ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+      PRODUCT_NAME: Ryadom
+    info:
+      path: Generated/${target_name}-Info.plist
+      properties: &info
+        CFBundleDisplayName: Рядом
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleLocalizations: [ru]
+        CFBundleURLTypes: [{ CFBundleURLName: ryadom, CFBundleURLSchemes: [ryadom] }]
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        UIBackgroundModes: [audio, voip, remote-notification]
+        NSMicrophoneUsageDescription: Чтобы собеседник слышал вас во время звонка.
+        NSFaceIDUsageDescription: Чтобы переписку на этом телефоне открывали только вы.
+        NSLocalNetworkUsageDescription: Чтобы звонить напрямую тем, кто в одной сети Wi-Fi с вами.
+
+targets:
+  # Полная версия: push, звонок на заблокированный экран, TestFlight. Нужен Apple Developer Program.
+  Ryadom:
+    templates: [App]
+    dependencies:
+      - target: NotificationService
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: $(APP_ID)
+    info:
+      path: Generated/Ryadom-Info.plist
+      properties:
+        <<: *info
+        RyadomAppGroup: group.$(APP_ID)
+        RyadomKeychainGroup: $(AppIdentifierPrefix)$(APP_ID).shared
+    entitlements:
+      path: Generated/Ryadom.entitlements
+      properties: &entitlements
+        com.apple.security.application-groups: [group.$(APP_ID)]
+        keychain-access-groups: [$(AppIdentifierPrefix)$(APP_ID).shared]
+        aps-environment: development
+
+  NotificationService:
+    type: app-extension
+    platform: iOS
+    sources: [NotificationService, Shared]
+    dependencies:
+      - { package: RyadomKit, product: RyadomMatrix }
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: $(APP_ID).notifications
+      APPLICATION_EXTENSION_API_ONLY: YES
+    info:
+      path: Generated/NotificationService-Info.plist
+      properties:
+        CFBundleDisplayName: Рядом
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        RyadomAppGroup: group.$(APP_ID)
+        RyadomKeychainGroup: $(AppIdentifierPrefix)$(APP_ID).shared
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.usernotifications.service
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).NotificationService
+    entitlements:
+      path: Generated/NotificationService.entitlements
+      properties:
+        com.apple.security.application-groups: [group.$(APP_ID)]
+        keychain-access-groups: [$(AppIdentifierPrefix)$(APP_ID).shared]
+
+  # Пробная версия для бесплатного Apple ID: без push и расширений, работает, пока открыта.
+  RyadomTrial:
+    templates: [App]
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: $(APP_ID).trial
+      SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) FREE_SIGNING
+
+schemes:
+  Ryadom: { build: { targets: { Ryadom: all } } }
+  RyadomTrial: { build: { targets: { RyadomTrial: all } } }

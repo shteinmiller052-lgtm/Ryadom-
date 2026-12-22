@@ -1,0 +1,62 @@
+{
+	{$CADDY_GLOBAL}
+	servers :8443 {
+		listener_wrappers {
+			proxy_protocol {
+				allow 172.29.77.0/24
+			}
+			tls
+		}
+		protocols h1 h2
+	}
+	https_port 8443
+}
+
+(app) {
+	encode gzip
+	header {
+		-Server
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+	}
+
+	route {
+		# Наружу открыто только то, что нужно приложению.
+		# /_synapse/admin и открытая регистрация недоступны из интернета.
+		@closed path /_matrix/client/*/register* /_matrix/client/*/account/password* /_matrix/client/*/account/deactivate
+		handle @closed {
+			respond 404
+		}
+
+		handle /_matrix/client/* {
+			reverse_proxy synapse:8008
+		}
+		handle /_matrix/media/* {
+			reverse_proxy synapse:8008
+		}
+		handle /gate/v1/* {
+			reverse_proxy gate:8080
+		}
+		handle /i {
+			root * /srv
+			rewrite * /invite.html
+			header Cache-Control no-store
+			header Content-Security-Policy "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'"
+			file_server
+		}
+		handle {
+			respond 404
+		}
+	}
+}
+
+https://chat.{$DOMAIN} {
+	import app
+}
+
+# Сертификат для TURN. Сами соединения идут мимо Caddy, см. haproxy.cfg.
+https://turn.{$DOMAIN} {
+	respond 404
+}
+
+import /etc/caddy/extra/*.caddy

@@ -1,0 +1,4 @@
+// Поменяйте APP_ID на свой, когда появится аккаунт Apple Developer.
+APP_ID = app.ryadom.family
+MARKETING_VERSION = 0.1.0
+CURRENT_PROJECT_VERSION = 1

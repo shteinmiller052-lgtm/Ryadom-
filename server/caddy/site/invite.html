@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Приглашение в «Рядом»</title>
+<style>
+  :root { color-scheme: light dark }
+  body { font: 20px/1.45 -apple-system, system-ui, sans-serif; margin: 0; min-height: 100vh; display: grid; place-items: center }
+  main { max-width: 26rem; padding: 2rem 1.5rem }
+  h1 { font-size: 2rem; line-height: 1.15; margin: 0 0 1rem }
+  a { display: block; text-align: center; padding: 1.1rem; border-radius: 1.2rem; background: #0a6cff; color: #fff; text-decoration: none; font-weight: 600; margin: 1.5rem 0 }
+  p { margin: 0 0 1rem }
+</style>
+<main>
+  <h1>Вас ждут в семейном чате</h1>
+  <p id="ok">Сначала установите приложение «Рядом», затем вернитесь сюда и нажмите кнопку. Понадобится код из шести цифр: его скажет тот, кто вас пригласил.</p>
+  <a id="open" href="#">Открыть «Рядом»</a>
+  <p id="bad" hidden>В этой ссылке нет приглашения. Попросите прислать её ещё раз.</p>
+</main>
+<script>
+  const t = new URLSearchParams(location.hash.slice(1)).get('t');
+  if (t && /^[a-z0-9]{32}$/.test(t)) {
+    document.getElementById('open').href = 'ryadom://invite?s=' + encodeURIComponent(location.host) + '&t=' + t;
+  } else {
+    document.getElementById('open').hidden = document.getElementById('ok').hidden = true;
+    document.getElementById('open').style.display = 'none';
+    document.getElementById('bad').hidden = false;
+  }
+</script>
+</html>

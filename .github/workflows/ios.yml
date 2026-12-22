@@ -1,0 +1,44 @@
+# Минуты Mac на GitHub дорогие, поэтому сборка идёт только при изменениях в ios/.
+name: iOS
+on:
+  push: { paths: ["ios/**", ".github/workflows/ios.yml"] }
+  workflow_dispatch:
+permissions: { contents: read }
+concurrency: { group: "ios-${{ github.ref }}", cancel-in-progress: true }
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 30
+    defaults: { run: { working-directory: ios } }
+    steps:
+      - uses: actions/checkout@v5
+      - name: Проект Xcode
+        run: |
+          xcodebuild -version
+          command -v xcodegen || brew install --quiet xcodegen
+          xcodegen generate
+      - uses: actions/cache@v4
+        with:
+          path: ios/build/packages
+          key: spm-${{ hashFiles('ios/project.yml', 'ios/Packages/RyadomKit/Package.swift') }}
+      - name: Сборка
+        run: |
+          set -o pipefail
+          mkdir -p build
+          for scheme in RyadomTrial Ryadom; do
+            echo "::group::$scheme"
+            xcodebuild build -project Ryadom.xcodeproj -scheme $scheme -configuration Release -destination 'generic/platform=iOS' \
+              -derivedDataPath build/$scheme -clonedSourcePackagesDirPath build/packages -skipPackagePluginValidation \
+              CODE_SIGNING_ALLOWED=NO CURRENT_PROJECT_VERSION=${{ github.run_number }} > build/$scheme.log 2>&1 || {
+                grep -E "error:|fatal" build/$scheme.log | sort -u | head -60; tail -5 build/$scheme.log; failed=1; }
+            grep -E "ios/(App|Shared|NotificationService)/.*warning:" build/$scheme.log | sort -u | head -30 || true
+            echo "::endgroup::"
+          done
+          [[ -z ${failed:-} ]]
+      - name: IPA для пробной установки
+        run: |
+          mkdir -p build/ipa/Payload
+          cp -R build/RyadomTrial/Build/Products/Release-iphoneos/Ryadom.app build/ipa/Payload/
+          cd build/ipa && zip -qry Ryadom-trial.ipa Payload && ls -la
+      - uses: actions/upload-artifact@v5
+        with: { name: Ryadom-trial, path: ios/build/ipa/Ryadom-trial.ipa, retention-days: 30 }
