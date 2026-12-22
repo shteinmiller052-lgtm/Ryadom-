@@ -57,6 +57,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
 }
 
 struct RootView: View {
+    @Environment(\.accessibilityReduceMotion) private var still
     @Environment(AppModel.self) private var model
 
     var body: some View {
@@ -70,7 +71,7 @@ struct RootView: View {
                 case .main: MainTabs()
                 }
             }
-            .transition(.opacity.combined(with: .scale(scale: 0.98)))
+            .transition(still ? .opacity : .opacity.combined(with: .scale(scale: 0.98)))
             if model.isLocked { LockView().transition(.opacity) }
         }
         .animation(.smooth(duration: 0.35), value: model.stage)

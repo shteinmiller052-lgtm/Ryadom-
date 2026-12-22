@@ -14,46 +14,80 @@ extension Color {
     static let onAccent = adaptive(0xFFFFFF, 0x04231C)
     static let bubbleOwn = adaptive(0x0B6E5D, 0x12594C)
     static let bubbleOther = adaptive(0xFFFFFF, 0x24302E)
+    static let surface = adaptive(0xFFFFFF, 0x1A2523)
     static let callEnd = adaptive(0xD63A2F, 0xE5493D)
 }
 
 extension ShapeStyle where Self == Color { static var accent: Color { Color.accent } }
 
 struct Backdrop: View {
+    @Environment(\.accessibilityReduceTransparency) private var plain
     var body: some View {
         ZStack {
             Color.adaptive(0xF3F5EF, 0x0B1412)
-            GeometryReader { g in
-                Circle().fill(Color.adaptive(0xFFD9B8, 0x5A3420)).frame(width: g.size.width * 1.1)
-                    .position(x: g.size.width * 0.95, y: g.size.height * 0.02)
-                Circle().fill(Color.adaptive(0xBFE3D6, 0x0F4A3E)).frame(width: g.size.width * 1.2)
-                    .position(x: g.size.width * 0.05, y: g.size.height * 0.95)
-            }
-            .blur(radius: 90)
-            .opacity(0.75)
+            if !plain { glow }
         }
         .ignoresSafeArea()
         .accessibilityHidden(true)
+    }
+
+    private var glow: some View {
+        GeometryReader { g in
+            Circle().fill(Color.adaptive(0xFFD9B8, 0x5A3420)).frame(width: g.size.width * 1.1)
+                .position(x: g.size.width * 0.95, y: g.size.height * 0.02)
+            Circle().fill(Color.adaptive(0xBFE3D6, 0x0F4A3E)).frame(width: g.size.width * 1.2)
+                .position(x: g.size.width * 0.05, y: g.size.height * 0.95)
+        }
+        .blur(radius: 90)
+        .opacity(0.75)
     }
 }
 
 extension View {
     /// Настоящий Liquid Glass на iOS 26 и новее, размытый материал на старых iPhone.
-    @ViewBuilder
     func glass(_ shape: some Shape = Capsule(), tint: Color? = nil, interactive: Bool = false) -> some View {
+        modifier(GlassSurface(shape: AnyShape(shape), tint: tint, interactive: interactive))
+    }
+
+    func card() -> some View { modifier(CardSurface()) }
+
+    func clearList() -> some View { scrollContentBackground(.hidden).background(Backdrop()) }
+}
+
+private struct GlassSurface: ViewModifier {
+    @Environment(\.accessibilityReduceTransparency) private var opaque
+    @Environment(\.colorSchemeContrast) private var contrast
+    let shape: AnyShape
+    let tint: Color?
+    let interactive: Bool
+
+    func body(content: Content) -> some View {
+        // Системное стекло само учитывает «Понижение прозрачности» и «Увеличение контраста».
         if #available(iOS 26, *) {
-            glassEffect(.regular.tint(tint).interactive(interactive), in: AnyShape(shape))
+            content.glassEffect(.regular.tint(tint).interactive(interactive), in: shape)
         } else {
-            background(tint.map { AnyShapeStyle($0) } ?? AnyShapeStyle(.ultraThinMaterial), in: AnyShape(shape))
-                .overlay(AnyShape(shape).stroke(.white.opacity(0.25), lineWidth: 0.5))
+            content
+                .background(fill, in: shape)
+                .overlay(shape.stroke(contrast == .increased ? Color.primary : .white.opacity(0.25), lineWidth: contrast == .increased ? 1 : 0.5))
         }
     }
 
-    func card() -> some View {
-        background(Color.adaptive(0xFFFFFF, 0x1A2523).opacity(0.86), in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+    private var fill: AnyShapeStyle {
+        if let tint { return AnyShapeStyle(tint) }
+        return opaque ? AnyShapeStyle(Color.surface) : AnyShapeStyle(.regularMaterial)
     }
+}
 
-    func clearList() -> some View { scrollContentBackground(.hidden).background(Backdrop()) }
+private struct CardSurface: ViewModifier {
+    @Environment(\.accessibilityReduceTransparency) private var opaque
+    @Environment(\.colorSchemeContrast) private var contrast
+    private let shape = RoundedRectangle(cornerRadius: 26, style: .continuous)
+
+    func body(content: Content) -> some View {
+        content
+            .background(Color.surface.opacity(opaque ? 1 : 0.86), in: shape)
+            .overlay(shape.stroke(Color.primary, lineWidth: 1).opacity(contrast == .increased ? 1 : 0))
+    }
 }
 
 /// Соседние стеклянные кнопки сливаются и отражают друг друга.
@@ -67,6 +101,7 @@ struct GlassGroup<Content: View>: View {
 
 struct BigButton: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
+    @Environment(\.accessibilityReduceMotion) private var still
     var quiet = false
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
@@ -75,7 +110,7 @@ struct BigButton: ButtonStyle {
             .foregroundStyle(quiet ? Color.primary : Color.onAccent)
             .glass(Capsule(), tint: quiet ? nil : .accent, interactive: true)
             .opacity(enabled ? 1 : 0.5)
-            .scaleEffect(configuration.isPressed ? 0.97 : 1)
+            .scaleEffect(configuration.isPressed && !still ? 0.97 : 1)
             .animation(.snappy(duration: 0.2), value: configuration.isPressed)
             .sensoryFeedback(.impact(weight: .light), trigger: configuration.isPressed) { _, pressed in pressed }
     }

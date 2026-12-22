@@ -6,7 +6,7 @@
 
 ## Подготовка
 
-1. Скачайте с сайта Apple и установите iTunes и iCloud. По [справке Sideloadly](https://sideloadly.io/faq) нужны версии с сайта Apple, а не из Microsoft Store.
+1. Скачайте с сайта Apple и установите iTunes и iCloud. Если Sideloadly не видит телефон или выдаёт ошибку, проверьте, что стоят версии с сайта Apple, а не из Microsoft Store ([справка](https://sideloadly.io/faq)).
 2. Установите [Sideloadly](https://sideloadly.io).
 3. Лучше заведите для пробы отдельный Apple ID: его пароль вводится в стороннюю программу.
 
