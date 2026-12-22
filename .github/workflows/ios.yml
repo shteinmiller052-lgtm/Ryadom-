@@ -7,7 +7,7 @@ permissions: { contents: read }
 concurrency: { group: "ios-${{ github.ref }}", cancel-in-progress: true }
 jobs:
   build:
-    runs-on: macos-26
+    runs-on: macos-26-intel # очередь на macos-26 (Apple Silicon) не двигалась; Xcode тот же
     timeout-minutes: 30
     defaults: { run: { working-directory: ios } }
     steps:
