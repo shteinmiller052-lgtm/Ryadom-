@@ -77,7 +77,9 @@ private struct ChatRow: View {
 final class ChatModel {
     private(set) var messages: [ChatMessage] = []
     private(set) var isReady = false
+    private(set) var changed: [String] = []
     var error: String?
+    private var session: MatrixSession?
     private var timeline: ChatTimeline?
     private var isLoadingOlder = false
 
@@ -90,6 +92,8 @@ final class ChatModel {
             }
             await timeline?.observe { list in Task { @MainActor [weak self] in self?.messages = list } }
             isReady = true
+            session = matrix
+            changed = await timeline?.changedIdentities() ?? []
             await timeline?.markRead()
         } catch is CancellationError {} catch { self.error = error.localizedDescription }
     }
@@ -97,6 +101,16 @@ final class ChatModel {
     func act(_ work: @escaping (ChatTimeline) async throws -> Void) {
         guard let timeline else { return }
         Task { do { try await work(timeline) } catch { self.error = error.localizedDescription } }
+    }
+
+    func acceptKeys() {
+        guard let session else { return }
+        Task {
+            do {
+                for user in changed { try await session.acceptIdentity(of: user) }
+                changed = []
+            } catch { self.error = error.localizedDescription }
+        }
     }
 
     func loadOlder() {
@@ -180,6 +194,14 @@ struct ChatScreen: View {
 
     private var composer: some View {
         VStack(spacing: 8) {
+            if let user = chat.changed.first {
+                VStack(alignment: .leading, spacing: 10) {
+                    Label("Ключ безопасности изменился: \(model.name(of: user))", systemImage: "exclamationmark.shield.fill").font(.headline)
+                    Text("Отправка остановлена. Позвоните этому человеку обычным звонком и спросите, менял ли он телефон.").font(.subheadline)
+                    Button("Да, это точно он") { chat.acceptKeys() }.font(.headline).frame(minHeight: 44)
+                }
+                .padding(16).frame(maxWidth: .infinity, alignment: .leading).card()
+            }
             if let context = editing ?? replyTo {
                 HStack {
                     VStack(alignment: .leading) {

@@ -77,6 +77,9 @@ final class AppModel {
             guard let self else { throw MatrixError.notReady }
             return try await self.connect()
         }
+        calls.onIdle = { [weak self] in
+            if self?.backgroundedAt != nil { Task { await self?.matrix?.stop() } }
+        }
     }
 
     // MARK: Запуск
@@ -100,6 +103,7 @@ final class AppModel {
 
     func open(_ url: URL) {
         guard let link = InviteLink(url.absoluteString) else { return }
+        if stage == .launching { invite = link; return } // приложение открыли самой ссылкой
         guard stage == .welcome || stage == .rejected else {
             alert = "На этом телефоне уже выполнен вход."
             return
@@ -111,7 +115,11 @@ final class AppModel {
     /// Одно подключение на всех: экран, push и звонок не создают вторых экземпляров.
     func connect() async throws -> (MatrixSession, GateClient) {
         if let connecting {
-            do { return try await connecting.value } catch { self.connecting = nil }
+            do {
+                let services = try await connecting.value
+                try await services.0.start() // после фона синхронизация стоит, и VoIP push должен её разбудить
+                return services
+            } catch { self.connecting = nil }
         }
         let task = Task { () throws -> (MatrixSession, GateClient) in
             let stored = try SharedStore.loadSession()
@@ -196,7 +204,7 @@ final class AppModel {
         let storeKey = Data((0 ..< 32).map { _ in UInt8.random(in: 0 ... 255) }) // SystemRandomNumberGenerator криптостойкий
         let (session, _) = try await MatrixSession.login(credentials, deviceName: UIDevice.current.model, root: SharedStore.root, storeKey: storeKey,
                                                          load: { try SharedStore.loadSession() }, save: { SharedStore.saveSession($0) })
-        matrix = session
+        attach(session)
         let gate = Self.gate(request.server)
         try await gate.completeClaim(request.claimID)
         Keychain.delete("join")

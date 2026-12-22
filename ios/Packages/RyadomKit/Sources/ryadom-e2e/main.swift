@@ -146,6 +146,14 @@ func run() async throws {
     try check("в push нет ни текста, ни имён", !raw.contains("СЕКРЕТ") && !raw.contains("Миша") && !raw.contains("\\u0421\\u0415\\u041a") && raw.count > 100)
     try await mama.matrix.start()
 
+    print("— Подмена ключа")
+    let pinFile = admin.root.appendingPathComponent(admin.stored.storeID).appendingPathComponent("pins.json")
+    let goodPins = try Data(contentsOf: pinFile)
+    try JSONEncoder().encode([mama.matrix.userID: "другой ключ"]).write(to: pinFile)
+    do { try await a.send("не должно уйти"); try check("отправка остановлена, если ключ собеседника другой", false) }
+    catch is MatrixError { try check("отправка остановлена, если ключ собеседника другой", true) }
+    try goodPins.write(to: pinFile)
+
     print("— Звонок")
     let call = UUID().uuidString.lowercased()
     _ = try await admin.gate.startCall(id: call, to: mama.matrix.userID, video: false)

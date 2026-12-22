@@ -62,6 +62,7 @@ final class CallCenter: NSObject {
     @ObservationIgnored private var finished: [String] = []
     @ObservationIgnored private let ringback = Ringback()
     @ObservationIgnored private var voipToken: String?
+    @ObservationIgnored var onIdle: (() -> Void)?
     /// Возвращает подключённые службы, при необходимости поднимая их после push.
     @ObservationIgnored var services: (() async throws -> (MatrixSession, GateClient))?
 
@@ -124,7 +125,7 @@ final class CallCenter: NSObject {
             do {
                 guard let services else { throw MatrixError.notReady }
                 let (matrix, gate) = try await services()
-                guard await !matrix.hasChangedIdentity(member.userId) else { throw MatrixError.untrustedIdentity(member.displayName) }
+                guard try await !matrix.hasChangedIdentity(member.userId) else { throw MatrixError.untrustedIdentity(member.displayName) }
                 let call = Call(id: uuid.uuidString.lowercased(), uuid: uuid, peer: member.userId, name: member.displayName,
                                 ownDevice: matrix.deviceID, direction: .outgoing)
                 current = call
@@ -183,10 +184,14 @@ final class CallCenter: NSObject {
         let task = Task {
             do {
                 guard let services else { throw MatrixError.notReady }
-                let (_, gate) = try await services()
+                let (matrix, gate) = try await services()
+                guard try await !matrix.hasChangedIdentity(call.peer) else { throw MatrixError.untrustedIdentity(call.name) }
                 call.servers = Task { try await gate.iceServers() }
                 monitor(call)
-            } catch { feed(.localFailure, call) }
+            } catch {
+                notice = error.localizedDescription
+                feed(.localFailure, call)
+            }
         }
         call.tasks.append(task)
     }
@@ -365,6 +370,7 @@ final class CallCenter: NSObject {
             Task {
                 try? await Task.sleep(for: .seconds(reason == .local ? 0.2 : 1.5))
                 if current === call { current = nil }
+                if current == nil { onIdle?() }
             }
         }
     }

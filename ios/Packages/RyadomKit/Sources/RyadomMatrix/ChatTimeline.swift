@@ -61,14 +61,16 @@ public final class ChatTimeline: @unchecked Sendable {
 
     public let roomID: String
     private let room: Room
+    private let session: MatrixSession
     private let timeline: Timeline
     private let queue = DispatchQueue(label: "ryadom.timeline")
     private var items: [TimelineItem] = []
     private var handle: TaskHandle?
     private var observer: (@Sendable ([ChatMessage]) -> Void)?
 
-    init(room: Room) async throws {
+    init(room: Room, session: MatrixSession) async throws {
         self.room = room
+        self.session = session
         roomID = room.id()
         timeline = try await room.timeline()
     }
@@ -165,13 +167,24 @@ public final class ChatTimeline: @unchecked Sendable {
         try messageEventContentNew(msgtype: .text(content: .init(body: text, formatted: nil)))
     }
 
-    /// Чат мог потерять шифрование только при вмешательстве, поэтому проверяем перед каждой отправкой.
-    private func requireEncryption() throws {
+    /// Чат мог потерять шифрование, а собеседник сменить ключ только при вмешательстве,
+    /// поэтому проверяем и то и другое перед каждой отправкой.
+    private func requireEncryption() async throws {
         guard room.encryptionState() == .encrypted else { throw MatrixError.notEncrypted }
+        if let user = await changedIdentities().first {
+            throw MatrixError.untrustedIdentity((try? await room.memberDisplayName(userId: user)) ?? "собеседник")
+        }
+    }
+
+    /// Участники, чей ключ безопасности стал другим. Без сети сверка идёт по сохранённым данным.
+    public func changedIdentities() async -> [String] {
+        var changed: [String] = []
+        for user in (try? await room.activeHumanMemberIdsNoSync()) ?? [] where (try? await session.hasChangedIdentity(user)) == true { changed.append(user) }
+        return changed
     }
 
     public func send(_ text: String, replyTo eventID: String? = nil) async throws {
-        try requireEncryption()
+        try await requireEncryption()
         if let eventID {
             _ = try await timeline.sendReply(msg: content(text), eventId: eventID)
         } else {
@@ -180,7 +193,7 @@ public final class ChatTimeline: @unchecked Sendable {
     }
 
     public func edit(_ eventID: String, text: String) async throws {
-        try requireEncryption()
+        try await requireEncryption()
         try await timeline.edit(eventOrTransactionId: .eventId(eventId: eventID), newContent: .roomMessage(content: content(text)))
     }
 

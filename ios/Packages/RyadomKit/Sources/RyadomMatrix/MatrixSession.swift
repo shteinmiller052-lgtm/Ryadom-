@@ -88,15 +88,18 @@ public final class MatrixSession: @unchecked Sendable {
     private var handles: [TaskHandle] = []
     private var rooms: [Room] = []
     private var joining: Set<String> = []
+    private var generation = 0
     private let queue = DispatchQueue(label: "ryadom.rooms")
+    private let pins: PinStore
 
     public var onChats: (@Sendable ([ChatSummary]) -> Void)?
     public var onLink: (@Sendable (LinkState) -> Void)?
     public var onSignal: (@Sendable (CallSignal, SignalSender) -> Void)?
     public var onRevoked: (@Sendable () -> Void)?
 
-    private init(client: Client) throws {
+    private init(client: Client, folder: URL) throws {
         self.client = client
+        pins = PinStore(file: folder.appendingPathComponent("pins.json"))
         userID = try client.userId()
         deviceID = try client.deviceId()
     }
@@ -142,7 +145,7 @@ public final class MatrixSession: @unchecked Sendable {
                                    server: server, storeKey: storeKey, storeID: storeID)
         save(stored)
         await client.encryption().waitForE2eeInitializationTasks()
-        return (try MatrixSession(client: client), stored)
+        return (try MatrixSession(client: client, folder: root.appendingPathComponent(storeID)), stored)
     }
 
     public static func restore(_ stored: StoredSession, root: URL, process: Process, roomID: String? = nil,
@@ -155,7 +158,7 @@ public final class MatrixSession: @unchecked Sendable {
         } else {
             try await client.restoreSession(session: stored.sdk)
         }
-        return try MatrixSession(client: client)
+        return try MatrixSession(client: client, folder: root.appendingPathComponent(stored.storeID))
     }
 
     public func logout() async throws { try await client.logout() }
@@ -179,9 +182,16 @@ public final class MatrixSession: @unchecked Sendable {
         try await client.encryption().recover(recoveryKey: key.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
-    /// Ключ безопасности собеседника изменился со времени последнего общения.
-    public func hasChangedIdentity(_ user: String) async -> Bool {
-        (try? await client.encryption().userIdentity(userId: user, fallbackToServer: true))?.hasVerificationViolation() ?? false
+    /// Ключ собеседника запоминается при первом общении. Если позже он стал другим,
+    /// отправка и звонки останавливаются, пока человек сам не подтвердит новый ключ.
+    public func hasChangedIdentity(_ user: String) async throws -> Bool {
+        guard user != userID, let key = try await fingerprint(of: user) else { return false }
+        return pins.check(user, key) == false
+    }
+
+    public func acceptIdentity(of user: String) async throws {
+        guard let key = try await fingerprint(of: user) else { throw MatrixError.notReady }
+        pins.accept(user, key)
     }
 
     public func fingerprint(of user: String) async throws -> String? {
@@ -254,19 +264,21 @@ public final class MatrixSession: @unchecked Sendable {
                 }
             }
             let snapshot = rooms
+            generation += 1
+            let current = generation
             for room in snapshot where room.membership() == .invited && joining.insert(room.id()).inserted {
                 // Чужих на сервере нет, поэтому приглашения внутри семьи принимаются сами.
                 Task {
                     do { try await room.join() } catch { self.forgetJoin(room.id()) }
                 }
             }
-            Task { await self.publish(snapshot) }
+            Task { await self.publish(snapshot, current) }
         }
     }
 
     private func forgetJoin(_ id: String) { queue.async { self.joining.remove(id) } }
 
-    private func publish(_ rooms: [Room]) async {
+    private func publish(_ rooms: [Room], _ number: Int) async {
         var chats: [ChatSummary] = []
         for room in rooms where room.membership() == .joined {
             guard let info = try? await room.roomInfo() else { continue }
@@ -283,7 +295,8 @@ public final class MatrixSession: @unchecked Sendable {
             chats.append(ChatSummary(id: info.id, title: info.displayName ?? "Чат", peerID: info.isDm ? info.heroes.first?.userId : nil,
                                      preview: preview, date: date, unread: Int(info.numUnreadMessages), isFavourite: info.isFavourite))
         }
-        onChats?(chats)
+        let result = chats
+        queue.async { if number == self.generation { self.onChats?(result) } } // устаревший снимок не затирает новый
     }
 
     /// Личный чат с человеком: существующий или новый, всегда зашифрованный.
@@ -299,7 +312,7 @@ public final class MatrixSession: @unchecked Sendable {
     public func chat(_ roomID: String) async throws -> ChatTimeline {
         guard let room = try client.getRoom(roomId: roomID) else { throw MatrixError.notReady }
         guard try await room.latestEncryptionState() == .encrypted else { throw MatrixError.notEncrypted }
-        return try await ChatTimeline(room: room)
+        return try await ChatTimeline(room: room, session: self)
     }
 
     // MARK: Push
@@ -335,6 +348,36 @@ public final class MatrixSession: @unchecked Sendable {
         guard let info = message.encryptionInfo, let device = info.senderDeviceId,
               let signal = try? JSONDecoder().decode(CallSignal.self, from: Data(message.content.utf8)) else { return }
         onSignal?(signal, SignalSender(userID: info.senderId, deviceID: device, isTrusted: info.shieldState == .none))
+    }
+}
+
+/// Ключи собеседников, увиденные при первом общении.
+final class PinStore: @unchecked Sendable {
+    private let file: URL
+    private let lock = NSLock()
+    init(file: URL) { self.file = file }
+
+    private func load() -> [String: String] { (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode([String: String].self, from: $0) } ?? [:] }
+
+    func check(_ user: String, _ key: String) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        var all = load()
+        if let known = all[user] { return known == key }
+        all[user] = key
+        save(all)
+        return true
+    }
+
+    func accept(_ user: String, _ key: String) {
+        lock.lock(); defer { lock.unlock() }
+        var all = load()
+        all[user] = key
+        save(all)
+    }
+
+    private func save(_ all: [String: String]) {
+        guard let data = try? JSONEncoder().encode(all) else { return }
+        try? data.write(to: file, options: .atomic)
     }
 }
 
