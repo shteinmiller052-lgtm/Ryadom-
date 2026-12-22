@@ -311,7 +311,10 @@ final class CallCenter: NSObject {
             case .sendHangup: try? await send(.hangup, call)
             case let .reportServer(action):
                 guard let (_, gate) = try? await services?() else { return }
-                _ = action == .decline ? try? await gate.declineCall(id: call.id) : try? await gate.endCall(id: call.id)
+                switch action {
+                case .decline: _ = try? await gate.declineCall(id: call.id)
+                case .end: _ = try? await gate.endCall(id: call.id)
+                }
             case .restartICE:
                 guard let media = call.media else { return }
                 let sdp = try await media.makeOffer(restart: true)

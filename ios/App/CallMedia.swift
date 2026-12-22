@@ -42,7 +42,7 @@ final class CallMedia: NSObject {
     func makeOffer(restart: Bool) async throws -> String {
         let constraints = RTCMediaConstraints(
             mandatoryConstraints: restart ? [kRTCMediaConstraintsIceRestart: kRTCMediaConstraintsValueTrue] : nil, optionalConstraints: nil)
-        let sdp = try await description { self.connection.offer(for: constraints, completionHandler: $0) }
+        let sdp = try await makeSDP { self.connection.offer(for: constraints, completionHandler: $0) }
         try await apply { self.connection.setLocalDescription(sdp, completionHandler: $0) }
         return sdp.sdp
     }
@@ -50,7 +50,7 @@ final class CallMedia: NSObject {
     func accept(offer: String) async throws -> String {
         try await apply { self.connection.setRemoteDescription(RTCSessionDescription(type: .offer, sdp: offer), completionHandler: $0) }
         let none = RTCMediaConstraints(mandatoryConstraints: nil, optionalConstraints: nil)
-        let sdp = try await description { self.connection.answer(for: none, completionHandler: $0) }
+        let sdp = try await makeSDP { self.connection.answer(for: none, completionHandler: $0) }
         try await apply { self.connection.setLocalDescription(sdp, completionHandler: $0) }
         return sdp.sdp
     }
@@ -71,7 +71,7 @@ final class CallMedia: NSObject {
         connection.close()
     }
 
-    private func description(_ body: @escaping (@escaping (RTCSessionDescription?, Error?) -> Void) -> Void) async throws -> RTCSessionDescription {
+    private func makeSDP(_ body: @escaping (@escaping (RTCSessionDescription?, Error?) -> Void) -> Void) async throws -> RTCSessionDescription {
         try await withCheckedThrowingContinuation { continuation in
             body { sdp, error in
                 if let sdp { continuation.resume(returning: sdp) } else { continuation.resume(throwing: error ?? CocoaError(.featureUnsupported)) }
