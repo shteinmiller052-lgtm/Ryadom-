@@ -87,6 +87,7 @@ fun ProfileScreen(model: AppModel, activity: MainActivity, user: String) {
         Column(Modifier.padding(horizontal = 8.dp)) {
             member.birthday?.let { InfoRow(Glyphs.Gift, it.shownWithYear, birthdayNote(it)) }
             InfoRow(Glyphs.Shield, "Сквозное шифрование", "Сравните код безопасности при встрече") { model.pages += Page.Safety(user) }
+            member.note?.ifEmpty { null }?.let { InfoRow(Glyphs.People, "Приглашение для: $it", "Видите только вы") }
             if (model.me?.isAdmin == true) InfoRow(Glyphs.Device, "Устройства и доступ") { model.pages += Page.Devices(member) }
             InfoRow(Glyphs.Camera, if (photo == null) "Поставить фото" else "Поставить другое фото", if (isMine) "Это фото выбрали вы, его видите только вы." else "Новое фото будете видеть только вы.", onClick = pick)
             if (isMine) InfoRow(Glyphs.Trash, "Убрать моё фото", tint = Danger) { model.act { model.photos.choose(null, user) } }

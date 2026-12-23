@@ -62,10 +62,7 @@ suspend fun run(args: Array<String>) {
     refused("неверный код отклонён", "code_wrong") { open.claim(link, if (new.code == "000000") "1" else "000000", mama.key, "x", null, march8, asksName = false) }
     refused("день рождения обязателен", "birthday_required") { open.claim(link, new.code, mama.key, "x", null, null, asksName = false) }
     val c2 = open.claim(link, new.code, mama.key, "Samsung SM-S921B", null, march8, asksName = false)
-    refused("до решения администратора входа нет", "state") { open.redeem(c2.claimId, mama.key) }
-    check("цифры для сверки совпали", admin.gate.pendingClaims().first().pairingCode == PairingCode.make(c2.claimId, mama.key.publicKey))
-    admin.gate.decide(c2.claimId, true)
-    check("заявка одобрена", open.claimStatus(c2.claimId, DeviceKey.import(mama.key.export())!!) == "approved")
+    check("новый человек входит без ожидания", open.claimStatus(c2.claimId, DeviceKey.import(mama.key.export())!!) == "approved")
     mama.signIn(c2, server)
     val family = mama.gate.members()
     check("оба видят друг друга в составе семьи", family.map { it.userId }.containsAll(listOf(admin.matrix.userId, mama.matrix.userId)))
@@ -172,6 +169,8 @@ suspend fun run(args: Array<String>) {
     val phone2 = Phone("Мама, новый", root)
     val di = admin.gate.createDeviceInvite(mama.matrix.userId)
     val c3 = open.claim(InviteLink.parse(di.link)!!, di.code, phone2.key, "Xiaomi", null, null, asksName = false)
+    refused("новый телефон ждёт решения", "state") { open.redeem(c3.claimId, phone2.key) }
+    check("цифры для сверки совпали", admin.gate.pendingClaims().first { it.id == c3.claimId }.pairingCode == PairingCode.make(c3.claimId, phone2.key.publicKey))
     admin.gate.decide(c3.claimId, true)
     phone2.signIn(c3, server)
     check("без ключа восстановления новому телефону не доверяют", phone2.matrix.userId == mama.matrix.userId && !phone2.matrix.isDeviceTrusted())
@@ -192,6 +191,9 @@ suspend fun run(args: Array<String>) {
     phone2.matrix.recover(recovery)
     wait("после ключа восстановления телефон подтверждён") { phone2.matrix.isDeviceTrusted() }
     wait("старая переписка открылась") { p2.messages.value.any { it.text == "Исправлено" } }
+
+    twoPhones(admin, mama, phone2, m2, p2, server, root)
+    chosenNames(admin, server, root)
 
     println("— Отзыв потерянного телефона")
     val revoked = CompletableDeferred<Unit>()
@@ -221,6 +223,43 @@ suspend fun outage(a: Phone, b: Phone) {
     wait("оба сообщения дошли", 60) { listOf("в обрыв", "после обрыва").all { t -> y.messages.value.any { it.text == t } } }
 }
 
+/** Звонок, переписка и имя общие у всех телефонов человека. */
+suspend fun twoPhones(admin: Phone, mama: Phone, phone2: Phone, m2: ChatTimeline, p2: ChatTimeline, server: String, root: File) {
+    val open = GateClient(server)
+    println("— Два телефона у одного человека")
+    val twice = UUID.randomUUID().toString()
+    admin.matrix.send(CallSignal(twice, admin.matrix.deviceId, CallSignal.Body.Offer("O")), mama.matrix.userId, null)
+    for (phone in listOf(mama, phone2)) wait("вызов звонит на обоих телефонах") { phone.signals.any { it.first.callId == twice && it.second.isTrusted } }
+    p2.send("С нового телефона")
+    wait("сообщение с одного телефона видно на другом") { m2.messages.value.any { it.text == "С нового телефона" && it.isOwn } }
+    val name = "Мама " + UUID.randomUUID().toString().take(8)
+    check("имя сменилось", phone2.gate.rename(name).run { displayName == name && canRename })
+    check("новое имя видят остальные", admin.gate.members().first { it.userId == mama.matrix.userId }.displayName == name)
+    refused("чужое имя занять нельзя", "name_taken") { phone2.gate.rename("МИША") }
+    val ownInvite = admin.gate.createDeviceInvite(admin.matrix.userId)
+    val own = Phone("Миша, второй", root)
+    val ownClaim = open.claim(InviteLink.parse(ownInvite.link)!!, ownInvite.code, own.key, "Samsung SM-A566E", null, null)
+    check("для своего второго телефона имя и дату не спрашивают", ownClaim.displayName == "Миша")
+    admin.gate.decide(ownClaim.claimId, true)
+    own.signIn(ownClaim, server)
+    check("второй телефон администратора тоже администратор", own.matrix.userId == admin.matrix.userId && own.gate.me().isAdmin)
+}
+
+suspend fun chosenNames(admin: Phone, server: String, root: File) {
+    val open = GateClient(server)
+    val march8 = Birthday(8, 3)
+    println("— Имя при входе")
+    val guest = admin.gate.createInvite("сосед Коля"); val chosen = "Николай " + UUID.randomUUID().toString().take(8)
+    val entered = Phone(chosen, root)
+    suspend fun ask(who: String?, day: Birthday?) = open.claim(InviteLink.parse(guest.link)!!, guest.code, entered.key, "x", who, day)
+    refused("сервер просит выбрать имя", "name_required") { ask(null, null) }
+    refused("занятое имя не подходит", "name_taken") { ask("миша", null) }
+    refused("после имени просит день рождения", "birthday_required") { ask(chosen, null) }
+    entered.signIn(ask(chosen, march8), server)
+    check("администратор видит имя и свою пометку", admin.gate.members().first { it.userId == entered.matrix.userId }.run { displayName == chosen && note == "сосед Коля" })
+    check("остальные пометку не видят", entered.gate.members().all { it.note == null })
+}
+
 /** Новый человек появляется, когда остальные уже переписываются, и ему пишут, не дожидаясь, пока он всё настроит. */
 suspend fun newcomers(args: Array<String>) {
     val invite = InviteLink.parse(args[0])!!
@@ -235,7 +274,6 @@ suspend fun newcomers(args: Array<String>) {
         val phone = Phone(name, root)
         val new = admin.gate.createInvite(name)
         val claim = open.claim(InviteLink.parse(new.link)!!, new.code, phone.key, "Android", null, day, asksName = false)
-        admin.gate.decide(claim.claimId, true)
         return phone to claim
     }
     suspend fun ChatTimeline.sees(text: String) = messages.value.any { it.text == text && it.isContent }

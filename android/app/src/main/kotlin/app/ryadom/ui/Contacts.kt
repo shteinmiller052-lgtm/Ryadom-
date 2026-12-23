@@ -148,13 +148,13 @@ fun InviteDialog(model: AppModel, member: Member?, onClose: () -> Unit) {
             Column(Modifier.align(Alignment.TopCenter).widthIn(max = 560.dp).verticalScroll(rememberScrollState()).systemBarsPadding().imePadding().padding(24.dp), Arrangement.spacedBy(18.dp)) {
                 val ready = invite
                 Title(if (member == null) "Приглашение" else "Новый телефон")
-                if (ready != null) Ready(ready, member != null, isMe) else {
+                if (ready != null) Ready(ready, member != null, isMe, model.me?.canRename == true) else {
                     if (member != null) {
                         Text(if (isMe) "Вы сможете войти ещё с одного телефона. Этот продолжит работать, переписка и звонки будут на обоих."
                             else "${member.displayName} сможет войти с нового телефона. Старый продолжит работать, пока вы его не отключите.")
                     } else {
                         Text("Для кого приглашение?", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-                        Text("Пометка поможет вам узнать человека, когда он попросится войти. Имя он выберет сам.")
+                        Text(if (model.me?.canRename == true) "Пометка только для вас: вы увидите её в профиле человека. Имя он выберет сам." else "Под этим именем его увидят остальные.")
                         BigField(note, { note = it.take(NAME_LIMIT) }, "Например, сосед Коля", singleLine = true)
                     }
                     error?.let { Problem(it) }
@@ -176,7 +176,7 @@ fun InviteDialog(model: AppModel, member: Member?, onClose: () -> Unit) {
 }
 
 @Composable
-private fun Ready(invite: NewInvite, isDevice: Boolean, isMe: Boolean) {
+private fun Ready(invite: NewInvite, isDevice: Boolean, isMe: Boolean, isDirect: Boolean) {
     val context = LocalContext.current
     val qr = remember(invite.link) { qr(invite.link) }
     Text("1. Отправьте ссылку", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
@@ -188,7 +188,9 @@ private fun Ready(invite: NewInvite, isDevice: Boolean, isMe: Boolean) {
     }
     Text("2. Код назовите голосом", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
     Text(invite.code, Modifier.fillMaxWidth(), style = bigCode())
-    Secondary("Не пишите код рядом со ссылкой: по отдельности они бесполезны для посторонних. Приглашение сработает один раз и действует 48 часов. Потом вы увидите заявку и решите, впустить ли человека.")
+    Secondary("Не пишите код рядом со ссылкой: по отдельности они бесполезны для посторонних. Приглашение сработает один раз и действует 48 часов. " +
+        // Прежний сервер и о новом человеке спрашивает администратора.
+        if (isDirect && !isDevice) "Как только человек введёт код, он сразу войдёт." else "Потом вы увидите заявку и решите, впустить ли человека.")
     if (isDevice) {
         Text("3. Ключ восстановления", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
         Text("Новый телефон спросит его, чтобы открыть старую переписку. Ключ показан на ${if (isMe) "этом" else "прежнем"} телефоне: Настройки, «Ключ восстановления».")

@@ -15,6 +15,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.Person
 import androidx.core.content.ContextCompat
+import app.ryadom.core.Member
 import app.ryadom.core.NewMessages
 
 /** Все уведомления приложения. Текст расшифрован на этом же телефоне и никуда не отправляется. */
@@ -71,6 +72,10 @@ class Notices(private val context: Context) {
 
     fun claim(name: String) = post(null, ID_CLAIM, base(CLAIMS).setContentTitle("$name просит разрешения войти").setContentText("Сверьте цифры и решите, впустить ли человека.")
         .setContentIntent(openApp(TAB, AppModel.Tab.Contacts.name)).build())
+
+    /** По приглашению вошёл новый человек: администратор узнаёт об этом сразу. */
+    fun joined(member: Member) = post("joined", member.userId.hashCode(), base(CLAIMS).setContentTitle("${member.displayName} теперь в контактах")
+        .setContentText(member.note?.let { "Приглашение для: $it" } ?: "Человек вошёл по вашему приглашению.").setContentIntent(openApp(TAB, AppModel.Tab.Contacts.name)).build())
 
     fun clearClaims() = manager.cancel(ID_CLAIM)
     fun clearAll() = manager.cancelAll()

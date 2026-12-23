@@ -48,9 +48,9 @@ class RyadomApplication : Application() {
     }
 }
 
-/** Заявка, которая ждёт решения администратора. Переживает перезапуск приложения. */
+/** Вход, который ещё не закончен. `isApproved`: ссылки и кода хватило, решения ждать не нужно. Переживает перезапуск приложения. */
 @Serializable
-data class JoinRequest(val server: String, val claimId: String, val displayName: String, val familyName: String, val key: String) {
+data class JoinRequest(val server: String, val claimId: String, val displayName: String, val familyName: String, val key: String, val isApproved: Boolean = false) {
     val deviceKey get() = DeviceKey.import(key)
     val pairingCode get() = deviceKey?.let { PairingCode.make(claimId, it.publicKey) }.orEmpty()
 }
@@ -293,7 +293,7 @@ class AppModel(val app: RyadomApplication, val crashes: Crashes) {
     suspend fun submit(link: InviteLink, code: String, name: String, birthday: Birthday?) {
         val key = DeviceKey.generate()
         val result = GateClient(link.server).claim(link, code, key, deviceModel, name.trim(), birthday)
-        val join = JoinRequest(link.server, result.claimId, result.displayName, result.familyName, key.export())
+        val join = JoinRequest(link.server, result.claimId, result.displayName, result.familyName, key.export(), result.status == "approved")
         withContext(Dispatchers.IO) { vault.write("join", JoinRequest.serializer(), join) }
         request = join
         invite = null
@@ -407,6 +407,7 @@ class AppModel(val app: RyadomApplication, val crashes: Crashes) {
                 a.await() to b.await().distinctBy { it.userId }
             }
             if (self != me) { me = self; save("me", Me.serializer(), self) }
+            if (me?.isAdmin == true && !isVisible && members.isNotEmpty()) all.filter { new -> members.none { it.userId == new.userId } }.forEach { notices.joined(it) }
             if (all != members) { members = all; save("members", MEMBERS, all) }
             if (me?.isAdmin == true) {
                 val known = pendingClaims.map { it.id }.toSet()

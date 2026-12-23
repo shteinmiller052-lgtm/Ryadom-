@@ -164,12 +164,13 @@ private fun EnterBirthday(isBusy: Boolean, error: String?, submit: (Birthday) ->
 @Composable
 private fun Waiting(model: AppModel) {
     val request = model.request ?: return
-    if (model.isEntering) {
-        Title("Вас впустили")
+    if (model.isEntering || request.isApproved) {
+        Title("Почти готово")
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             CircularProgressIndicator(Modifier.size(28.dp))
-            Text("Настраиваем шифрование. Обычно это занимает несколько секунд.")
+            Text(if (model.entryProblem == null) "Настраиваем шифрование. Обычно это занимает несколько секунд." else "Приложение само пробует ещё раз.")
         }
+        model.entryProblem?.let { Problem(it) }
         return
     }
     Title("${request.displayName}, вас сейчас впустят")

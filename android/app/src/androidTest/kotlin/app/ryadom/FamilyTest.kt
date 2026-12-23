@@ -225,11 +225,7 @@ class FamilyTest {
             val invite = admin.gate.createInvite("Моя мама")
             GateClient(server).claim(InviteLink.parse(invite.link)!!, invite.code, mama.key, "Samsung SM-S921B", "Мама", Birthday(12, 5))
         }
-        text("Мама просит разрешения войти")
-        text(PairingCode.make(claim.claimId, mama.key.publicKey))
-        shot("claim")
-        tap("Впустить")
-        waitFor("заявка одобрена") { GateClient(server).claimStatus(claim.claimId, mama.key) == "approved" }
+        assertEquals("новый человек входит без ожидания", "approved", claim.status)
         runBlocking { mama.signIn(claim, server) }
         waitFor("телефон мамы подписан") { mama.matrix.isDeviceTrusted() }
         text("12 мая")
@@ -238,6 +234,7 @@ class FamilyTest {
         // Профиль: фото мамы приходит с сервера, код безопасности одинаков на двух телефонах
         runBlocking { mama.matrix.setPhoto(portrait()) }
         text("12 мая").click()
+        text("Приглашение для: Моя мама")
         text("Сквозное шифрование")
         waitFor("фото контакта") { model.photos.ready(mama.matrix.userId, large = true) != null }
         shot("profile")
@@ -249,6 +246,18 @@ class FamilyTest {
         text("Сквозное шифрование")
         label("Назад").click()
         text("12 мая")
+
+        // Новый телефон уже существующего человека по-прежнему ждёт решения
+        val second = DeviceKey.generate()
+        val waiting = runBlocking {
+            val invite = admin.gate.createDeviceInvite(mama.matrix.userId)
+            GateClient(server).claim(InviteLink.parse(invite.link)!!, invite.code, second, "Samsung SM-A566E", null, null)
+        }
+        text("Мама входит с нового телефона")
+        text(PairingCode.make(waiting.claimId, second.publicKey))
+        shot("claim")
+        tap("Отклонить")
+        waitFor("заявка отклонена") { GateClient(server).claimStatus(waiting.claimId, second) == "rejected" }
 
         // Сообщение при закрытом приложении
         val room = runBlocking { mama.matrix.directRoom(admin.matrix.userId) }
@@ -440,7 +449,6 @@ class FamilyTest {
         runBlocking {
             val invite = admin.gate.createInvite("Катя")
             val request = GateClient(server).claim(InviteLink.parse(invite.link)!!, invite.code, katya.key, "Xiaomi 14", "Катя", Birthday(3, 9))
-            admin.gate.decide(request.claimId, true)
             katya.signIn(request, server)
         }
         waitFor("новый контакт появился сам", 40) { model.contacts.any { it.displayName == "Катя" } }
@@ -478,6 +486,12 @@ class FamilyTest {
         waitFor("новое фото видит мама") { mama.matrix.photoAddress(admin.matrix.userId) != null }
         text("Убрать фото")
         shot("my-profile")
+        tap("Изменить имя")
+        field().text = "Михаил"
+        shot("rename")
+        tap("Сохранить")
+        text("Михаил")
+        waitFor("новое имя видит мама") { mama.gate.members().any { it.userId == admin.matrix.userId && it.displayName == "Михаил" } }
         label("Назад").click()
         tap("Оформление")
         tap("Тёмная")
