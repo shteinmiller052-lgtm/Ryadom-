@@ -22,6 +22,10 @@ jobs:
             # Ошибки компилятора видны прямо на странице сборки.
             grep -E '^e: |FAILED|error:|requires' build.log | sort -u | head -40 | sed 's/^/::error::/'
             tail -40 build.log; exit 1; }
+          cp app/build/outputs/apk/release/app-release.apk build/current.apk
+          RYADOM_BUILD=2 ./gradlew --console=plain :app:assembleRelease > build.log 2>&1 || { tail -40 build.log; exit 1; }
+          mv app/build/outputs/apk/release/app-release.apk build/next.apk
+          mv build/current.apk app/build/outputs/apk/release/app-release.apk
           ls -la app/build/outputs/apk/*/
       - name: Проверка в эмуляторе
         env: { RYADOM_SITES: "https://matrix-client.matrix.org,https://chat.doskamess.ru" }

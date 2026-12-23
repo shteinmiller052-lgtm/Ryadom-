@@ -6,28 +6,55 @@ import app.ryadom.core.CallSignal
 import app.ryadom.core.IceServer
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import org.webrtc.AudioTrack
+import org.webrtc.Camera2Enumerator
+import org.webrtc.CameraVideoCapturer
 import org.webrtc.DataChannel
+import org.webrtc.DefaultVideoDecoderFactory
+import org.webrtc.DefaultVideoEncoderFactory
+import org.webrtc.EglBase
 import org.webrtc.IceCandidate
 import org.webrtc.MediaConstraints
 import org.webrtc.MediaStream
+import org.webrtc.MediaStreamTrack
 import org.webrtc.PeerConnection
 import org.webrtc.PeerConnectionFactory
+import org.webrtc.RtpParameters
+import org.webrtc.RtpTransceiver
 import org.webrtc.SdpObserver
 import org.webrtc.SessionDescription
+import org.webrtc.SurfaceTextureHelper
+import org.webrtc.VideoSource
+import org.webrtc.VideoTrack
 import org.webrtc.audio.JavaAudioDeviceModule
 
 /**
- * Звук одного разговора. WebRTC сам шифрует его DTLS-SRTP, а отпечаток ключа
+ * Звук и видео одного разговора. WebRTC сам шифрует его DTLS-SRTP, а отпечаток ключа
  * приходит внутри сквозного шифрования, поэтому TURN видит только шифротекст.
  */
-class CallMedia(context: Context, servers: List<IceServer>, private val onCandidate: (CallSignal.Candidate) -> Unit, private val onState: (State) -> Unit) {
+class CallMedia(private val context: Context, servers: List<IceServer>, private val onCandidate: (CallSignal.Candidate) -> Unit, private val onState: (State) -> Unit,
+                private val onCameraLost: () -> Unit = {}) {
     enum class State { Connected, Disconnected, Failed }
 
     private val factory: PeerConnectionFactory
     private val connection: PeerConnection
     private val microphone: AudioTrack
+    /** Общий для кодеков и экрана: картинка не копируется через память. */
+    private val egl = EglBase.create()
+    val eglContext: EglBase.Context get() = egl.eglBaseContext
+    private val source: VideoSource
+    /** Своя картинка. Дорожка есть в каждом звонке, поэтому камеру можно включить без нового согласования. */
+    val ownVideo: VideoTrack
+    private var camera: Camera? = null
+    private val cameraLock = Mutex()
+    @Volatile var isFront = true
+        private set
     @Volatile private var closed = false
 
     init {
@@ -35,7 +62,9 @@ class CallMedia(context: Context, servers: List<IceServer>, private val onCandid
         val audio = JavaAudioDeviceModule.builder(context.applicationContext)
             .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
             .createAudioDeviceModule()
-        factory = PeerConnectionFactory.builder().setAudioDeviceModule(audio).createPeerConnectionFactory()
+        factory = PeerConnectionFactory.builder().setAudioDeviceModule(audio)
+            .setVideoEncoderFactory(DefaultVideoEncoderFactory(egl.eglBaseContext, true, true)).setVideoDecoderFactory(DefaultVideoDecoderFactory(egl.eglBaseContext))
+            .createPeerConnectionFactory()
         audio.release() // фабрика держит свою ссылку
         val config = PeerConnection.RTCConfiguration(servers.map {
             PeerConnection.IceServer.builder(it.urls).setUsername(it.username.orEmpty()).setPassword(it.credential.orEmpty()).createIceServer()
@@ -49,6 +78,56 @@ class CallMedia(context: Context, servers: List<IceServer>, private val onCandid
         connection = checkNotNull(factory.createPeerConnection(config, Observer())) { "Не удалось подготовить звонок." }
         microphone = factory.createAudioTrack("audio", factory.createAudioSource(MediaConstraints()))
         connection.addTrack(microphone, listOf("call"))
+        source = factory.createVideoSource(false)
+        ownVideo = factory.createVideoTrack("video", source)
+        ownVideo.setEnabled(false)
+        connection.addTrack(ownVideo, listOf("call")).run {
+            // При плохой связи уменьшается картинка, а голос остаётся разборчивым.
+            parameters = parameters.apply { degradationPreference = RtpParameters.DegradationPreference.BALANCED; encodings.forEach { it.maxBitrateBps = 1_800_000 } }
+        }
+    }
+
+    private val videoLine get() = connection.transceivers.firstOrNull { it.mediaType == MediaStreamTrack.MediaType.MEDIA_TYPE_VIDEO }
+
+    /** Обе стороны умеют видео. Известно после обмена предложением и ответом. */
+    val canVideo get() = !closed && videoLine?.currentDirection == RtpTransceiver.RtpTransceiverDirection.SEND_RECV
+    val peerVideo: VideoTrack? by lazy { videoLine?.receiver?.track() as? VideoTrack }
+
+    private inner class Camera(front: Boolean) : CameraVideoCapturer.CameraEventsHandler {
+        private val cameras = Camera2Enumerator(context)
+        private val frames = SurfaceTextureHelper.create("camera", egl.eglBaseContext)
+        private val capturer: CameraVideoCapturer
+
+        init {
+            val names = cameras.deviceNames
+            val name = names.firstOrNull { cameras.isFrontFacing(it) == front } ?: names.firstOrNull()
+            if (name == null) { frames.dispose(); error("На телефоне нет камеры.") }
+            capturer = cameras.createCapturer(name, this)
+            capturer.initialize(frames, context, source.capturerObserver)
+            capturer.startCapture(1280, 720, 30)
+        }
+
+        fun stop() { runCatching { capturer.stopCapture() }; capturer.dispose(); frames.dispose() }
+
+        override fun onCameraError(message: String?) = lost()
+        override fun onCameraFreezed(message: String?) = lost()
+        override fun onCameraDisconnected() = lost()
+        private fun lost() { if (!closed && camera === this) onCameraLost() }
+        override fun onCameraOpening(name: String?) {}
+        override fun onFirstFrameAvailable() {}
+        override fun onCameraClosed() {}
+    }
+
+    /** Камера работает только пока включена: значок камеры на телефоне гаснет сразу после выключения. */
+    suspend fun setCamera(on: Boolean, front: Boolean = isFront) = withContext(Dispatchers.IO) {
+        cameraLock.withLock {
+            if (closed) return@withLock
+            if (on == (camera != null) && front == isFront) return@withLock
+            camera?.also { camera = null; it.stop() }
+            isFront = front
+            ownVideo.setEnabled(on)
+            if (on) try { camera = Camera(front) } catch (e: Exception) { ownVideo.setEnabled(false); throw e }
+        }
     }
 
     var isMuted: Boolean
@@ -78,8 +157,15 @@ class CallMedia(context: Context, servers: List<IceServer>, private val onCandid
     fun close() {
         if (closed) return
         closed = true
+        ownVideo.setEnabled(false)
         // Освобождение ждёт потоки WebRTC, поэтому главный поток его не выполняет.
-        Thread { connection.dispose(); factory.dispose() }.start()
+        Thread {
+            runBlocking { cameraLock.withLock { camera?.stop(); camera = null } }
+            connection.dispose()
+            source.dispose()
+            factory.dispose()
+            egl.release()
+        }.start()
     }
 
     private suspend fun create(start: (SdpObserver) -> Unit): SessionDescription = suspendCancellableCoroutine { c ->

@@ -97,6 +97,20 @@ fun SetupCard(model: AppModel) {
     }
 }
 
+/** Новая версия: что в ней изменилось и одна кнопка. */
+@Composable
+fun UpdateCard(model: AppModel, activity: MainActivity) {
+    val release = model.updates.available ?: return
+    val part = model.updates.part
+    Column(Modifier.padding(horizontal = 8.dp, vertical = 4.dp).fillMaxWidth().card().padding(16.dp), Arrangement.spacedBy(10.dp)) {
+        Text("Вышла новая версия", fontSize = 18.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold)
+        for (note in release.notes.take(6)) Text("• $note")
+        if (part != null) LinearProgressIndicator({ part }, Modifier.fillMaxWidth(), color = Accent, trackColor = Theme.colors.line)
+        BigButton(if (part == null) "Обновить" else "Загружаем…", enabled = part == null) { activity.update() }
+        Small("Загрузка ${fileSize(release.size)}. Переписка останется на месте.")
+    }
+}
+
 @Composable
 private fun ClaimCard(model: AppModel, claim: PendingClaim) {
     var isBusy by remember { mutableStateOf(false) }

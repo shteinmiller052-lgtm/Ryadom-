@@ -40,16 +40,19 @@ class CallAudio(private val context: Context, private val scope: CoroutineScope)
     private var ready = CompletableDeferred<Boolean>()
     private var focus: AudioFocusRequest? = null
     private var tone: ToneGenerator? = null
+    private var type = CallAttributesCompat.CALL_TYPE_AUDIO_CALL
+    private var current: CallEndpointCompat? = null
 
-    fun begin(name: String, incoming: Boolean, listener: Listener) {
+    fun begin(name: String, incoming: Boolean, video: Boolean, listener: Listener) {
         val ready = CompletableDeferred<Boolean>().also { ready = it }
+        type = if (video) CallAttributesCompat.CALL_TYPE_VIDEO_CALL else CallAttributesCompat.CALL_TYPE_AUDIO_CALL
         session = scope.launch {
             try {
                 val telecom = CallsManager(context)
-                telecom.registerAppWithTelecom(CallsManager.CAPABILITY_BASELINE)
+                telecom.registerAppWithTelecom(CallsManager.CAPABILITY_SUPPORTS_VIDEO_CALLING)
                 val attributes = CallAttributesCompat(name, Uri.parse("ryadom:call"),
                     if (incoming) CallAttributesCompat.DIRECTION_INCOMING else CallAttributesCompat.DIRECTION_OUTGOING,
-                    CallAttributesCompat.CALL_TYPE_AUDIO_CALL, 0)
+                    type, 0)
                 telecom.addCall(attributes,
                     onAnswer = { listener.onAnswer() },
                     onDisconnect = { listener.onDisconnect() },
@@ -59,7 +62,7 @@ class CallAudio(private val context: Context, private val scope: CoroutineScope)
                 ) {
                     control = this
                     launch { availableEndpoints.collect { endpoints = it } }
-                    launch { currentCallEndpoint.collect { listener.onSpeaker(it.type == CallEndpointCompat.TYPE_SPEAKER) } }
+                    launch { currentCallEndpoint.collect { current = it; listener.onSpeaker(it.type == CallEndpointCompat.TYPE_SPEAKER) } }
                     var first = true // начальное значение не должно отменить выбор, сделанный до соединения
                     launch { isMuted.collect { if (!first) listener.onMuted(it); first = false } }
                     ready.complete(true)
@@ -77,7 +80,7 @@ class CallAudio(private val context: Context, private val scope: CoroutineScope)
 
     /** Трубку взяли здесь: с этого момента микрофон и динамик принадлежат разговору. */
     suspend fun answered() {
-        if (ready.await()) control?.answer(CallAttributesCompat.CALL_TYPE_AUDIO_CALL) else takeAudio()
+        if (ready.await()) control?.answer(type) else takeAudio()
     }
 
     /** Исходящий: звук нужен сразу, чтобы были слышны гудки. */
@@ -102,6 +105,13 @@ class CallAudio(private val context: Context, private val scope: CoroutineScope)
         }
         route(on)
         return true
+    }
+
+    /** С камерой телефон держат перед собой, поэтому звук идёт в динамик, если нет наушников. */
+    suspend fun preferSpeaker(): Boolean {
+        if (ready.await()) return current?.type == CallEndpointCompat.TYPE_EARPIECE && setSpeaker(true)
+        val headsets = listOf(AudioDeviceInfo.TYPE_BLUETOOTH_SCO, AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_BLE_HEADSET, AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_USB_HEADSET)
+        return audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).none { it.type in headsets } && setSpeaker(true)
     }
 
     private fun takeAudio() {

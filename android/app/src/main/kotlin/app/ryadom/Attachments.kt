@@ -188,6 +188,7 @@ class Attachments(private val app: Context, private val scope: CoroutineScope, p
     }
 
     /** H.264 и AAC понимает любой телефон. Работает на главном потоке, кодирует сам телефон. */
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     private suspend fun convert(uri: Uri, target: File, width: Int, height: Int, progress: (Float) -> Unit) = withContext(Dispatchers.Main) {
         val longest = maxOf(width, height)
         val effects = if (longest > VIDEO) listOf(Presentation.createForHeight((height.toLong() * VIDEO / longest).toInt() / 2 * 2)) else emptyList()
@@ -278,13 +279,14 @@ class Attachments(private val app: Context, private val scope: CoroutineScope, p
         Intent.createChooser(Intent(Intent.ACTION_SEND).setType(mime(it, media)).putExtra(Intent.EXTRA_STREAM, share(it)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), null)
     }
 
+    @get:androidx.annotation.ChecksSdkIntAtLeast(api = 29)
     val canSave get() = Build.VERSION.SDK_INT >= 29
 
-    /** Снимок и видео попадают в галерею, остальное в «Загрузки». */
+    /** Снимок и видео попадают в галерею, остальное в «Загрузки». До Android 10 для этого нужно отдельное разрешение, там кнопки нет. */
+    @androidx.annotation.RequiresApi(29)
     suspend fun save(media: Media): String {
         val file = file(media)
         return withContext(Dispatchers.IO) {
-            check(Build.VERSION.SDK_INT >= 29)
             val (table, place) = when (media.kind) {
                 Media.Kind.Image -> MediaStore.Images.Media.EXTERNAL_CONTENT_URI to Environment.DIRECTORY_PICTURES
                 Media.Kind.Video -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI to Environment.DIRECTORY_MOVIES

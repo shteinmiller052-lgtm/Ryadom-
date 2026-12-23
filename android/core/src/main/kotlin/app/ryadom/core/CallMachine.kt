@@ -38,6 +38,8 @@ class CallMachine(val callId: String, val peer: String, private val ownDevice: S
         data class ApplyOffer(val sdp: String) : Effect
         data class ApplyAnswer(val sdp: String) : Effect
         data class AddCandidates(val list: List<CallSignal.Candidate>) : Effect
+        /** Собеседник включил или выключил камеру. */
+        data class PeerCamera(val on: Boolean) : Effect
         /** Сообщить серверу, что трубку взяли здесь. */
         data object ClaimAnswer : Effect
         data object SendHangup : Effect
@@ -55,6 +57,9 @@ class CallMachine(val callId: String, val peer: String, private val ownDevice: S
         private set
     /** Устройство собеседника, с которым идёт разговор. Остальные сигналы отбрасываются. */
     var peerDevice: String? = null
+        private set
+    /** Собеседник позвонил с камерой. */
+    var offersVideo = false
         private set
     val isEnded get() = phase is Phase.Ended
 
@@ -123,10 +128,13 @@ class CallMachine(val callId: String, val peer: String, private val ownDevice: S
                 if (!incoming) return emptyList()
                 peerDevice = sender.deviceId
                 if (answered) {
-                    if (body.restart || !remoteReady) acceptRemote(Effect.ApplyOffer(body.sdp)) else emptyList()
+                    if (!body.restart && remoteReady) return emptyList()
+                    if (!body.restart) offersVideo = body.video
+                    acceptRemote(Effect.ApplyOffer(body.sdp)) + if (body.video && !body.restart) listOf(Effect.PeerCamera(true)) else emptyList()
                 } else {
                     pendingOffer = body.sdp
-                    emptyList()
+                    offersVideo = body.video
+                    if (body.video) listOf(Effect.PeerCamera(true)) else emptyList()
                 }
             }
             is CallSignal.Body.Answer -> {
@@ -137,6 +145,7 @@ class CallMachine(val callId: String, val peer: String, private val ownDevice: S
             }
             is CallSignal.Body.Candidates ->
                 if (remoteReady) listOf(Effect.AddCandidates(body.list)) else { early = early + body.list; emptyList() }
+            is CallSignal.Body.Camera -> listOf(Effect.PeerCamera(body.on))
             CallSignal.Body.Hangup ->
                 // Отклонили на одном из телефонов собеседника: сервер подтвердит это для всех.
                 if (!incoming && peerDevice == null) emptyList()
@@ -162,6 +171,8 @@ data class CallHistoryItem(
     val id: String, val peer: String, val direction: CallMachine.Direction, val startedAt: Long,
     /** Секунды разговора или `null`, если соединения не было. */
     val duration: Long?, val reason: CallMachine.EndReason,
+    /** Нет в записях, сделанных до появления видео. */
+    val isVideo: Boolean = false,
 ) {
     val isMissed get() = direction == CallMachine.Direction.incoming && reason == CallMachine.EndReason.missed
 }

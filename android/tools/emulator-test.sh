@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Проверка настоящего приложения в эмуляторе против настоящего сервера.
-# Нужны Docker, KVM, Android SDK (ANDROID_HOME) и сборка с RYADOM_EMULATOR=1 (:app:assembleRelease :app:assembleReleaseAndroidTest). Снимки экрана: $1.
+# Нужны Docker, KVM, Android SDK (ANDROID_HOME) и сборка с RYADOM_EMULATOR=1 (:app:assembleRelease :app:assembleReleaseAndroidTest),
+# а в build/next.apk та же сборка с большим RYADOM_BUILD: на ней проверяется обновление. Снимки экрана: $1.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 shots=$(realpath -m "${1:?папка для снимков}"); api=${2:-36}; mkdir -p "$shots"
@@ -21,7 +22,7 @@ sudo dnsmasq --no-resolv --server=127.0.0.53 --address=/ryadom.test/10.0.2.2 --l
 echo no | "$tools/avdmanager" create avd --force -n ryadom -k "$image" -d pixel_6 > /dev/null
 sed -i '/^disk.dataPartition.size/d' "$ANDROID_AVD_HOME/ryadom.avd/config.ini"; echo 'disk.dataPartition.size=3G' >> "$ANDROID_AVD_HOME/ryadom.avd/config.ini"
 "$ANDROID_HOME/emulator/emulator" -avd ryadom -no-window -no-audio -no-boot-anim -no-snapshot -memory 3072 -cores "$(nproc)" -no-metrics \
-  -gpu swiftshader_indirect -dns-server "$host" > "$work/emulator.log" 2>&1 &
+  -gpu swiftshader_indirect -camera-back emulated -camera-front emulated -dns-server "$host" > "$work/emulator.log" 2>&1 &
 trap '"$adb" emu kill || true' EXIT
 timeout 480 "$adb" wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 1; done' || { tail -30 "$work/emulator.log"; exit 1; }
 "$adb" shell "settings put system screen_off_timeout 1800000; settings put global window_animation_scale 0; settings put global hide_error_dialogs 1; settings put global transition_animation_scale 0; wm dismiss-keyguard"
@@ -35,9 +36,9 @@ invite=$(cd "$work/stand" && docker compose exec -T gate gate bootstrap Миша
 link=$(grep -oE 'https?://\S+' <<< "$invite"); code=$(grep -oE '[0-9]{6}$' <<< "$invite")
 
 failed=0
-run() { # метод, приставка к снимкам
+run() { # метод, приставка к снимкам, адрес обновлений
   # Второй шаг начинается с нового процесса, но установка и данные остаются.
-  "$adb" shell am instrument -w -e class "app.ryadom.FamilyTest#$1" -e prefix "$2" -e sites "${RYADOM_SITES:-https://matrix-client.matrix.org}" -e link "'$link'" -e code "$code" \
+  "$adb" shell am instrument -w -e class "app.ryadom.FamilyTest#$1" -e prefix "$2" -e sites "${RYADOM_SITES:-https://matrix-client.matrix.org}" -e updates "${3:--}" -e link "'$link'" -e code "$code" \
     app.ryadom.test/androidx.test.runner.AndroidJUnitRunner | tee "$work/$1.log"
   grep -q '^OK (' "$work/$1.log" || failed=1
 }
@@ -45,6 +46,15 @@ run() { # метод, приставка к снимкам
 run trustsRealCertificates 0-
 [[ $failed = 1 ]] || run joinChatAndCall 1-
 [[ $failed = 1 ]] || run opensAfterRestart 2-
+if [[ $failed = 0 ]]; then
+  mkdir "$work/site"; cp build/next.apk "$work/site/"
+  echo "{\"build\":2,\"notes\":[\"Проверка обновления\"],\"apk\":\"next.apk\",\"sha256\":\"$(sha256sum build/next.apk | cut -d' ' -f1)\",\"size\":$(stat -c %s build/next.apk)}" > "$work/site/android.json"
+  python3 -m http.server 8123 --directory "$work/site" > /dev/null 2>&1 & site=$!
+  run updates 3- http://chat.ryadom.test:8123/android.json || true
+  kill $site
+  "$adb" shell dumpsys package app.ryadom | grep -m1 versionCode | tee "$work/version"
+  if grep -q 'versionCode=2 ' "$work/version"; then failed=0; run opensAfterRestart 4-; else failed=1; fi
+fi
 "$adb" logcat -d -b crash -b main > "$shots/logcat.txt"
 grep -E ' [EWF] (Ryadom|AndroidRuntime|DEBUG|matrix|rustls)' "$shots/logcat.txt" | tail -60 || true
 for f in $("$adb" shell 'ls /data/local/tmp/ryadom-*.png'); do "$adb" pull -q "${f%$'\r'}" "$shots/" || true; done

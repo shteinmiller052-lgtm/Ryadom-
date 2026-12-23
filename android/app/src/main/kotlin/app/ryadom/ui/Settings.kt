@@ -73,7 +73,12 @@ fun SettingsScreen(model: AppModel, activity: MainActivity, space: PaddingValues
         }
         item { HorizontalDivider(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), color = Theme.colors.line) }
         item { InfoRow(Glyphs.Exit, "Выйти на этом телефоне", tint = Danger) { isLeaving = true } }
-        item { Small("Рядом " + context.packageManager.getPackageInfo(context.packageName, 0).let { "${it.versionName} (${if (Build.VERSION.SDK_INT >= 28) it.longVersionCode else 0})" }, Modifier.padding(12.dp)) }
+        item { UpdateCard(model, activity) }
+        item {
+            InfoRow(Glyphs.Download, "Проверить обновление", "Сейчас установлена версия ${model.updates.build}") {
+                model.scope.launch { model.toast(if (!model.updates.check(isAsked = true)) "Не получилось узнать о новой версии" else if (model.updates.available == null) "У вас последняя версия" else "Вышла новая версия") }
+            }
+        }
     }
     if (isLeaving) Confirm("Выйти?", "Переписка удалится с этого телефона. Чтобы вернуться, понадобятся новое приглашение и ключ восстановления.", "Выйти", { isLeaving = false }) { model.signOut() }
 }

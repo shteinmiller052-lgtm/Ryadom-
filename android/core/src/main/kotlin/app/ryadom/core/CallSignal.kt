@@ -16,6 +16,8 @@ data class CallSignal(val callId: String, val device: String, val body: Body, va
         data class Offer(val sdp: String, val video: Boolean = false, val restart: Boolean = false) : Body
         data class Answer(val sdp: String) : Body
         data class Candidates(val list: List<Candidate>) : Body
+        /** Камера отправителя включена или выключена. Старые версии этот сигнал пропускают. */
+        data class Camera(val on: Boolean) : Body
         data object Hangup : Body
     }
 
@@ -23,6 +25,7 @@ data class CallSignal(val callId: String, val device: String, val body: Body, va
         is Body.Offer -> Wire(call = callId, device = device, ts = sentAt, type = "offer", sdp = body.sdp, video = body.video, restart = body.restart)
         is Body.Answer -> Wire(call = callId, device = device, ts = sentAt, type = "answer", sdp = body.sdp)
         is Body.Candidates -> Wire(call = callId, device = device, ts = sentAt, type = "candidates", candidates = body.list)
+        is Body.Camera -> Wire(call = callId, device = device, ts = sentAt, type = "camera", on = body.on)
         Body.Hangup -> Wire(call = callId, device = device, ts = sentAt, type = "hangup")
     })
 
@@ -30,7 +33,7 @@ data class CallSignal(val callId: String, val device: String, val body: Body, va
     @Serializable
     private data class Wire(
         @EncodeDefault val v: Int = 1, val call: String, val device: String, val ts: Long, val type: String,
-        val sdp: String? = null, val video: Boolean? = null, val restart: Boolean? = null, val candidates: List<Candidate>? = null,
+        val sdp: String? = null, val video: Boolean? = null, val restart: Boolean? = null, val candidates: List<Candidate>? = null, val on: Boolean? = null,
     ) {
         companion object { val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true } }
     }
@@ -46,6 +49,7 @@ data class CallSignal(val callId: String, val device: String, val body: Body, va
                 "offer" -> Body.Offer(w.sdp!!, w.video!!, w.restart ?: false)
                 "answer" -> Body.Answer(w.sdp!!)
                 "candidates" -> Body.Candidates(w.candidates!!)
+                "camera" -> Body.Camera(w.on!!)
                 "hangup" -> Body.Hangup
                 else -> error("неизвестный сигнал")
             }

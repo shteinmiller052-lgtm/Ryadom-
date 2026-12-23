@@ -88,7 +88,7 @@ private fun dayMark(ms: Long) = when {
 private val Tabular = TextStyle(fontFeatureSettings = "tnum")
 
 @Composable
-fun ChatsScreen(model: AppModel, space: PaddingValues) {
+fun ChatsScreen(model: AppModel, activity: MainActivity, space: PaddingValues) {
     var search by remember { mutableStateOf("") }
     var isWriting by remember { mutableStateOf(false) }
     val chats = model.chats.sortedWith(compareByDescending<ChatSummary> { it.isFavourite }.thenByDescending { it.date ?: 0 })
@@ -99,6 +99,7 @@ fun ChatsScreen(model: AppModel, space: PaddingValues) {
         LazyColumn(Modifier.fillMaxSize().layerBackdrop(glass).background(canvas), contentPadding = PaddingValues(space.start(), space.calculateTopPadding(), space.start(), space.calculateBottomPadding() + 72.dp)) {
             item { Header("Чаты", model) }
             if (model.chats.isNotEmpty()) item { SearchField(search, { search = it }, "Поиск", Modifier.padding(horizontal = 8.dp).padding(bottom = 8.dp)) }
+            item { UpdateCard(model, activity) }
             item { SetupCard(model) }
             items(chats, { it.id }) { ChatRow(model, it, Modifier.animateItem()) }
             if (model.chats.isEmpty()) item {
@@ -273,7 +274,10 @@ fun ChatScreen(model: AppModel, activity: MainActivity, roomId: String) {
                         }
                     }
                 }
-                if (peer != null) GlassAction(Glyphs.Phone, "Позвонить") { activity.call(peer) }
+                if (peer != null) Row(Modifier.glass(CircleShape)) {
+                    IconAction(Glyphs.Video, "Видеозвонок", shape = CircleShape) { activity.call(peer, video = true) }
+                    IconAction(Glyphs.Phone, "Позвонить", shape = CircleShape) { activity.call(peer) }
+                }
             }
 
             Column(

@@ -26,10 +26,14 @@ class MainActivity : FragmentActivity() {
     private var afterMicrophone: (() -> Unit)? = null
     private var asking = false
 
-    private val microphone = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+    private val microphone = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { answers ->
         val next = afterMicrophone
         afterMicrophone = null
-        if (granted) next?.invoke() else model.alert = "Разрешите микрофон в настройках телефона, чтобы вас было слышно."
+        when {
+            answers[Manifest.permission.RECORD_AUDIO] == false -> model.alert = "Разрешите микрофон в настройках телефона, чтобы вас было слышно."
+            answers[Manifest.permission.CAMERA] == false -> model.alert = "Разрешите камеру в настройках телефона, чтобы звонить с видео."
+            else -> next?.invoke()
+        }
     }
     private val media = registerForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(Attachments.LIMIT)) { picked(it, asFile = false) }
     private val documents = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { picked(it, asFile = true) }
@@ -73,10 +77,18 @@ class MainActivity : FragmentActivity() {
     }
     private fun shoot() { val room = model.pickingFor ?: return; val place = model.files.newPhoto(); model.newPhoto = place; choose(room, photo, place) }
 
-    fun call(member: Member) {
-        if (model.calls.hasMicrophone) return model.calls.start(member)
-        afterMicrophone = { model.calls.start(member) }
-        microphone.launch(Manifest.permission.RECORD_AUDIO)
+    private val installs = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { if (model.updates.canInstall) model.updates.install() }
+    /** Первый раз Android просит разрешить «Рядом» ставить обновления. */
+    fun update() {
+        if (model.calls.current != null) { model.alert = "Обновление перезапустит приложение. Сначала закончите разговор."; return }
+        if (model.updates.canInstall) model.updates.install() else try { installs.launch(model.updates.permission()) } catch (e: ActivityNotFoundException) { model.updates.install() }
+    }
+
+    fun call(member: Member, video: Boolean = false) {
+        val needed = listOfNotNull(Manifest.permission.RECORD_AUDIO.takeIf { !model.calls.hasMicrophone }, Manifest.permission.CAMERA.takeIf { video && !model.calls.hasCamera })
+        if (needed.isEmpty()) return model.calls.start(member, video)
+        afterMicrophone = { model.calls.start(member, video) }
+        microphone.launch(needed.toTypedArray())
     }
 
     /** Если отпечаток или лицо не сработали, подойдёт код телефона: никто не останется перед закрытой дверью. */

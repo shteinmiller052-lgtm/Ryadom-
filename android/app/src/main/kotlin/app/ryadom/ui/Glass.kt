@@ -91,7 +91,7 @@ fun Modifier.glass(shape: CornerBasedShape, tint: Color = Theme.colors.panel.cop
     val p = Theme.colors
     val source = LocalGlass.current
     val level = LocalGlassLevel.current
-    if (source == null || level == GlassLevel.Solid) return shadow(6.dp, shape, ambientColor = Color.Black.copy(alpha = .3f), spotColor = Color.Black.copy(alpha = .3f)).background(tint.copy(alpha = 1f), shape).border(1.dp, p.line, shape).clip(shape)
+    if (source == null || level == GlassLevel.Solid) return shadow(6.dp, shape, ambientColor = Color.Black.copy(alpha = .3f), spotColor = Color.Black.copy(alpha = .3f)).background(if (tint.alpha > .5f) tint.copy(alpha = 1f) else tint.copy(alpha = maxOf(tint.alpha, .35f)), shape).border(1.dp, p.line, shape).clip(shape)
     val isLiquid = level == GlassLevel.Liquid
     return drawBackdrop(
         source, { shape },

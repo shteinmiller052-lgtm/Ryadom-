@@ -5,9 +5,9 @@ import android.graphics.ImageDecoder
 import android.graphics.drawable.AnimatedImageDrawable
 import android.net.Uri
 import android.os.Build
+import android.view.TextureView
 import android.widget.ImageView
 import android.widget.Toast
-import android.widget.VideoView
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.Image
@@ -36,6 +36,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -45,6 +47,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.compose.LifecycleStartEffect
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
+import androidx.media3.exoplayer.ExoPlayer
 import app.ryadom.AppModel
 import app.ryadom.Attachments
 import app.ryadom.MainActivity
@@ -175,8 +185,7 @@ fun Viewer(model: AppModel, viewing: Viewing) {
                 else -> Picture(ready, cover, onTap = { hasBars = !hasBars })
             }
         }
-        // Кадры видео рисует сам телефон мимо экрана приложения, преломлять под стеклом нечего.
-        if (hasBars) CompositionLocalProvider(LocalGlass provides glass.takeIf { media.kind == Media.Kind.Image }) {
+        if (hasBars) CompositionLocalProvider(LocalGlass provides glass) {
             Row(Modifier.align(Alignment.TopCenter).fillMaxWidth().statusBarsPadding().padding(horizontal = 10.dp, vertical = 6.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
                 GlassAction(Glyphs.Back, "Закрыть", tint = Smoke, ink = Color.White, onClick = close)
                 Column(Modifier.weight(1f).padding(start = 4.dp)) {
@@ -226,31 +235,46 @@ private fun Picture(file: File, cover: Bitmap?, onTap: () -> Unit) {
     }
 }
 
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
 private fun BoxScope.Movie(file: File, hasBars: Boolean, onTap: () -> Unit, onError: () -> Unit) {
-    var view by remember { mutableStateOf<VideoView?>(null) }
+    val context = LocalContext.current
+    val failed by rememberUpdatedState(onError)
     var isPlaying by remember { mutableStateOf(true) }
     var length by remember { mutableIntStateOf(0) }
     var at by remember { mutableIntStateOf(0) }
-    AndroidView({ context ->
-        VideoView(context).apply {
-            setOnPreparedListener { length = duration; start() }
-            setOnCompletionListener { isPlaying = false; at = length }
-            setOnErrorListener { _, _, _ -> isPlaying = false; onError(); true }
-            setVideoURI(Uri.fromFile(file))
-            view = this
-        }
-    }, Modifier.align(Alignment.Center), onRelease = { it.stopPlayback() })
+    var ratio by remember { mutableFloatStateOf(0f) }
+    val player = remember {
+        ExoPlayer.Builder(context).setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
+            .setHandleAudioBecomingNoisy(true).build().apply { // вынули наушники: пауза, а не звук на весь вагон
+                addListener(object : Player.Listener {
+                    override fun onPlaybackStateChanged(state: Int) {
+                        if (duration > 0) length = duration.toInt()
+                        if (state == Player.STATE_ENDED) { at = length; pause() }
+                    }
+                    override fun onPlayWhenReadyChanged(ready: Boolean, reason: Int) { isPlaying = ready }
+                    override fun onVideoSizeChanged(size: VideoSize) { if (size.height > 0) ratio = size.width * size.pixelWidthHeightRatio / size.height }
+                    override fun onPlayerError(e: PlaybackException) { android.util.Log.w(AppModel.TAG, "просмотр видео", e); failed() }
+                })
+                setMediaItem(MediaItem.fromUri(Uri.fromFile(file)))
+                prepare()
+                playWhenReady = true
+            }
+    }
+    DisposableEffect(Unit) { onDispose { player.release() } }
+    LifecycleStartEffect(Unit) { onStopOrDispose { player.pause() } }
+    AndroidView({ TextureView(it).also(player::setVideoTextureView) }, Modifier.align(Alignment.Center).then(if (ratio > 0f) Modifier.aspectRatio(ratio) else Modifier.fillMaxSize()))
     Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { onTap() } })
-    LaunchedEffect(isPlaying) { while (isPlaying) { delay(250); view?.takeIf { it.isPlaying }?.let { at = it.currentPosition } } }
+    LaunchedEffect(isPlaying) { while (isPlaying) { delay(200); at = player.currentPosition.toInt() } }
     // Экран не гаснет, пока идёт видео.
-    DisposableEffect(view, isPlaying) { view?.keepScreenOn = isPlaying; onDispose { view?.keepScreenOn = false } }
+    val screen = LocalView.current
+    DisposableEffect(isPlaying) { screen.keepScreenOn = isPlaying; onDispose { screen.keepScreenOn = false } }
     if (hasBars && length > 0) Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Shade).navigationBarsPadding().padding(horizontal = 8.dp, vertical = 6.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
         IconAction(if (isPlaying) Glyphs.Pause else Glyphs.Play, if (isPlaying) "Пауза" else "Смотреть", tint = Color.White) {
-            view?.let { if (isPlaying) it.pause() else { if (at >= length) it.seekTo(0); it.start() }; isPlaying = !isPlaying }
+            if (isPlaying) player.pause() else { if (player.playbackState == Player.STATE_ENDED) player.seekTo(0); player.play() }
         }
         Text(clock(at.toLong()), color = Color.White, fontSize = 13.sp)
-        Slider(at.toFloat(), { at = it.toInt(); view?.seekTo(at) }, Modifier.weight(1f).semantics { contentDescription = "Перемотка" }, valueRange = 0f..length.toFloat(),
+        Slider(at.toFloat(), { at = it.toInt(); player.seekTo(at.toLong()) }, Modifier.weight(1f).semantics { contentDescription = "Перемотка" }, valueRange = 0f..length.toFloat(),
             colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Accent, inactiveTrackColor = Color.White.copy(alpha = .3f)))
         Text(clock(length.toLong()), color = Color.White, fontSize = 13.sp)
     }
@@ -280,7 +304,7 @@ fun ShareScreen(model: AppModel) = PageFrame(model, "Кому отправить
 /** Короткое подтверждение, которое не надо закрывать. */
 fun AppModel.toast(text: String) = Toast.makeText(app, text, Toast.LENGTH_SHORT).show()
 
-fun AppModel.saveFile(media: Media) = withFile { toast(files.save(media)) }
+fun AppModel.saveFile(media: Media) = withFile { if (files.canSave) toast(files.save(media)) }
 fun AppModel.shareFile(media: Media) = withFile { app.startActivity(files.sendIntent(media).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
 fun AppModel.openFile(media: Media) = withFile { app.startActivity(files.viewIntent(media).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
 

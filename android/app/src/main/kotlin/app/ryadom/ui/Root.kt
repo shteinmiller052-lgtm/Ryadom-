@@ -122,7 +122,7 @@ private fun Tabs(model: AppModel, activity: MainActivity) {
             val insets = WindowInsets.systemBars.asPaddingValues()
             val space = PaddingValues(start = 8.dp, end = 8.dp, top = insets.calculateTopPadding() + 4.dp, bottom = insets.calculateBottomPadding() + 100.dp)
             when (model.tab) {
-                Tab.Chats -> ChatsScreen(model, space)
+                Tab.Chats -> ChatsScreen(model, activity, space)
                 Tab.Calls -> CallsScreen(model, activity, space)
                 Tab.Contacts -> ContactsScreen(model, activity, space)
                 Tab.Settings -> SettingsScreen(model, activity, space)

@@ -122,6 +122,10 @@ class FamilyTest {
             @Volatile var state: CallMedia.State? = null
             val media = CallMedia(app, emptyList(), { c -> scope.launch { say(CallSignal.Body.Candidates(listOf(c))) } }, { state = it })
             private var taken = 0
+            private val frames = java.util.concurrent.atomic.AtomicInteger()
+            /** Кадры с камеры собеседника, которые дошли сюда. */
+            fun watch() = checkNotNull(media.peerVideo).addSink { frames.incrementAndGet() }
+            fun hasNewFrames(): Boolean { val before = frames.get(); Thread.sleep(1000); return frames.get() > before + 3 }
             suspend fun say(body: CallSignal.Body) = matrix.send(CallSignal(call, matrix.deviceId, body), peer, null)
             fun takeCandidates() {
                 val all = signals.filter { it.callId == call }.mapNotNull { it.body as? CallSignal.Body.Candidates }.flatMap { it.list }
@@ -315,22 +319,48 @@ class FamilyTest {
         // У эмулятора нет разговорного динамика, поэтому громкая связь там включена сразу.
         find(By.desc(Pattern.compile("(Громкая связь|Выключить громкую связь)")), "кнопка динамика").click()
         shot("call-buttons")
+        // Камера включается посреди разговора, без нового согласования
+        incoming.media.run { assertTrue("видео согласовано", canVideo) }
+        incoming.watch()
+        label("Включить камеру").click()
+        waitFor("разрешение на камеру", 60) {
+            device.findObject(By.res(Pattern.compile(".*:id/permission_allow(_foreground_only)?_button")))?.click()
+            model.calls.current?.isCameraOn == true
+        }
+        waitFor("мама знает о камере") { mama.signals.any { it.callId == incoming.call && it.body == CallSignal.Body.Camera(true) } }
+        waitFor("мама видит картинку") { incoming.hasNewFrames() }
+        shot("own-camera")
+        label("Ваша камера").click()
+        waitFor("камера переключилась") { model.calls.current?.isFront == false }
+        waitFor("картинка с другой камеры") { incoming.hasNewFrames() }
+        label("Выключить камеру").click()
+        waitFor("камера выключена") { mama.signals.last { it.callId == incoming.call }.body == CallSignal.Body.Camera(false) }
+        // Теперь камеру включает мама
+        runBlocking { incoming.media.setCamera(true, front = false); incoming.say(CallSignal.Body.Camera(true)) }
+        label("Видео собеседника")
+        Thread.sleep(3000)
+        shot("video-call")
+        runBlocking { incoming.media.setCamera(false); incoming.say(CallSignal.Body.Camera(false)) }
         label("Завершить звонок").click()
         waitFor("отбой дошёл") { mama.has(incoming.call, CallSignal.Body.Hangup::class.java) }
         incoming.media.close()
         waitFor("звонок убран") { model.calls.current == null }
 
-        // Исходящий звонок
+        // Исходящий видеозвонок
         app.startActivity(Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        label("Позвонить").click()
+        label("Видеозвонок").click()
         waitFor("предложение дошло") { mama.signals.any { it.callId != incoming.call && it.body is CallSignal.Body.Offer } }
         val offer = mama.signals.last { it.body is CallSignal.Body.Offer }
+        assertTrue("звонок начат с камерой", (offer.body as CallSignal.Body.Offer).video)
+        shot("video-dialing")
         val outgoing = mama.Talk(offer.callId, admin.matrix.userId)
         runBlocking {
             mama.gate.answerCall(offer.callId)
             outgoing.say(CallSignal.Body.Answer(outgoing.media.acceptOffer((offer.body as CallSignal.Body.Offer).sdp)))
         }
         waitFor("исходящий соединён") { outgoing.takeCandidates(); outgoing.state == CallMedia.State.Connected && model.calls.current?.phase == CallMachine.Phase.Active }
+        outgoing.watch()
+        waitFor("мама видит звонящего") { outgoing.hasNewFrames() }
         runBlocking { outgoing.say(CallSignal.Body.Hangup); mama.gate.endCall(offer.callId) }
         outgoing.media.close()
         waitFor("отбой собеседника принят") { model.calls.current == null }
@@ -433,6 +463,20 @@ class FamilyTest {
         shell("wm size reset")
         shell("wm density reset")
         runBlocking { mama.matrix.close() }
+    }
+
+    /** Приложение обновляет само себя. Установка завершит и эту проверку, поэтому итог смотрит emulator-test.sh. */
+    @Test fun updates() {
+        app.model.updates.address = arguments.getString("updates")!!
+        launch()
+        text("Вышла новая версия")
+        shot("update")
+        tap("Обновить")
+        find(By.res("android:id/switch_widget"), "разрешение ставить обновления").click()
+        device.pressBack()
+        find(By.res("android:id/button1"), "вопрос системы об обновлении", 60).click()
+        Thread.sleep(60_000)
+        throw AssertionError("Обновление не установилось. Видно: ${visible()}")
     }
 
     /** Отдельный запуск: процесс новый, всё должно открыться из зашифрованной базы. */

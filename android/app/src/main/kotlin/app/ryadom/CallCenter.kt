@@ -24,6 +24,8 @@ import app.ryadom.core.CallMachine.Input
 import app.ryadom.core.CallMachine.Phase
 import app.ryadom.matrix.MatrixError
 import java.util.UUID
+import org.webrtc.EglBase
+import org.webrtc.VideoTrack
 import kotlin.math.abs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -41,7 +43,8 @@ import kotlinx.serialization.builtins.ListSerializer
 
 /** Соединяет сервер, сигналы Matrix, WebRTC и систему Android вокруг логики CallMachine. Работает на главном потоке. */
 class CallCenter(private val model: AppModel) {
-    inner class Call(val id: String, val peer: String, val name: String, ownDevice: String, val direction: Direction) {
+    inner class Call(val id: String, val peer: String, val name: String, ownDevice: String, val direction: Direction,
+                     /** Звонок начат как видеозвонок. */ val isVideo: Boolean) {
         internal val machine = CallMachine(id, peer, ownDevice, direction)
         /** Живёт, пока идёт звонок; завершающие сообщения уходят из общей области. */
         internal val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -60,16 +63,36 @@ class CallCenter(private val model: AppModel) {
             internal set
         var isSpeaker by mutableStateOf(false)
             internal set
+        var isCameraOn by mutableStateOf(false)
+            internal set
+        /** Камера включена, но экран звонка сейчас не виден. */
+        internal var isCameraPaused = false
+        var isPeerCameraOn by mutableStateOf(false)
+            internal set
+        /** Обе стороны умеют видео. */
+        var canVideo by mutableStateOf(false)
+            internal set
+        var isFront by mutableStateOf(true)
+            internal set
+        /** Картинки двух камер и то, чем их рисовать. */
+        var pictures by mutableStateOf<Pictures?>(null)
+            internal set
+        /** Короткое пояснение на экране звонка. */
+        var hint by mutableStateOf<String?>(null)
+            internal set
+        internal var camera: Job? = null
         val isIncomingRinging get() = direction == Direction.incoming && phase == Phase.Ringing
 
         val statusText get() = when (val p = phase) {
-            Phase.Ringing -> if (direction == Direction.outgoing) "Звоним…" else "Входящий звонок"
+            Phase.Ringing -> if (direction == Direction.outgoing) "Звоним…" else if (isVideo) "Входящий видеозвонок" else "Входящий звонок"
             Phase.Connecting -> "Соединяем…"
             Phase.Active -> "На связи"
             Phase.Reconnecting -> "Связь прервалась, восстанавливаем…"
             is Phase.Ended -> p.reason.title
         }
     }
+
+    class Pictures(val own: VideoTrack, val peer: VideoTrack?, val egl: EglBase.Context)
 
     var current by mutableStateOf<Call?>(null)
         private set
@@ -83,26 +106,30 @@ class CallCenter(private val model: AppModel) {
 
     val hasMicrophone get() = ContextCompat.checkSelfPermission(model.app, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
+    val hasCamera get() = ContextCompat.checkSelfPermission(model.app, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+
     // Исходящий
 
-    /** Вызывается только с открытого экрана и после разрешения на микрофон. */
-    fun start(member: Member) {
+    /** Вызывается только с открытого экрана и после разрешений на микрофон и камеру. */
+    fun start(member: Member, video: Boolean = false) {
         if (current != null) return showScreen()
         val device = model.vault.load()?.deviceId ?: return
-        val call = Call(UUID.randomUUID().toString(), member.userId, member.displayName, device, Direction.outgoing)
+        val call = Call(UUID.randomUUID().toString(), member.userId, member.displayName, device, Direction.outgoing, video)
         adopt(call)
         showScreen()
         CallService.start(model.app)
-        call.audio.begin(call.name, incoming = false, listener(call))
+        call.audio.begin(call.name, incoming = false, video, listener(call))
         call.scope.launch {
             try {
                 launch { call.audio.dialing() }
                 val (matrix, gate) = model.connect().let { it.matrix to it.gate }
                 if (matrix.hasChangedIdentity(member.userId)) throw MatrixError.UntrustedIdentity(member.displayName)
                 call.servers = async { gate.iceServers() }
-                val sdp = prepareMedia(call).makeOffer(restart = false)
-                gate.startCall(call.id, member.userId, video = false)
-                send(CallSignal.Body.Offer(sdp), call)
+                val media = prepareMedia(call)
+                if (video) setCamera(true, call)
+                val sdp = media.makeOffer(restart = false)
+                gate.startCall(call.id, member.userId, video)
+                send(CallSignal.Body.Offer(sdp, video = call.isCameraOn), call)
                 monitor(call)
             } catch (e: CancellationException) {
                 throw e
@@ -119,7 +146,7 @@ class CallCenter(private val model: AppModel) {
         if (signal.callId in finished || !sender.isTrusted) return
         val isFresh = abs(System.currentTimeMillis() - signal.sentAt) < 90_000
         if (isFresh) early.getOrPut(signal.callId) { mutableListOf() } += signal to sender
-        if (signal.body !is CallSignal.Body.Offer) return
+        val offer = signal.body as? CallSignal.Body.Offer ?: return
         scope.launch {
             try {
                 val (matrix, gate) = model.connect().let { it.matrix to it.gate }
@@ -131,7 +158,7 @@ class CallCenter(private val model: AppModel) {
                 if (record?.state != CallRecord.State.ringing) {
                     // Телефон был без сети и узнал о звонке слишком поздно.
                     if ((record == null || record.state == CallRecord.State.missed) && signal.callId !in finished) {
-                        remember(CallHistoryItem(signal.callId, sender.userId, Direction.incoming, signal.sentAt, null, EndReason.missed))
+                        remember(CallHistoryItem(signal.callId, sender.userId, Direction.incoming, signal.sentAt, null, EndReason.missed, offer.video))
                     }
                     return@launch
                 }
@@ -143,7 +170,7 @@ class CallCenter(private val model: AppModel) {
                         current = null
                     }
                 }
-                if (current == null && signal.callId !in finished) ring(signal.callId, sender.userId, matrix.deviceId)
+                if (current == null && signal.callId !in finished) ring(signal.callId, sender.userId, matrix.deviceId, offer.video)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -152,12 +179,12 @@ class CallCenter(private val model: AppModel) {
         }
     }
 
-    private fun ring(id: String, from: String, ownDevice: String) {
-        val call = Call(id, from, model.name(from), ownDevice, Direction.incoming)
+    private fun ring(id: String, from: String, ownDevice: String, video: Boolean) {
+        val call = Call(id, from, model.name(from), ownDevice, Direction.incoming, video)
         adopt(call)
-        model.notices.incoming(call.name)
+        model.notices.incoming(call.name, video)
         if (model.isOnScreen) showScreen()
-        call.audio.begin(call.name, incoming = true, listener(call))
+        call.audio.begin(call.name, incoming = true, video, listener(call))
         early.remove(id)?.forEach { (signal, sender) -> feed(Input.Signal(signal, sender), call) }
         call.scope.launch {
             try {
@@ -215,7 +242,8 @@ class CallCenter(private val model: AppModel) {
                     }, call)
                 }
             },
-        ).also { it.isMuted = call.isMuted; call.media = it }
+            onCameraLost = { scope.launch { if (call.isCameraOn) { setCamera(false, call); call.hint = "Камера отключилась"; tellCamera(call) } } },
+        ).also { it.isMuted = call.isMuted; call.media = it; call.pictures = Pictures(it.ownVideo, null, it.eglContext) }
     }
 
     /** Кандидаты копятся четверть секунды и уходят одним сообщением. */
@@ -267,6 +295,7 @@ class CallCenter(private val model: AppModel) {
             Effect.SendHangup -> scope.launch { runCatching { send(CallSignal.Body.Hangup, call) } }
             Effect.ReportDecline -> scope.launch { runCatching { model.connect().gate.declineCall(call.id) } }
             Effect.ReportEnd -> scope.launch { runCatching { model.connect().gate.endCall(call.id) } }
+            is Effect.PeerCamera -> call.isPeerCameraOn = effect.on
             Effect.CancelReconnectTimer -> call.reconnect?.cancel()
             Effect.StartReconnectTimer -> {
                 call.reconnect?.cancel()
@@ -286,8 +315,19 @@ class CallCenter(private val model: AppModel) {
     private suspend fun run(effect: Effect, call: Call) {
         try {
             when (effect) {
-                is Effect.ApplyOffer -> send(CallSignal.Body.Answer(prepareMedia(call).acceptOffer(effect.sdp)), call)
-                is Effect.ApplyAnswer -> call.media?.acceptAnswer(effect.sdp)
+                is Effect.ApplyOffer -> {
+                    send(CallSignal.Body.Answer(prepareMedia(call).acceptOffer(effect.sdp)), call)
+                    val isFirst = call.pictures?.peer == null
+                    settleVideo(call)
+                    if (isFirst && call.machine.offersVideo && call.canVideo) {
+                        if (hasCamera) setCamera(true, call)
+                        tellCamera(call)
+                    }
+                }
+                is Effect.ApplyAnswer -> {
+                    call.media?.acceptAnswer(effect.sdp)
+                    settleVideo(call)
+                }
                 is Effect.AddCandidates -> call.media?.add(effect.list)
                 Effect.ClaimAnswer -> {
                     val gate = model.connect().gate
@@ -296,7 +336,7 @@ class CallCenter(private val model: AppModel) {
                         feed(Input.Server(gate.waitCall(call.id, CallRecord.State.ringing)), call)
                     }
                 }
-                Effect.RestartIce -> call.media?.let { send(CallSignal.Body.Offer(it.makeOffer(restart = true), restart = true), call) }
+                Effect.RestartIce -> call.media?.let { send(CallSignal.Body.Offer(it.makeOffer(restart = true), video = call.isCameraOn, restart = true), call) }
                 Effect.Connected -> {
                     call.audio.connected()
                     if (call.connectedAt == null) {
@@ -316,6 +356,9 @@ class CallCenter(private val model: AppModel) {
 
     private fun finish(call: Call, reason: EndReason) {
         call.scope.cancel()
+        call.isCameraOn = false
+        call.isPeerCameraOn = false
+        call.pictures = null
         call.media?.close()
         call.audio.end(when (reason) {
             EndReason.local, EndReason.failed -> DisconnectCause.LOCAL
@@ -328,7 +371,7 @@ class CallCenter(private val model: AppModel) {
         finished.addLast(call.id)
         if (finished.size > 50) finished.removeFirst()
         early.remove(call.id)
-        remember(CallHistoryItem(call.id, call.peer, call.direction, call.startedAt, call.connectedAt?.let { (System.currentTimeMillis() - it) / 1000 }, reason))
+        remember(CallHistoryItem(call.id, call.peer, call.direction, call.startedAt, call.connectedAt?.let { (System.currentTimeMillis() - it) / 1000 }, reason, call.isVideo))
         // Полторы секунды экран объясняет, чем закончился разговор.
         scope.launch {
             delay(if (reason == EndReason.local) 200 else 1500)
@@ -369,6 +412,74 @@ class CallCenter(private val model: AppModel) {
         val call = current ?: return
         val on = !call.isSpeaker
         call.scope.launch { if (call.audio.setSpeaker(on)) call.isSpeaker = on }
+    }
+
+    // Камера
+
+    private suspend fun setCamera(on: Boolean, call: Call) {
+        try {
+            call.media?.setCamera(on)
+            call.isCameraOn = on
+            if (on) call.scope.launch { call.audio.preferSpeaker() }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(AppModel.TAG, "камера", e)
+            call.isCameraOn = false
+            call.hint = "Камера не включилась"
+        }
+    }
+
+    /** Сигналы уходят по порядку: собеседник должен узнать последнее состояние, а не случайное. */
+    private fun tellCamera(call: Call) {
+        val previous = call.camera
+        call.camera = call.scope.launch {
+            previous?.join()
+            for (pause in listOf(0L, 1000L, 3000L)) {
+                delay(pause)
+                try { return@launch send(CallSignal.Body.Camera(call.isCameraOn && !call.isCameraPaused), call) } catch (e: CancellationException) { throw e } catch (e: Exception) { Log.w(AppModel.TAG, "сигнал камеры", e) }
+            }
+        }
+    }
+
+    /** Вызывается после разрешения на камеру. */
+    fun toggleCamera() {
+        val call = current ?: return
+        if (!call.canVideo && !call.isCameraOn) return
+        call.hint = null
+        call.scope.launch { setCamera(!call.isCameraOn, call); tellCamera(call) }
+    }
+
+    fun flipCamera() {
+        val call = current ?: return
+        call.scope.launch {
+            val media = call.media ?: return@launch
+            if (!call.isCameraOn) return@launch
+            try { media.setCamera(true, front = !media.isFront) } catch (e: CancellationException) { throw e } catch (e: Exception) { setCamera(false, call); call.hint = "Камера не включилась"; tellCamera(call) }
+            call.isFront = media.isFront
+        }
+    }
+
+    /** Свёрнутое приложение не снимает. Собеседник увидит аватар, а не застывший кадр. */
+    fun screenVisible(isVisible: Boolean) {
+        val call = current ?: return
+        if (!call.isCameraOn || call.isCameraPaused == !isVisible) return
+        call.isCameraPaused = !isVisible
+        call.scope.launch {
+            runCatching { call.media?.setCamera(isVisible) }.onFailure { if (isVisible) setCamera(false, call) }
+            tellCamera(call)
+        }
+    }
+
+    /** После обмена описаниями видно, умеет ли собеседник видео. */
+    private suspend fun settleVideo(call: Call) {
+        val media = call.media ?: return
+        call.canVideo = media.canVideo
+        call.pictures = Pictures(media.ownVideo, media.peerVideo, media.eglContext)
+        if (!call.canVideo && call.isCameraOn) {
+            setCamera(false, call)
+            call.hint = "У собеседника версия без видео"
+        }
     }
 
     fun clear() {

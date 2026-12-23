@@ -80,6 +80,7 @@ fun ProfileScreen(model: AppModel, activity: MainActivity, user: String) {
         Row(Modifier.padding(16.dp, 14.dp), Arrangement.spacedBy(8.dp)) {
             Action("Написать", Glyphs.Chat, Modifier.weight(1f)) { model.openChat(member) }
             Action("Звонок", Glyphs.Phone, Modifier.weight(1f)) { activity.call(member) }
+            Action("Видео", Glyphs.Video, Modifier.weight(1f)) { activity.call(member, video = true) }
         }
         Column(Modifier.padding(horizontal = 8.dp)) {
             member.birthday?.let { InfoRow(Glyphs.Gift, it.shownWithYear, birthdayNote(it)) }

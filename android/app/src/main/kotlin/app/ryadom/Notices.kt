@@ -84,10 +84,10 @@ class Notices(private val context: Context) {
 
     private fun hangUp(): PendingIntent = PendingIntent.getBroadcast(context, 2, Intent(context, CallActionReceiver::class.java), FLAGS)
 
-    fun incoming(name: String) {
+    fun incoming(name: String, video: Boolean) {
         val notification = base(CALLS, R.drawable.ic_call)
-            .setStyle(NotificationCompat.CallStyle.forIncomingCall(Person.Builder().setName(name).setImportant(true).build(), hangUp(), callScreen(answer = true)))
-            .setContentText("Звонок в «Рядом»").setCategory(NotificationCompat.CATEGORY_CALL).setPriority(NotificationCompat.PRIORITY_MAX)
+            .setStyle(NotificationCompat.CallStyle.forIncomingCall(Person.Builder().setName(name).setImportant(true).build(), hangUp(), callScreen(answer = true)).setIsVideo(video))
+            .setContentText(if (video) "Видеозвонок в «Рядом»" else "Звонок в «Рядом»").setCategory(NotificationCompat.CATEGORY_CALL).setPriority(NotificationCompat.PRIORITY_MAX)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC).setOngoing(true).setAutoCancel(false)
             .setContentIntent(callScreen(answer = false)).setFullScreenIntent(callScreen(answer = false), true).build()
         notification.flags = notification.flags or Notification.FLAG_INSISTENT // звонит, пока не ответят

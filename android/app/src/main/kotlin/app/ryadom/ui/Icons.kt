@@ -46,6 +46,8 @@ object Glyphs {
     val File = icon("File", "M7 3h7l5 5v12a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zM14 3v5h5M9 13h6M9 17h4")
     val Attach = icon("Attach", "M19 11l-7.500 7.500a4.500 4.500 0 0 1-6.400-6.400L13 4.200a3 3 0 0 1 4.300 4.300l-7.700 7.700a1.500 1.500 0 0 1-2.100-2.100L14.500 7")
     val Video = icon("Video", "M4 7h10a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1zM15 11l6-3v8l-6-3z")
+    val VideoOff = icon("VideoOff", "M4 7h10a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1zM15 11l6-3v8l-6-3zM3 3l18 18")
+    val Flip = icon("Flip", "M4 11a8 8 0 0 1 14-4l2 2M20 4v5h-5M20 13a8 8 0 0 1-14 4l-2-2M4 20v-5h5")
     val Play = icon("Play", "M8 5l11 7-11 7z")
     val Pause = icon("Pause", "M9 6v12M15 6v12")
     val Download = icon("Download", "M12 4v11M7 10.500l5 5 5-5M5 20h14")

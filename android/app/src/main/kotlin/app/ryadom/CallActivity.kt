@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Intent
 import android.os.Bundle
 import android.os.PowerManager
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -16,8 +17,11 @@ import app.ryadom.ui.RyadomTheme
 class CallActivity : ComponentActivity() {
     private val model get() = (application as RyadomApplication).model
     private var proximity: PowerManager.WakeLock? = null
-    private val microphone = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) model.calls.answer() else {
+    private val camera = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) model.calls.toggleCamera() else model.calls.current?.hint = "Разрешите камеру в настройках телефона"
+    }
+    private val microphone = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        if (model.calls.hasMicrophone) model.calls.answer() else {
             model.alert = "Без микрофона вас не услышат. Разрешите его в настройках телефона."
             model.calls.hangUp()
         }
@@ -30,9 +34,12 @@ class CallActivity : ComponentActivity() {
         setContent {
             RyadomTheme(model, isNight = true) {
                 val call = model.calls.current
-                if (call != null) CallScreen(call, model.calls, onAnswer = ::answer)
+                if (call != null) CallScreen(call, model.calls, onAnswer = ::answer, onCamera = ::toggleCamera)
                 LaunchedEffect(call == null) { if (call == null) finish() }
-                val talking = call != null && !call.isIncomingRinging && !call.isSpeaker
+                // С видео телефон держат перед собой: экран не гаснет ни у уха, ни сам.
+                val isVideo = call != null && (call.isCameraOn || call.isPeerCameraOn)
+                LaunchedEffect(isVideo) { if (isVideo) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
+                val talking = call != null && !call.isIncomingRinging && !call.isSpeaker && !isVideo
                 LaunchedEffect(talking) { darkenAtEar(talking) }
             }
         }
@@ -58,8 +65,14 @@ class CallActivity : ComponentActivity() {
     }
 
     private fun answer() {
-        if (model.calls.hasMicrophone) model.calls.answer() else microphone.launch(Manifest.permission.RECORD_AUDIO)
+        val needed = listOfNotNull(Manifest.permission.RECORD_AUDIO.takeIf { !model.calls.hasMicrophone }, Manifest.permission.CAMERA.takeIf { model.calls.current?.isVideo == true && !model.calls.hasCamera })
+        if (needed.isEmpty()) model.calls.answer() else microphone.launch(needed.toTypedArray()) // без камеры ответить можно, без микрофона нет
     }
+
+    private fun toggleCamera() { if (model.calls.hasCamera) model.calls.toggleCamera() else camera.launch(Manifest.permission.CAMERA) }
+
+    override fun onStart() { super.onStart(); model.calls.screenVisible(true) }
+    override fun onStop() { if (!isChangingConfigurations) model.calls.screenVisible(false); super.onStop() }
 
     /** Во время разговора у уха экран гаснет, чтобы щека не нажимала кнопки. */
     private fun darkenAtEar(on: Boolean) {

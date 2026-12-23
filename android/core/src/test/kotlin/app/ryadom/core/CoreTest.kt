@@ -73,7 +73,7 @@ class CoreTest {
     @Test fun signalsKeepTheIphoneFormat() {
         val candidate = CallSignal.Candidate("c", 0, "0")
         for (body in listOf(CallSignal.Body.Offer("v=0", video = true, restart = false), CallSignal.Body.Answer("v=1"),
-            CallSignal.Body.Candidates(listOf(candidate, CallSignal.Candidate("d", 1))), CallSignal.Body.Hangup)) {
+            CallSignal.Body.Candidates(listOf(candidate, CallSignal.Candidate("d", 1))), CallSignal.Body.Camera(true), CallSignal.Body.Camera(false), CallSignal.Body.Hangup)) {
             val s = CallSignal("id", "D", body, 1_700_000_000_000)
             assertEquals(s, CallSignal.decode(s.encode()))
         }
@@ -107,6 +107,24 @@ class CoreTest {
         assertEquals(listOf(Effect.CancelReconnectTimer, Effect.Connected), m.handle(Input.MediaConnected))
         assertEquals(listOf(Effect.CancelReconnectTimer, Effect.Finish(EndReason.remote)), m.receive(CallSignal.Body.Hangup))
         assertEquals(emptyList(), m.handle(Input.UserEnded))
+    }
+
+    /** Те же проверки, что testCamera на iPhone. */
+    @Test fun camera() {
+        assertEquals(CallSignal.Body.Camera(true), CallSignal.decode("""{"v":1,"call":"x","device":"d","ts":1,"type":"camera","on":true}""")!!.body)
+        val m = machine(Direction.incoming)
+        assertEquals(listOf(Effect.PeerCamera(true)), m.receive(CallSignal.Body.Offer("o", video = true)))
+        assertTrue(m.offersVideo)
+        assertEquals(listOf(Effect.PeerCamera(false)), m.receive(CallSignal.Body.Camera(false))) // передумал до ответа
+        assertEquals(listOf(Effect.ClaimAnswer, Effect.ApplyOffer("o")), m.handle(Input.UserAnswered))
+        assertEquals(listOf(Effect.PeerCamera(true)), m.receive(CallSignal.Body.Camera(true)))
+        assertEquals(listOf(Effect.ApplyOffer("o2")), m.receive(CallSignal.Body.Offer("o2", restart = true))) // восстановление связи камеру не трогает
+        assertEquals(emptyList(), m.receive(CallSignal.Body.Camera(true), SignalSender("@b", "B1", false)))
+        assertEquals(emptyList(), m.receive(CallSignal.Body.Camera(true), SignalSender("@b", "B2", true)))
+        val late = machine(Direction.incoming)
+        assertEquals(listOf(Effect.ClaimAnswer), late.handle(Input.UserAnswered))
+        assertEquals(listOf(Effect.ApplyOffer("o"), Effect.PeerCamera(true)), late.receive(CallSignal.Body.Offer("o", video = true)))
+        assertTrue(late.offersVideo)
     }
 
     @Test fun incomingAnswerBeforeAndAfterOffer() {

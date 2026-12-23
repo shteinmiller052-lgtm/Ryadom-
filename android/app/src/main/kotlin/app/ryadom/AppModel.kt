@@ -67,6 +67,7 @@ class AppModel(val app: RyadomApplication) {
     val calls = CallCenter(this)
     val photos = Photos(vault) { connect().matrix }
     val files = Attachments(app, scope, { connect().matrix }) { alert = it }
+    val updates = Updates(app, scope) { alert = it }
     /** Снимок или видео поверх всего экрана. */
     var viewing by mutableStateOf<Viewing?>(null)
     /** То, чем поделились из другого приложения и для чего ещё не выбран человек. */
@@ -414,7 +415,7 @@ class AppModel(val app: RyadomApplication) {
         }
         freshening?.cancel()
         // Новые люди и имена появляются без перезапуска.
-        freshening = scope.launch { while (true) { if (isSignedIn) refresh(); delay(15_000) } }
+        freshening = scope.launch { while (true) { if (isSignedIn) { refresh(); launch { updates.check() } }; delay(15_000) } }
     }
 
     fun becameHidden() {
