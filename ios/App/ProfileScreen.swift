@@ -24,6 +24,7 @@ struct ProfileScreen: View {
                         }
                     }
                     action("Звонок", "phone") { model.calls.start(to: member) }
+                    action("Видео", "video") { model.calls.start(to: member, video: true) }
                 }
                 .padding(.horizontal, 16).padding(.vertical, 14)
 

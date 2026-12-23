@@ -51,11 +51,14 @@ final class CoreTests: XCTestCase {
 
     func testSignalRoundTrip() throws {
         let bodies: [CallSignal.Body] = [.offer(sdp: "v=0", video: true, restart: false), .answer(sdp: "v=1"),
-                                         .candidates([.init(sdp: "c", line: 0, mid: "0")]), .hangup]
+                                         .candidates([.init(sdp: "c", line: 0, mid: "0")]), .camera(on: true), .camera(on: false), .hangup]
         for body in bodies {
             let s = CallSignal(callID: "id", device: "D", sentAt: Date(timeIntervalSince1970: 1_700_000_000), body: body)
             XCTAssertEqual(try JSONDecoder().decode(CallSignal.self, from: JSONEncoder().encode(s)), s)
         }
+        // Договорённость с Android.
+        let camera = try JSONDecoder().decode(CallSignal.self, from: Data(#"{"v":1,"call":"x","device":"d","ts":1,"type":"camera","on":true}"#.utf8))
+        XCTAssertEqual(camera.body, .camera(on: true))
         XCTAssertThrowsError(try JSONDecoder().decode(CallSignal.self, from: Data(#"{"v":2,"call":"x","device":"d","ts":1,"type":"hangup"}"#.utf8)))
     }
 
@@ -88,6 +91,23 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(n.handle(.signal(signal(.candidates([candidate])), good)), [])
         XCTAssertEqual(n.handle(.userAnswered), [.claimAnswer, .applyOffer(sdp: "o"), .addCandidates([candidate])])
         XCTAssertEqual(n.handle(.signal(signal(.offer(sdp: "o2", video: false, restart: true)), good)), [.applyOffer(sdp: "o2")])
+    }
+
+    func testCamera() {
+        var m = machine(.incoming)
+        XCTAssertEqual(m.handle(.signal(signal(.offer(sdp: "o", video: true, restart: false)), good)), [.peerCamera(true)])
+        XCTAssertTrue(m.offersVideo)
+        XCTAssertEqual(m.handle(.signal(signal(.camera(on: false)), good)), [.peerCamera(false)]) // передумал до ответа
+        XCTAssertEqual(m.handle(.userAnswered), [.claimAnswer, .applyOffer(sdp: "o")])
+        XCTAssertEqual(m.handle(.signal(signal(.camera(on: true)), good)), [.peerCamera(true)])
+        XCTAssertEqual(m.handle(.signal(signal(.offer(sdp: "o2", video: false, restart: true)), good)), [.applyOffer(sdp: "o2")]) // восстановление связи камеру не трогает
+        XCTAssertEqual(m.handle(.signal(signal(.camera(on: true)), SignalSender(userID: "@b", deviceID: "B1", isTrusted: false))), [])
+        XCTAssertEqual(m.handle(.signal(signal(.camera(on: true), device: "B2"), SignalSender(userID: "@b", deviceID: "B2", isTrusted: true))), [])
+
+        var late = machine(.incoming)
+        XCTAssertEqual(late.handle(.userAnswered), [.claimAnswer])
+        XCTAssertEqual(late.handle(.signal(signal(.offer(sdp: "o", video: true, restart: false)), good)), [.applyOffer(sdp: "o"), .peerCamera(true)])
+        XCTAssertTrue(late.offersVideo)
     }
 
     func testImpostorsAreIgnored() {

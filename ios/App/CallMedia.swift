@@ -2,18 +2,23 @@ import AVFoundation
 import RyadomCore
 import WebRTC
 
-/// Звук одного разговора. WebRTC сам шифрует его DTLS-SRTP, а отпечаток ключа
+/// Звук и видео одного разговора. WebRTC сам шифрует его DTLS-SRTP, а отпечаток ключа
 /// приходит внутри сквозного шифрования, поэтому TURN видит только шифротекст.
 final class CallMedia: NSObject {
     enum State { case connected, disconnected, failed }
 
     private static let factory: RTCPeerConnectionFactory = {
         RTCInitializeSSL()
-        return RTCPeerConnectionFactory()
+        return RTCPeerConnectionFactory(encoderFactory: RTCDefaultVideoEncoderFactory(), decoderFactory: RTCDefaultVideoDecoderFactory())
     }()
 
     private let connection: RTCPeerConnection
     private let microphone: RTCAudioTrack
+    /// Своя картинка. Дорожка есть в каждом звонке, поэтому камеру можно включить без нового согласования.
+    let ownVideo: RTCVideoTrack
+    private let capturer: RTCCameraVideoCapturer
+    private(set) var isFront = true
+    private var isCapturing = false
     var onCandidate: ((CallSignal.Candidate) -> Void)?
     var onState: ((State) -> Void)?
 
@@ -29,9 +34,62 @@ final class CallMedia: NSObject {
         guard let connection = Self.factory.peerConnection(with: config, constraints: none, delegate: nil) else { return nil }
         self.connection = connection
         microphone = Self.factory.audioTrack(with: Self.factory.audioSource(with: none), trackId: "audio")
+        let source = Self.factory.videoSource()
+        capturer = RTCCameraVideoCapturer(delegate: source)
+        ownVideo = Self.factory.videoTrack(with: source, trackId: "video")
+        ownVideo.isEnabled = false
         super.init()
         connection.delegate = self
         connection.add(microphone, streamIds: ["call"])
+        if let sender = connection.add(ownVideo, streamIds: ["call"]) {
+            let parameters = sender.parameters
+            parameters.encodings.forEach { $0.maxBitrateBps = 1_800_000 }
+            sender.parameters = parameters
+        }
+    }
+
+    private var videoLine: RTCRtpTransceiver? { connection.transceivers.first { $0.mediaType == .video } }
+
+    /// Обе стороны умеют видео. Известно после обмена предложением и ответом.
+    var canVideo: Bool {
+        guard let line = videoLine else { return false }
+        var direction = RTCRtpTransceiverDirection.inactive
+        return line.currentDirection(&direction) && direction == .sendRecv
+    }
+
+    var peerVideo: RTCVideoTrack? { videoLine?.receiver.track as? RTCVideoTrack }
+
+    /// Камера работает только пока включена: зелёная точка на iPhone гаснет сразу после выключения.
+    func setCamera(on: Bool) async throws {
+        ownVideo.isEnabled = on
+        guard on != isCapturing else { return }
+        isCapturing = on
+        guard on else { return await capturer.stopCapture() }
+        do { try await capture() } catch {
+            isCapturing = false
+            ownVideo.isEnabled = false
+            throw error
+        }
+    }
+
+    func flipCamera() async throws {
+        isFront.toggle()
+        if isCapturing { try await capture() }
+    }
+
+    private func capture() async throws {
+        let position = isFront ? AVCaptureDevice.Position.front : .back
+        guard let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: position),
+              let format = RTCCameraVideoCapturer.supportedFormats(for: device).min(by: { Self.distance($0) < Self.distance($1) })
+        else { throw CocoaError(.featureUnsupported) }
+        let top = format.videoSupportedFrameRateRanges.map(\.maxFrameRate).max() ?? 30
+        try await capturer.startCapture(with: device, format: format, fps: Int(min(30, top)))
+    }
+
+    /// Насколько формат далёк от 1280×720.
+    private static func distance(_ format: AVCaptureDevice.Format) -> Int32 {
+        let size = CMVideoFormatDescriptionGetDimensions(format.formatDescription)
+        return abs(size.width - 1280) + abs(size.height - 720)
     }
 
     var isMuted: Bool {
@@ -68,6 +126,7 @@ final class CallMedia: NSObject {
     func close() {
         onState = nil
         onCandidate = nil
+        if isCapturing { capturer.stopCapture() }
         connection.close()
     }
 

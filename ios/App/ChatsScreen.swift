@@ -283,7 +283,8 @@ struct ChatScreen: View {
         .toolbar {
             ToolbarItem(placement: .principal) { header }
             if let peer {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button { model.calls.start(to: peer, video: true) } label: { Label("Видеозвонок", systemImage: "video").symbolVariant(.none) }
                     Button { model.calls.start(to: peer) } label: { Label("Позвонить", systemImage: "phone").symbolVariant(.none) }
                 }
             }
