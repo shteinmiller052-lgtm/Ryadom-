@@ -141,7 +141,7 @@ struct NotificationCheckScreen: View {
                 }
                 if let last = ErrorLog.last {
                     Section("Последняя ошибка") {
-                        Text(last.date.formatted(date: .abbreviated, time: .standard)).font(.subheadline)
+                        Text(last.date.formatted(Date.FormatStyle(date: .abbreviated, time: .standard, locale: .russian))).font(.subheadline)
                         Text(last.text).font(.footnote.monospaced()).textSelection(.enabled)
                     }
                 }
@@ -195,7 +195,7 @@ struct DevicesScreen: View {
                         HStack {
                             VStack(alignment: .leading) {
                                 Text(device.displayName ?? "Телефон").font(.headline)
-                                if let seen = device.lastSeen { Text("Был в сети \(Date(timeIntervalSince1970: Double(seen) / 1000).formatted(date: .abbreviated, time: .shortened))").font(.subheadline).foregroundStyle(Color.dim) }
+                                if let seen = device.lastSeen { Text("Был в сети \(Date(timeIntervalSince1970: Double(seen) / 1000).formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: .russian)))").font(.subheadline).foregroundStyle(Color.dim) }
                             }
                             Spacer()
                             if member == nil, device.id == model.me?.deviceId { Text("Этот телефон").font(.subheadline) } else {

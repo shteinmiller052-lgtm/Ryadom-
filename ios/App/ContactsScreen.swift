@@ -114,7 +114,7 @@ private struct ClaimCard: View {
             Text(claim.newDevice ? "\(claim.displayName) входит с нового телефона" : "\(claim.displayName) просит разрешения войти").font(.headline)
             Text("Позвоните этому человеку. На его экране должны быть те же цифры:").font(.subheadline)
             Text(claim.pairingCode).font(.system(size: 40, weight: .bold).monospacedDigit()).frame(maxWidth: .infinity)
-            Text("\(claim.deviceModel), \(Date(timeIntervalSince1970: Double(claim.createdAt)).formatted(date: .omitted, time: .shortened)), адрес \(claim.ip)")
+            Text("\(claim.deviceModel), \(Date(timeIntervalSince1970: Double(claim.createdAt)).formatted(.dateTime.hour().minute().locale(.russian))), адрес \(claim.ip)")
                 .font(.footnote).foregroundStyle(Color.dim)
             HStack(spacing: 12) {
                 Button("Впустить") { Task { await model.decide(claim, approve: true) } }.buttonStyle(BigButton())

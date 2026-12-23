@@ -453,6 +453,7 @@ final class AppModel {
         case "contacts", "claim": tab = .contacts
         case "calls": tab = .calls
         case "settings": tab = .settings
+        case "video": calls.startDemo(to: members[1], video: true)
         case "call": calls.startDemo(to: members[1])
         case "welcome": stage = .welcome; return
         case "code":
