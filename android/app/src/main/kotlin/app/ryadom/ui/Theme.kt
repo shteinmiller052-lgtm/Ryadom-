@@ -236,7 +236,7 @@ fun photoOf(id: String, large: Boolean = false): Bitmap? {
     val photos = LocalPhotos.current ?: return null
     val version = photos.version(id)
     val photo by produceState(photos.ready(id, large), id, version, large) { value = photos.load(id, large) }
-    LaunchedEffect(id) { photos.refresh(id) }
+    LaunchedEffect(id, large) { photos.refresh(id, isOpen = large) }
     return photo
 }
 
