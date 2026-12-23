@@ -37,6 +37,7 @@ class RyadomApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        org.matrix.rustsdk.Android.init(this) // до первого обращения к Matrix
         model = AppModel(this)
         model.launch()
     }

@@ -8,6 +8,11 @@ pluginManagement {
 dependencyResolutionManagement {
     repositories {
         google { content { includeGroupByRegex("androidx.*"); includeGroupByRegex("com\\.android.*"); includeGroupByRegex("com\\.google\\.(android|testing).*") } }
+        // Проверка сертификатов для Matrix SDK. Авторы раздают её только отсюда.
+        exclusiveContent {
+            forRepository { maven("https://raw.githubusercontent.com/rustls/rustls-platform-verifier/maven-archive/android-release-support/maven/") }
+            filter { includeGroup("org.rustls") }
+        }
         mavenCentral()
     }
 }

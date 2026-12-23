@@ -28,6 +28,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.matrix.rustcomponents.sdk.ClientBuilder
 
 /**
  * Настоящее приложение против настоящего сервера (server/tests/up.sh). Экраном пользуется «Миша»,
@@ -110,6 +111,17 @@ class FamilyTest {
                 taken = all.size
             }
         }
+    }
+
+    /** Стенд работает без HTTPS, поэтому сертификаты проверяются на настоящем сайте. */
+    @Test fun trustsRealCertificates() = runBlocking {
+        fun client(site: String) = ClientBuilder().homeserverUrl(site)
+        for (site in arguments.getString("sites")!!.split(",")) {
+            val details = client(site).build().homeserverLoginDetails()
+            assertTrue("Нет ответа по HTTPS: $site", details.supportsPasswordLogin() || details.supportsOauthLogin() || details.supportsSsoLogin())
+        }
+        val error = runCatching { client("https://self-signed.badssl.com").build().login("a", "b", null, null) }.exceptionOrNull()
+        assertTrue("Поддельный сертификат: $error", "certificate" in error.toString().lowercase())
     }
 
     @Test fun joinChatAndCall() {

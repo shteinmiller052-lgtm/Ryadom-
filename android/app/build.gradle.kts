@@ -4,6 +4,9 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
+// Эмулятор проверяет ту же сборку, что получают люди: отличаются только подпись и процессор.
+val forEmulator = System.getenv("RYADOM_EMULATOR") != null
+
 fun secret(name: String): String? = System.getenv(name)?.takeIf { it.isNotBlank() }
 
 android {
@@ -29,14 +32,15 @@ android {
     }
     buildTypes {
         release {
-            signingConfig = signingConfigs.findByName("family")
-            ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
+            signingConfig = if (forEmulator) signingConfigs.getByName("debug") else signingConfigs.findByName("family")
+            ndk { abiFilters += if (forEmulator) listOf("x86_64") else listOf("arm64-v8a", "armeabi-v7a") }
         }
         debug {
             applicationIdSuffix = ".debug"
             ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
         }
     }
+    testBuildType = "release"
     packaging {
         // Библиотеки сжаты внутри APK: файл проще переслать родным.
         jniLibs.useLegacyPackaging = true
@@ -49,6 +53,7 @@ android {
 dependencies {
     implementation(project(":core"))
     implementation(libs.matrix)
+    implementation(libs.rustls)
     implementation(libs.webrtc)
     implementation(libs.coroutines.android)
     implementation(platform(libs.compose.bom))

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Проверка настоящего приложения в эмуляторе против настоящего сервера.
-# Нужны Docker, KVM, Android SDK (ANDROID_HOME) и собранные debug-APK. Снимки экрана: $1.
+# Нужны Docker, KVM, Android SDK (ANDROID_HOME) и сборка с RYADOM_EMULATOR=1 (:app:assembleRelease :app:assembleReleaseAndroidTest). Снимки экрана: $1.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 shots=$(realpath -m "${1:?папка для снимков}"); api=${2:-36}; mkdir -p "$shots"
@@ -24,8 +24,8 @@ timeout 480 "$adb" wait-for-device shell 'while [ "$(getprop sys.boot_completed)
 # Первые минуты система занята собой и не успевает рисовать.
 timeout 240 "$adb" shell 'while [ "$(cut -d. -f1 /proc/loadavg)" -gt 5 ]; do sleep 5; done' || true
 
-"$adb" install -r app/build/outputs/apk/debug/app-debug.apk
-"$adb" install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+"$adb" install -r app/build/outputs/apk/release/app-release.apk
+"$adb" install -r app/build/outputs/apk/androidTest/release/app-release-androidTest.apk
 
 invite=$(cd "$work/stand" && docker compose exec -T gate gate bootstrap Миша 2>&1)
 link=$(grep -oE 'https?://\S+' <<< "$invite"); code=$(grep -oE '[0-9]{6}$' <<< "$invite")
@@ -33,11 +33,12 @@ link=$(grep -oE 'https?://\S+' <<< "$invite"); code=$(grep -oE '[0-9]{6}$' <<< "
 failed=0
 run() { # метод, приставка к снимкам
   # Второй шаг начинается с нового процесса, но установка и данные остаются.
-  "$adb" shell am instrument -w -e class "app.ryadom.FamilyTest#$1" -e prefix "$2" -e link "'$link'" -e code "$code" \
-    app.ryadom.debug.test/androidx.test.runner.AndroidJUnitRunner | tee "$work/$1.log"
+  "$adb" shell am instrument -w -e class "app.ryadom.FamilyTest#$1" -e prefix "$2" -e sites "${RYADOM_SITES:-https://matrix-client.matrix.org}" -e link "'$link'" -e code "$code" \
+    app.ryadom.test/androidx.test.runner.AndroidJUnitRunner | tee "$work/$1.log"
   grep -q '^OK (' "$work/$1.log" || failed=1
 }
 "$adb" logcat -c
+run trustsRealCertificates 0-
 run joinChatAndCall 1-
 [[ $failed = 1 ]] || run opensAfterRestart 2-
 "$adb" logcat -d -b crash -b main > "$shots/logcat.txt"
