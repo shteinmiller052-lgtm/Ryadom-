@@ -194,9 +194,14 @@ final class ChatModel {
         } catch is CancellationError {} catch { self.error = error.userText }
     }
 
-    func act(_ work: @escaping (ChatTimeline) async throws -> Void) {
+    func act(_ work: @escaping (ChatTimeline) async throws -> Void, onError: @escaping () -> Void = {}) {
         guard let timeline else { return }
-        Task { do { try await work(timeline) } catch { self.error = error.userText } }
+        Task {
+            do { try await work(timeline) } catch {
+                self.error = error.userText
+                onError()
+            }
+        }
     }
 
     func acceptKeys() {
@@ -383,7 +388,8 @@ struct ChatScreen: View {
         guard !text.isEmpty else { return }
         if let id = editing?.eventID { chat.act { try await $0.edit(id, text: text) } } else {
             let reply = replyTo?.eventID
-            chat.act { try await $0.send(text, replyTo: reply) }
+            // Неотправленный текст возвращается в поле, если там ещё не начали новый.
+            chat.act({ try await $0.send(text, replyTo: reply) }, onError: { if draft.isEmpty { draft = text } })
         }
         draft = ""
         editing = nil

@@ -175,12 +175,24 @@ public final class ChatTimeline: @unchecked Sendable {
         if let user = await changedIdentities().first {
             throw MatrixError.untrustedIdentity((try? await room.memberDisplayName(userId: user)) ?? "собеседник")
         }
+        // Сообщение без ключей получателя ушло бы, но прочитать его он не смог бы уже никогда.
+        for user in await others() where await session.lacksKeys(user) { throw MatrixError.peerNotReady }
+    }
+
+    /// Остальные участники. У только что созданного чата список появляется не сразу.
+    private func others() async -> [String] {
+        for _ in 0 ..< 15 {
+            let people = ((try? await room.activeHumanMemberIdsNoSync()) ?? []).filter { $0 != session.userID }
+            if !people.isEmpty { return people }
+            try? await Task.sleep(for: .milliseconds(200))
+        }
+        return []
     }
 
     /// Участники, чей ключ безопасности стал другим. Без сети сверка идёт по сохранённым данным.
     public func changedIdentities() async -> [String] {
         var changed: [String] = []
-        for user in (try? await room.activeHumanMemberIdsNoSync()) ?? [] where (try? await session.hasChangedIdentity(user)) == true { changed.append(user) }
+        for user in await others() where (try? await session.hasChangedIdentity(user)) == true { changed.append(user) }
         return changed
     }
 

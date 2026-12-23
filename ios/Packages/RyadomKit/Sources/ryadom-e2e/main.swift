@@ -157,6 +157,16 @@ func run() async throws {
         try await wait("после обрыва сообщения ушли сами", seconds: 90) { pt1.get.contains { $0.text == "Без связи" } && pt1.get.contains { $0.text == "Связь вернулась" } }
     }
 
+    print("— Человек ещё входит")
+    let ni = try await admin.gate.createInvite(name: "Новый")
+    let newKey = DeviceKey()
+    let cn = try await open.claim(InviteLink(ni.link)!, code: ni.code, key: newKey, deviceModel: "iPhone", birthday: Birthday(day: 2, month: 2))
+    try await admin.gate.decide(cn.claimId, approve: true)
+    let newID = try await open.redeem(cn.claimId, key: newKey).userId
+    let tooEarly = try await admin.matrix.chat(try await admin.matrix.directRoom(with: newID))
+    do { try await tooEarly.send("рано"); try check("тому, у кого нет ключей, сообщение не уходит", false) }
+    catch MatrixError.peerNotReady { try check("тому, у кого нет ключей, сообщение не уходит", true) }
+
     print("— Двое начали чат одновременно")
     async let one = papa.matrix.directRoom(with: mama.matrix.userID)
     async let two = mama.matrix.directRoom(with: papa.matrix.userID)

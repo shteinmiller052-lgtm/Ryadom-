@@ -16,13 +16,14 @@ public struct StoredSession: Codable, Sendable {
 }
 
 public enum MatrixError: LocalizedError, Sendable {
-    case notEncrypted, untrustedIdentity(String), noDevices, notReady, needsRecoveryKey
+    case notEncrypted, untrustedIdentity(String), noDevices, notReady, needsRecoveryKey, peerNotReady
     public var errorDescription: String? {
         switch self {
         case .notEncrypted: "Этот чат не зашифрован, поэтому отправка запрещена."
         case let .untrustedIdentity(name): "Ключ безопасности изменился: \(name). Сверьте его голосом, прежде чем продолжать."
         case .noDevices: "У собеседника нет устройства, на которое можно позвонить."
         case .notReady: "Подключение ещё не готово. Попробуйте через несколько секунд."
+        case .peerNotReady: "Собеседник ещё завершает вход, и прочитать сообщение он бы не смог. Попробуйте через минуту."
         case .needsRecoveryKey: "На этом телефоне ещё нет ваших ключей. Сначала введите ключ восстановления со старого телефона."
         }
     }
@@ -218,6 +219,12 @@ public final class MatrixSession: @unchecked Sendable {
         return pins.check(user, key) == false
     }
 
+    /// Сервер ответил, что ключей у человека ещё нет. Если ответа нет из-за связи, это не повод останавливать отправку.
+    func lacksKeys(_ user: String) async -> Bool {
+        guard user != userID else { return false }
+        do { return try await client.encryption().userIdentity(userId: user, fallbackToServer: true) == nil } catch { return false }
+    }
+
     public func acceptIdentity(of user: String) async throws {
         guard let key = try await fingerprint(of: user) else { throw MatrixError.notReady }
         pins.accept(user, key)
@@ -392,10 +399,20 @@ public final class MatrixSession: @unchecked Sendable {
         }?.id
     }
 
+    /// Сразу после принятия приглашения участники ещё не загружены. Не дождавшись их, мы создали бы второй чат.
+    private static func filledInfo(_ room: Room) async -> RoomInfo? {
+        for _ in 0 ..< 25 {
+            guard let info = try? await room.roomInfo() else { return nil }
+            if info.activeMembersCount > 0 { return info }
+            try? await Task.sleep(for: .milliseconds(200))
+        }
+        return nil
+    }
+
     private func existingRoom(with user: String) async -> String? {
         var found: [(id: String, date: Date?)] = []
         for room in client.rooms() where room.membership() == .joined || room.membership() == .invited {
-            guard let info = try? await room.roomInfo(), info.activeMembersCount == 2, info.heroes.contains(where: { $0.userId == user }) else { continue }
+            guard let info = await Self.filledInfo(room), info.activeMembersCount == 2, info.heroes.contains(where: { $0.userId == user }) else { continue }
             if room.membership() == .invited { guard (try? await room.join()) != nil else { continue } }
             found.append((room.id(), await Self.lastMessage(room)?.date))
         }
