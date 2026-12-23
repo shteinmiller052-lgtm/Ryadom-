@@ -17,6 +17,7 @@ import androidx.compose.runtime.setValue
 import androidx.core.content.IntentCompat
 import androidx.core.content.pm.PackageInfoCompat
 import java.io.File
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
@@ -79,7 +80,11 @@ class Updates(private val app: Context, private val scope: CoroutineScope, priva
                 withContext(Dispatchers.IO) { commit(file) }
             } catch (e: CancellationException) { throw e } catch (e: Exception) {
                 Log.w(AppModel.TAG, "обновление", e)
-                say(if (e is SecurityException) "Файл обновления не прошёл проверку, поэтому не установлен." else "Обновление не загрузилось. Проверьте интернет и попробуйте ещё раз.")
+                say(when (e) {
+                    is SecurityException -> "Файл обновления не прошёл проверку, поэтому не установлен."
+                    is Refused -> "Новая версия выложена не до конца (ответ ${e.code}). Дело не в вашем телефоне и не в интернете. Попробуйте позже."
+                    else -> "Обновление не загрузилось. Проверьте интернет и попробуйте ещё раз."
+                })
             } finally { part = null }
         }
     }
@@ -88,7 +93,8 @@ class Updates(private val app: Context, private val scope: CoroutineScope, priva
         connectTimeout = 15_000
         readTimeout = 30_000
         useCaches = false
-        if (responseCode != 200) { disconnect(); error("Ответ $responseCode") }
+        val code = responseCode
+        if (code != 200) { disconnect(); throw Refused(code) }
     }
 
     private fun download(release: Release): File {
@@ -159,6 +165,8 @@ class Updates(private val app: Context, private val scope: CoroutineScope, priva
     }
 
     private fun ByteArray.hex() = joinToString("") { "%02x".format(it) }
+
+    private class Refused(val code: Int) : IOException("Ответ $code")
 
     private companion object {
         val JSON = Json { ignoreUnknownKeys = true }
