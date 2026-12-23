@@ -1,6 +1,7 @@
 package app.ryadom.matrix
 
 import app.ryadom.core.CallSignal
+import app.ryadom.core.ChatOrder
 import app.ryadom.core.ChatSummary
 import app.ryadom.core.Credentials
 import app.ryadom.core.SafetyCode
@@ -447,12 +448,7 @@ class MatrixSession private constructor(internal val client: Client, folder: Fil
     }
 }
 
-/**
- * Какой из нескольких чатов с одним человеком главный: где писали последним, а если не писали нигде, с меньшим номером.
- * Правило одно на iPhone и Android, поэтому оба собеседника выбирают один и тот же чат.
- */
-private fun <T> List<T>.preferred(date: (T) -> Long?, id: (T) -> String): T? =
-    maxWithOrNull { a, b -> compareValues(date(a) ?: 0, date(b) ?: 0).let { if (it != 0) it else id(b).compareTo(id(a)) } }
+private fun <T> List<T>.preferred(date: (T) -> Long?, id: (T) -> String): T? = ChatOrder.preferred(this, date, id)
 
 /** Ключи собеседников, увиденные при первом общении. */
 internal class PinStore(private val file: File) {

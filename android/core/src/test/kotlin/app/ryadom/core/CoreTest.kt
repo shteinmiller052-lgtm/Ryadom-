@@ -180,6 +180,17 @@ class CoreTest {
 
     private companion object { const val EXPECTED_PAIRING = "381 208" }
 
+    /** Сбой версии 6: рядом оказались чат с сообщением и чат, где ещё не писали. */
+    @Test fun chatsWithoutMessages() {
+        fun chat(id: String, date: Long?, pinned: Boolean = false) = ChatSummary(id, id, "@a:x", "", date, 0, pinned)
+        val all = listOf(chat("пустой", null), chat("старый", 5), chat("закреплён", null, true), chat("новый", 9), chat("второй пустой", null))
+        assertEquals(listOf("закреплён", "новый", "старый", "пустой", "второй пустой"), all.sortedWith(ChatOrder.list).map { it.id })
+        fun main(vararg c: ChatSummary) = ChatOrder.preferred(c.toList(), { it.date }, { it.id })?.id
+        assertEquals("b", main(chat("a", null), chat("b", 7), chat("c", 3)))
+        assertEquals("a", main(chat("b", null), chat("a", null)))
+        assertEquals("a", main(chat("b", 7), chat("a", 7)))
+    }
+
     /** Те же числа проверяются в тестах iPhone. */
     @Test fun safetyCodeMatchesIPhone() {
         val code = "90936 03124 58499 39340 90546 48280 79807 17760".split(" ")

@@ -52,6 +52,7 @@ import app.ryadom.AppModel
 import app.ryadom.Attachments
 import app.ryadom.MainActivity
 import app.ryadom.Page
+import app.ryadom.core.ChatOrder
 import app.ryadom.core.ChatSummary
 import app.ryadom.core.Member
 import app.ryadom.matrix.ChatMessage
@@ -91,7 +92,7 @@ private val Tabular = TextStyle(fontFeatureSettings = "tnum")
 fun ChatsScreen(model: AppModel, activity: MainActivity, space: PaddingValues) {
     var search by remember { mutableStateOf("") }
     var isWriting by remember { mutableStateOf(false) }
-    val chats = model.chats.sortedWith(compareByDescending<ChatSummary> { it.isFavourite }.thenByDescending { it.date ?: 0 })
+    val chats = model.chats.sortedWith(ChatOrder.list)
         .filter { search.isBlank() || model.title(it).contains(search.trim(), ignoreCase = true) }
     val glass = rememberLayerBackdrop()
     val canvas = Theme.colors.canvas
