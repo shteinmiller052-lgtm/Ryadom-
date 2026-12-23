@@ -108,7 +108,7 @@ fun RyadomTheme(model: AppModel, isNight: Boolean = false, content: @Composable 
     )
     val base = TextStyle(fontFamily = Inter, fontSize = 16.sp, lineHeight = 22.sp)
     val type = Typography().run { copy(headlineSmall = headlineSmall.copy(fontFamily = Inter, fontSize = 20.sp, fontWeight = FontWeight.SemiBold), bodyMedium = base, bodyLarge = base, labelLarge = base.copy(fontWeight = FontWeight.Medium)) }
-    CompositionLocalProvider(LocalPalette provides p, LocalStill provides still, LocalGlassLevel provides rememberGlassLevel(), LocalPhotos provides model.photos) {
+    CompositionLocalProvider(LocalPalette provides p, LocalStill provides still, LocalGlassLevel provides if (model.look.isPlain) GlassLevel.Solid else rememberGlassLevel(), LocalPhotos provides model.photos.takeUnless { model.look.isPlain }) {
         MaterialTheme(scheme, typography = type) { CompositionLocalProvider(LocalContentColor provides p.text, LocalTextStyle provides base, content = content) }
     }
 }
@@ -210,7 +210,7 @@ fun Wordmark(size: Int, modifier: Modifier = Modifier) = Text("Рядом", modi
 private val Avatars = listOf(0xFF3F8FD6, 0xFF7B6BD0, 0xFF2F9C95, 0xFFDB7F45, 0xFFD0618A, 0xFF4E9F63).map(::Color)
 /** Тот же расчёт, что на iPhone: у человека везде один цвет. */
 fun personColor(id: String): Color = Avatars[(id.toByteArray().fold(7u) { n, b -> n * 31u + b.toUByte() } % Avatars.size.toUInt()).toInt()]
-fun initials(name: String): String = name.split(" ").filter { it.isNotEmpty() }.take(2).joinToString("") { it.take(1) }.uppercase()
+fun initials(name: String): String = name.split(" ").filter { it.isNotEmpty() }.take(2).joinToString("") { it.take(Character.charCount(it.codePointAt(0))) }.uppercase()
 fun personBrush(id: String): Brush = personColor(id).let { Brush.verticalGradient(listOf(lerp(it, Color.White, .18f), it)) }
 
 /** Фото человека или `null`, пока его нет. */

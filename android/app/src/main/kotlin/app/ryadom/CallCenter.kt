@@ -47,7 +47,7 @@ class CallCenter(private val model: AppModel) {
                      /** Звонок начат как видеозвонок. */ val isVideo: Boolean) {
         internal val machine = CallMachine(id, peer, ownDevice, direction)
         /** Живёт, пока идёт звонок; завершающие сообщения уходят из общей области. */
-        internal val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        internal val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + model.crashes.handler)
         internal val effects = Channel<Effect>(Channel.UNLIMITED)
         internal val audio = CallAudio(model.app, model.scope)
         internal var media: CallMedia? = null
@@ -102,7 +102,7 @@ class CallCenter(private val model: AppModel) {
     private val finished = ArrayDeque<String>()
     private val scope get() = model.scope
 
-    fun loadHistory() { history = model.vault.read("calls", HISTORY).orEmpty() }
+    fun show(saved: List<CallHistoryItem>) { history = saved.distinctBy { it.id } }
 
     val hasMicrophone get() = ContextCompat.checkSelfPermission(model.app, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
@@ -488,7 +488,7 @@ class CallCenter(private val model: AppModel) {
         early.clear()
     }
 
-    private companion object { val HISTORY = ListSerializer(CallHistoryItem.serializer()) }
+    internal companion object { val HISTORY = ListSerializer(CallHistoryItem.serializer()) }
 }
 
 /** Пока идёт разговор, Android не отбирает микрофон, даже если экран погашен. */

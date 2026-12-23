@@ -301,6 +301,8 @@ class FamilyTest {
         shot("share")
         tap("Мама")
         text("Рецепт пирога")
+        text("Билеты.txt") // чат загрузился, теперь кнопка отправки включена
+        waitFor("отправка доступна") { instrumentation.uiAutomation.clearCache(); device.findObject(By.desc("Отправить").enabled(true)) != null }
         label("Отправить").click()
         waitFor("рецепт у мамы") { chat.messages.value.any { it.text == "Рецепт пирога" } }
 
@@ -487,6 +489,21 @@ class FamilyTest {
         find(By.res("android:id/button1"), "вопрос системы об обновлении", 60).click()
         Thread.sleep(60_000)
         throw AssertionError("Обновление не установилось. Видно: ${visible()}")
+    }
+
+    /** После нескольких сбоев подряд приложение ждёт человека, а потом открывает прежнюю переписку. */
+    @Test fun reportsCrash() {
+        assertTrue(app.model.crashes.isLooping)
+        launch()
+        text("Приложение закрылось из-за ошибки")
+        shot("crash")
+        val report = app.model.crash!!
+        assertTrue(report, "сбой Kotlin" in report && "поток main" in report)
+        assertTrue(report, listOf("Мама", "Сообщение во сне", "chat.ryadom.test").none { it in report })
+        tap("Открыть «Рядом»")
+        text("Мама")
+        shot("after-crash")
+        assertTrue(!app.model.crashes.isLooping && app.model.crash == null)
     }
 
     /** Отдельный запуск: процесс новый, всё должно открыться из зашифрованной базы. */

@@ -41,9 +41,10 @@ class RyadomApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        val crashes = Crashes(this).also { it.start() }
         org.matrix.rustsdk.Android.init(this) // до первого обращения к Matrix
-        model = AppModel(this)
-        model.launch()
+        model = AppModel(this, crashes)
+        if (!crashes.isLooping) model.launch()
     }
 }
 
@@ -57,11 +58,11 @@ data class JoinRequest(val server: String, val claimId: String, val displayName:
 class Services(val matrix: MatrixSession, val gate: GateClient)
 
 /** Состояние приложения. Всё, что видит интерфейс, меняется на главном потоке. */
-class AppModel(val app: RyadomApplication) {
+class AppModel(val app: RyadomApplication, val crashes: Crashes) {
     enum class Stage { Launching, Welcome, Waiting, Rejected, NeedsRecovery, Main, Revoked }
     enum class Tab { Chats, Calls, Contacts, Settings }
 
-    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + crashes.handler)
     val vault = Vault(app)
     val notices = Notices(app)
     val calls = CallCenter(this)
@@ -109,7 +110,7 @@ class AppModel(val app: RyadomApplication) {
     val pages = mutableStateListOf<Page>()
 
     private val settings = app.getSharedPreferences("settings", 0)
-    val look = Look(settings)
+    val look = Look(settings, app.packageManager.getPackageInfo(app.packageName, 0).let { @Suppress("DEPRECATION") it.versionCode })
     private var lockSetting by mutableStateOf(settings.getBoolean("lock", false))
     var lockEnabled: Boolean
         get() = lockSetting
@@ -136,15 +137,37 @@ class AppModel(val app: RyadomApplication) {
 
     // Запуск
 
+    /** Отчёт о прошлом сбое: пока человек его не закрыл, вместо переписки показывается он. */
+    var crash by mutableStateOf(crashes.pending?.let { crashes.report() })
+        private set
+    private var isLaunched = false
+
+    fun showCrash() { crash = crashes.report() }
+
+    /** Отчёт прочитан. Если запуск был остановлен после нескольких сбоев подряд, приложение включается сейчас, без размытия и фото. */
+    fun leaveCrash() {
+        if (crashes.isLooping) look.plain(true)
+        crashes.dismiss()
+        crash = null
+        launch()
+    }
+
+    /** Чтение, которое не должно мешать запуску: вместо испорченных данных берутся свежие с сервера. */
+    private fun <T> saved(name: String, format: kotlinx.serialization.KSerializer<T>): T? =
+        try { vault.read(name, format) } catch (e: Exception) { crashes.note("чтение $name", e); null }
+
     fun launch() = scope.launch {
-        withContext(Dispatchers.IO) { files.clear() }
-        val (session, saved) = withContext(Dispatchers.IO) { vault.load() to vault.read("join", JoinRequest.serializer()) }
+        if (isLaunched) return@launch
+        isLaunched = true
+        scope.launch { delay(120_000); crashes.settled() }
+        withContext(Dispatchers.IO) { try { files.clear() } catch (e: Exception) { crashes.note("временные файлы", e) } }
+        val (session, saved) = withContext(Dispatchers.IO) { vault.load() to saved("join", JoinRequest.serializer()) }
         when {
             session != null -> {
-                me = vault.read("me", Me.serializer())
-                members = vault.read("members", MEMBERS) ?: emptyList()
-                messages = NewMessages(vault.read("seen", SEEN)?.toMutableMap() ?: mutableMapOf())
-                calls.loadHistory()
+                me = saved("me", Me.serializer())
+                members = saved("members", MEMBERS).orEmpty().distinctBy { it.userId }
+                messages = NewMessages(saved("seen", SEEN)?.toMutableMap() ?: mutableMapOf())
+                calls.show(saved("calls", CallCenter.HISTORY).orEmpty())
                 isLocked = lockEnabled
                 // Интерфейс открывается сразу, сеть догоняет.
                 stage = if (vault.has("recovery-needed")) Stage.NeedsRecovery else Stage.Main
@@ -224,6 +247,7 @@ class AppModel(val app: RyadomApplication) {
             Wake.hold(app, 30_000) // экран мог быть погашен: телефон не должен уснуть, пока звонок не показан
             scope.launch { calls.receive(signal, sender) }
         }
+        matrix.onProblem = crashes::note
         matrix.onRevoked = { scope.launch { wipe(revoked = true) } }
         watching?.cancel()
         watching = scope.launch {
@@ -233,7 +257,8 @@ class AppModel(val app: RyadomApplication) {
         return Services(matrix, GateClient(server) { checkNotNull(vault.load()).accessToken }).also { services = it }
     }
 
-    private fun show(list: List<ChatSummary>) {
+    private fun show(new: List<ChatSummary>) {
+        val list = new.distinctBy { it.id }
         // Лишний пустой чат с тем же человеком исчез: остаёмся в главном.
         chats.firstOrNull { it.id == openRoom }?.peerId?.let { peer -> if (list.none { it.id == openRoom }) list.firstOrNull { it.peerId == peer }?.let { openRoom = it.id } }
         chats = list
@@ -241,11 +266,12 @@ class AppModel(val app: RyadomApplication) {
         if (list.mapNotNull { it.peerId }.filter { !isMember(it) }.any(asked::add)) scope.launch { refresh() }
         val result = messages.update(list, openRoom.takeIf { isVisible && !isLocked })
         result.clear.forEach(notices::clearRoom)
+        // Сначала запоминаем: уведомление, которое не удалось показать, не должно повторяться при каждом запуске.
+        if (result.show.isNotEmpty()) save("seen", SEEN, messages.state.toMap())
         for (n in result.show) {
             val chat = list.first { it.id == n.room }
             notices.message(n, sender = name(n.sender), group = if (chat.peerId == null) chat.title else null)
         }
-        if (result.show.isNotEmpty()) save("seen", SEEN, messages.state.toMap())
     }
 
     private fun <T> save(name: String, format: kotlinx.serialization.KSerializer<T>, value: T) {
@@ -368,13 +394,13 @@ class AppModel(val app: RyadomApplication) {
             val (self, all) = coroutineScope {
                 val a = async { gate.me() }
                 val b = async { gate.members() }
-                a.await() to b.await()
+                a.await() to b.await().distinctBy { it.userId }
             }
             if (self != me) { me = self; save("me", Me.serializer(), self) }
             if (all != members) { members = all; save("members", MEMBERS, all) }
             if (me?.isAdmin == true) {
                 val known = pendingClaims.map { it.id }.toSet()
-                pendingClaims = gate.pendingClaims()
+                pendingClaims = gate.pendingClaims().distinctBy { it.id }
                 if (!isVisible) pendingClaims.filter { it.id !in known }.forEach { notices.claim(it.displayName) }
                 if (pendingClaims.isEmpty()) notices.clearClaims()
             }
@@ -488,11 +514,15 @@ sealed interface Page {
 class Shared(val files: List<Uri>, val text: String?)
 
 /** Оформление. Остаётся на телефоне и после выхода. */
-class Look(private val settings: SharedPreferences) {
+class Look(private val settings: SharedPreferences, private val build: Int) {
     enum class Theme(val title: String) { Light("Светлая"), Dark("Тёмная"), System("Системная") }
 
     private var themeSetting by mutableStateOf(Theme.entries.firstOrNull { it.name == settings.getString("theme", null) } ?: Theme.Light)
     private var sizeSetting by mutableStateOf(settings.getInt("textSize", 16))
+    /** Без размытия и фото: включается, если с ними приложение не открылось, и только до следующей версии. */
+    var isPlain by mutableStateOf(settings.getInt("plainIn", 0) == build)
+        private set
+    fun plain(on: Boolean) { isPlain = on; settings.edit().putInt("plainIn", if (on) build else 0).apply() }
     private var patternSetting by mutableStateOf(settings.getBoolean("pattern", true))
     var theme: Theme
         get() = themeSetting

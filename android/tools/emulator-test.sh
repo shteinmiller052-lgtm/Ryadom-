@@ -47,6 +47,11 @@ run trustsRealCertificates 0-
 [[ $failed = 1 ]] || run joinChatAndCall 1-
 [[ $failed = 1 ]] || run opensAfterRestart 2-
 if [[ $failed = 0 ]]; then
+  # Три сбоя подряд сразу после запуска: вместо переписки должен открыться отчёт.
+  for _ in 1 2 3; do "$adb" shell am start -W -n app.ryadom/.MainActivity > /dev/null; sleep 6; "$adb" shell am crash app.ryadom; sleep 3; done
+  run reportsCrash 5-
+fi
+if [[ $failed = 0 ]]; then
   mkdir "$work/site"; cp build/next.apk "$work/site/"
   echo "{\"build\":2,\"notes\":[\"Проверка обновления\"],\"apk\":\"next.apk\",\"sha256\":\"$(sha256sum build/next.apk | cut -d' ' -f1)\",\"size\":$(stat -c %s build/next.apk)}" > "$work/site/android.json"
   python3 -m http.server 8123 --directory "$work/site" > /dev/null 2>&1 & site=$!

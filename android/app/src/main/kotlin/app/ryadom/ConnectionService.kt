@@ -46,7 +46,7 @@ class ConnectionService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-        if (!model.vault.has("session")) { // вышли, пока служба запускалась
+        if (!model.vault.has("session") || model.crashes.isLooping) { // вышли, пока служба запускалась, или ждём решения человека после сбоев
             stopSelf()
             return START_NOT_STICKY
         }
@@ -85,7 +85,7 @@ class ConnectionService : Service() {
 class WakeReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val model = (context.applicationContext as RyadomApplication).model
-        if (!model.vault.has("session")) return
+        if (!model.vault.has("session") || model.crashes.isLooping) return
         Wake.hold(context, 20_000)
         ConnectionService.start(context)
         schedule(context)
