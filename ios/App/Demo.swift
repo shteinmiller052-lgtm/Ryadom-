@@ -1,11 +1,30 @@
 #if DEBUG
 import RyadomCore
 import RyadomMatrix
-import UIKit
+import SwiftUI
 
-/// Выдуманный круг для снимков экранов: `-demo YES` при запуске. Только в отладочной сборке.
+/// Выдуманный круг для снимков экранов: `-demo YES -screen profile` при запуске. Только в отладочной сборке.
 enum Demo {
     static let isOn = UserDefaults.standard.bool(forKey: "demo")
+
+    static let screen = UserDefaults.standard.string(forKey: "screen") ?? ""
+
+    /// Экраны, до которых иначе пришлось бы дойти пальцем.
+    @MainActor @ViewBuilder static var detail: some View {
+        NavigationStack {
+            switch screen {
+            case "profile": ProfileScreen(member: members[1])
+            case "profile2": ProfileScreen(member: members[4])
+            case "safety": SafetyScreen(member: members[1])
+            case "me": MyProfileScreen()
+            case "crop": CropScreen(image: photo) { _ in }
+            case "appearance": AppearanceScreen()
+            case "invite": InviteSheet()
+            default: NotificationCheckScreen()
+            }
+        }
+    }
+    static let hasDetail = ["profile", "profile2", "safety", "me", "crop", "appearance", "invite", "notifications"].contains(screen)
 
     private static func decode<T: Decodable>(_ json: String) -> T { try! JSONDecoder().decode(T.self, from: Data(json.utf8)) }
     private static func ago(_ minutes: Double) -> Date { Date(timeIntervalSinceNow: -minutes * 60) }
@@ -23,7 +42,7 @@ enum Demo {
      {"userId":"@nina","displayName":"Нина Белова","role":"member","birthday":"1951-\(birthday(in: 7))"},
      {"userId":"@oleg","displayName":"Олег Крылов","role":"member","birthday":"11-03"}]
     """)
-    static let claims: [PendingClaim] = UserDefaults.standard.bool(forKey: "demoClaim") ? decode("""
+    static let claims: [PendingClaim] = screen == "claim" ? decode("""
     [{"id":"c1","displayName":"Марк Левин","publicKey":"AAAA","deviceModel":"iPhone16,1","ip":"203.0.113.7","createdAt":\(Int(Date.now.timeIntervalSince1970)),"newDevice":false}]
     """) : []
 

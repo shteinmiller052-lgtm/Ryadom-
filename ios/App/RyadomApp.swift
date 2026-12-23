@@ -111,6 +111,14 @@ struct RootView: View {
     @Environment(AppModel.self) private var model
     @AppStorage(LookKey.theme) private var theme = Theme.light
 
+    @ViewBuilder private var main: some View {
+        #if DEBUG
+        if Demo.isOn, Demo.hasDetail { Demo.detail } else { MainScreen() }
+        #else
+        MainScreen()
+        #endif
+    }
+
     var body: some View {
         ZStack {
             Backdrop()
@@ -118,7 +126,7 @@ struct RootView: View {
                 switch model.stage {
                 case .launching: Wordmark(size: 40)
                 case .welcome, .rejected, .waiting, .needsRecovery, .revoked: JoinFlow()
-                case .main: MainScreen()
+                case .main: main
                 }
             }
             .transition(.opacity)

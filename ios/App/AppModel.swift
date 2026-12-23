@@ -443,6 +443,19 @@ final class AppModel {
         calls.showDemo(Demo.calls)
         PhotoStore.shared.address = nil
         PhotoStore.shared.choose(Demo.photo, for: Demo.members[1].userId)
+        switch Demo.screen {
+        case "chat": chatPath = ["!anna"]
+        case "contacts", "claim": tab = .contacts
+        case "calls": tab = .calls
+        case "settings": tab = .settings
+        case "call": calls.startDemo(to: members[1])
+        case "welcome": stage = .welcome; return
+        case "code":
+            invite = InviteLink("https://chat.example.com/i#t=" + String(repeating: "a", count: 32))
+            stage = .welcome
+            return
+        default: break
+        }
         stage = .main
     }
     #endif
