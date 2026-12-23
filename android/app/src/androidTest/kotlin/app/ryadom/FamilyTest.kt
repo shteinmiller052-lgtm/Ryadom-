@@ -205,8 +205,8 @@ class FamilyTest {
         shot("call")
         label("Выключить микрофон").click()
         waitFor("микрофон выключен") { model.calls.current?.isMuted == true }
-        label("Громкая связь").click()
-        waitFor("громкая связь включена") { model.calls.current?.isSpeaker == true }
+        // У эмулятора нет разговорного динамика, поэтому громкая связь там включена сразу.
+        find(By.desc(Pattern.compile("(Громкая связь|Выключить громкую связь)")), "кнопка динамика").click()
         shot("call-buttons")
         label("Завершить звонок").click()
         waitFor("отбой дошёл") { mama.has(incoming.call, CallSignal.Body.Hangup::class.java) }

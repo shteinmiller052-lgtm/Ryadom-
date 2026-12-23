@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -22,11 +23,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.WindowCompat
 import app.ryadom.AppModel
 import app.ryadom.MainActivity
 import app.ryadom.SettingsPage
@@ -35,8 +39,6 @@ import app.ryadom.core.NewInvite
 import app.ryadom.core.PendingClaim
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.qrcode.QRCodeWriter
-import java.text.DateFormat
-import java.util.Date
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -51,7 +53,7 @@ fun ContactsScreen(model: AppModel, activity: MainActivity, space: PaddingValues
         item { SetupCard(model) }
         items(model.pendingClaims, { it.id }) { ClaimCard(model, it) }
         items(model.contacts, { it.userId }) { MemberCard(model, activity, it) }
-        if (model.contacts.isEmpty()) item {
+        if (model.contacts.isEmpty() && model.pendingClaims.isEmpty()) item {
             Text(if (isAdmin) "Пока здесь только вы. Пригласите первого человека." else "Пока здесь только вы. Администратор скоро пригласит остальных.", Modifier.padding(vertical = 24.dp))
         }
         if (isAdmin) item { BigButton("Пригласить человека", Modifier.widthIn(max = 560.dp)) { isInviting = true } }
@@ -99,7 +101,7 @@ private fun ClaimCard(model: AppModel, claim: PendingClaim) {
         Text(if (claim.newDevice) "${claim.displayName} входит с нового телефона" else "${claim.displayName} просит разрешения войти", fontSize = 23.sp, lineHeight = 28.sp, fontWeight = FontWeight.Bold)
         Text("Позвоните этому человеку. На его экране должны быть те же цифры:")
         Text(claim.pairingCode, Modifier.fillMaxWidth(), style = BigCode)
-        Secondary("${claim.deviceModel}, ${DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(claim.createdAt * 1000))}, адрес ${claim.ip}")
+        Secondary("${claim.deviceModel}, ${time(claim.createdAt * 1000)}, адрес ${claim.ip}")
         BigButton("Впустить", enabled = !isBusy) { decide(true) }
         BigButton("Отклонить", quiet = true, enabled = !isBusy) { decide(false) }
     }
@@ -115,6 +117,11 @@ fun InviteDialog(model: AppModel, member: Member?, onClose: () -> Unit) {
     val scope = rememberCoroutineScope()
     // Код показывается один раз, поэтому случайное касание мимо окна его не закрывает.
     Dialog({ if (invite == null) onClose() }, DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false, decorFitsSystemWindows = false)) {
+        val view = LocalView.current
+        val isDark = isSystemInDarkTheme()
+        SideEffect {
+            (view.parent as? DialogWindowProvider)?.window?.let { WindowCompat.getInsetsController(it, view).apply { isAppearanceLightStatusBars = !isDark; isAppearanceLightNavigationBars = !isDark } }
+        }
         Backdrop {
             Column(Modifier.align(Alignment.TopCenter).widthIn(max = 560.dp).verticalScroll(rememberScrollState()).systemBarsPadding().imePadding().padding(24.dp), Arrangement.spacedBy(18.dp)) {
                 val ready = invite
