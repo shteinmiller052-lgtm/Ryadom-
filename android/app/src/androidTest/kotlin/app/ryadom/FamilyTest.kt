@@ -273,7 +273,10 @@ class FamilyTest {
         label("Видео").click()
         label("Пауза")
         shot("video")
-        waitFor("видео досмотрено") { device.findObject(By.desc("Смотреть")) != null }
+        waitFor("видео досмотрено") {
+            instrumentation.uiAutomation.clearCache() // иначе проверка видит экран таким, каким он был на первой секунде
+            device.findObject(By.desc("Смотреть")) != null
+        }
         label("Сохранить в галерею").click()
         waitFor("видео в галерее") {
             app.contentResolver.query(android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI, arrayOf("_display_name"), null, null, null)!!.use { it.moveToFirst() && it.getString(0) == "Каток.mp4" }
