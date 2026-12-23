@@ -8,6 +8,9 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix: { api: ["36", "37.0"] } # Android 16 и 17
     defaults: { run: { working-directory: android } }
     steps:
       - uses: actions/checkout@v5
@@ -35,8 +38,8 @@ jobs:
           sudo apt-get install -qq dnsmasq-base > /dev/null
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost # место для виртуального телефона
           set -o pipefail
-          tools/emulator-test.sh build/screens 2>&1 | tee emulator.log || {
+          tools/emulator-test.sh build/screens ${{ matrix.api }} 2>&1 | tee emulator.log || {
             grep -E 'Нет на экране|Не дождались|Error|Exception| [EF] (Ryadom|AndroidRuntime)' emulator.log | head -30 | sed 's/^/::error::/'; exit 1; }
       - uses: actions/upload-artifact@v5
         if: always()
-        with: { name: Screens-android, path: android/build/screens, retention-days: 30, if-no-files-found: ignore }
+        with: { name: "Screens-android-${{ matrix.api }}", path: android/build/screens, retention-days: 30, if-no-files-found: ignore }
