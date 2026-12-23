@@ -38,6 +38,36 @@ jobs:
             echo "::endgroup::"
           done
           [[ -z ${failed:-} ]]
+      - name: IPA для пробной установки
+        run: |
+          mkdir -p build/ipa/Payload
+          cp -R build/RyadomTrial/Build/Products/Release-iphoneos/Ryadom.app build/ipa/Payload/
+          cd build/ipa && zip -qry Ryadom-trial.ipa Payload && ls -la
+          plutil -p Payload/Ryadom.app/Info.plist | grep -E 'CFBundleIdentifier|Version|URLSchemes|UsageDescription|DisplayName'
+          lipo -archs Payload/Ryadom.app/Ryadom; ls Payload/Ryadom.app Payload/Ryadom.app/Frameworks
+      - uses: actions/upload-artifact@v5
+        with: { name: Ryadom-trial, path: ios/build/ipa/Ryadom-trial.ipa, retention-days: 30 }
+
+  # Библиотека Matrix для симулятора есть только под Apple Silicon, поэтому отдельная машина.
+  # Очередь на неё бывает долгой; файл для установки этой проверки не ждёт.
+  launch:
+    runs-on: macos-26
+    timeout-minutes: 45
+    defaults: { run: { working-directory: ios } }
+    steps:
+      - uses: actions/checkout@v5
+      - name: Проект Xcode
+        run: |
+          xcodebuild -version
+          # Готовый файл с проверкой суммы: brew на Intel собирает XcodeGen из исходников 10 минут.
+          curl -fsSLo "$RUNNER_TEMP/xcodegen.zip" https://github.com/yonaskolb/XcodeGen/releases/download/2.45.4/xcodegen.zip
+          echo "090ec29491aad50aec10631bf6e62253fed733c50f3aab0f5ffc86bc170bdbef  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
+          "$RUNNER_TEMP/xcodegen/bin/xcodegen" generate
+      - uses: actions/cache@v4
+        with:
+          path: ios/build/packages
+          key: spm-arm-${{ hashFiles('ios/project.yml', 'ios/Packages/RyadomKit/Package.swift') }}
       - name: Запуск в симуляторе
         run: |
           set -o pipefail
@@ -53,12 +83,3 @@ jobs:
       - uses: actions/upload-artifact@v5
         if: always()
         with: { name: Screens, path: ios/build/screens, retention-days: 30, if-no-files-found: ignore }
-      - name: IPA для пробной установки
-        run: |
-          mkdir -p build/ipa/Payload
-          cp -R build/RyadomTrial/Build/Products/Release-iphoneos/Ryadom.app build/ipa/Payload/
-          cd build/ipa && zip -qry Ryadom-trial.ipa Payload && ls -la
-          plutil -p Payload/Ryadom.app/Info.plist | grep -E 'CFBundleIdentifier|Version|URLSchemes|UsageDescription|DisplayName'
-          lipo -archs Payload/Ryadom.app/Ryadom; ls Payload/Ryadom.app Payload/Ryadom.app/Frameworks
-      - uses: actions/upload-artifact@v5
-        with: { name: Ryadom-trial, path: ios/build/ipa/Ryadom-trial.ipa, retention-days: 30 }
