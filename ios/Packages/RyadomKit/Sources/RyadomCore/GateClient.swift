@@ -25,6 +25,8 @@ public struct Credentials: Codable, Sendable {
 public struct Member: Codable, Identifiable, Hashable, Sendable {
     public let userId, displayName, role: String
     public let birthday: Birthday?
+    /// Пометка из приглашения. Приходит только администратору.
+    public let note: String?
     public var id: String { userId }
     public var isAdmin: Bool { role == "admin" }
 
@@ -34,6 +36,7 @@ public struct Member: Codable, Identifiable, Hashable, Sendable {
         displayName = try c.decode(String.self, forKey: .displayName)
         role = try c.decode(String.self, forKey: .role)
         birthday = (try c.decodeIfPresent(String.self, forKey: .birthday)).flatMap { Birthday($0) } // пустая строка: даты нет
+        note = try c.decodeIfPresent(String.self, forKey: .note)
     }
 }
 

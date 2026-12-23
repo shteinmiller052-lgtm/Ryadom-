@@ -76,7 +76,8 @@ type Member struct {
 	DisplayName string `json:"displayName"`
 	Role        string `json:"role"`
 	CreatedAt   int64  `json:"createdAt"`
-	Birthday    string `json:"birthday"` // «MM-DD» или «YYYY-MM-DD», год по желанию
+	Birthday    string `json:"birthday"`       // «MM-DD» или «YYYY-MM-DD», год по желанию
+	Note        string `json:"note,omitempty"` // пометка из приглашения, только для администратора
 }
 
 func (s *Store) member(userID string) (Member, error) {

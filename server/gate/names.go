@@ -80,3 +80,25 @@ func (a *App) rename(ctx context.Context, userID, name string) (string, error) {
 	a.store.audit(userID, "member.rename", userID)
 	return name, nil
 }
+
+// addNotes напоминает администратору, для кого было приглашение, по которому вошёл человек.
+func (a *App) addNotes(ms []Member) error {
+	rows, err := a.store.db.Query(`SELECT c.user_id,i.display_name FROM claims c JOIN invites i ON i.id=c.invite_id
+		WHERE i.user_id IS NULL AND c.user_id IS NOT NULL AND c.display_name<>'' AND i.display_name<>?`, unnamed)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	notes := map[string]string{}
+	for rows.Next() {
+		var user, note string
+		if err := rows.Scan(&user, &note); err != nil {
+			return err
+		}
+		notes[user] = note
+	}
+	for i := range ms {
+		ms[i].Note = notes[ms[i].UserID]
+	}
+	return rows.Err()
+}

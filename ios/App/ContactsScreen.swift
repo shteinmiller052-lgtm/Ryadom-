@@ -137,6 +137,8 @@ struct InviteSheet: View {
     @State private var invite: NewInvite?
     @State private var error: String?
     @State private var isBusy = false
+    /// Нового человека впускают ссылка и код. Новый телефон ждёт решения, а прежний сервер ждёт его всегда.
+    private var isImmediate: Bool { member == nil && model.me?.canRename == true }
     private var isMe: Bool { member != nil && member?.userId == model.me?.userId }
 
     var body: some View {
@@ -161,7 +163,7 @@ struct InviteSheet: View {
                 : "\(member.displayName) сможет войти с нового телефона. Старый продолжит работать, пока вы его не отключите.").font(.body)
         } else {
             Text("Для кого приглашение?").font(.title3.bold())
-            Text("Пометка поможет вам узнать человека, когда он попросится войти. Имя он выберет сам.").font(.body)
+            Text("Пометка только для вас: вы увидите её в профиле человека. Имя он выберет сам.").font(.body)
             TextField("Например, сосед Коля", text: $note).font(.body).padding(16).card()
         }
         if let error { Text(error).foregroundStyle(Color.danger) }
@@ -187,7 +189,7 @@ struct InviteSheet: View {
         ShareLink(item: invite.link) { Text("Отправить ссылку") }.buttonStyle(BigButton())
         Text("2. Код назовите голосом").font(.title3.bold())
         Text(invite.code).font(.system(size: 52, weight: .bold, design: .default).monospacedDigit()).frame(maxWidth: .infinity)
-        Text("Не пишите код рядом со ссылкой: по отдельности они бесполезны для посторонних. Приглашение сработает один раз и действует 48 часов. Потом вы увидите заявку и решите, впустить ли человека.").foregroundStyle(Color.dim)
+        Text("Не пишите код рядом со ссылкой: по отдельности они бесполезны для посторонних. Приглашение сработает один раз и действует 48 часов. " + (isImmediate ? "Как только человек введёт код, он сразу войдёт." : "Потом вы увидите заявку и решите, впустить ли человека.")).foregroundStyle(Color.dim)
         if member != nil {
             Text("3. Ключ восстановления").font(.title3.bold())
             Text("Новый телефон спросит его, чтобы открыть старую переписку. Ключ показан на \(isMe ? "этом" : "прежнем") телефоне: Настройки, «Ключ восстановления».").font(.body)
