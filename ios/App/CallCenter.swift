@@ -297,7 +297,8 @@ final class CallCenter: NSObject {
             await previous?.value
             for delay in [0.0, 1, 3] {
                 try? await Task.sleep(for: .seconds(delay))
-                if call.machine.isEnded || (try? await send(.camera(on: on), call)) != nil { return }
+                if call.machine.isEnded { return }
+                if (try? await send(.camera(on: on), call)) != nil { return }
             }
         }
     }
