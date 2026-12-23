@@ -107,6 +107,24 @@ suspend fun run(args: Array<String>) {
     a.delete(a.messages.value.last { it.text == extra }.eventId!!)
     wait("удаление дошло") { m.messages.value.none { it.text == extra } && m.messages.value.any { it.text == "Сообщение удалено" && !it.isContent } }
 
+    println("— Вложения")
+    val photo = File(root, "отпуск.jpg").apply { writeBytes(ByteArray(3_000_000).also(SecureRandom()::nextBytes)) }
+    val small = ByteArray(40_000).also(SecureRandom()::nextBytes)
+    a.send(Outgoing(Media.Kind.Image, photo, "image/jpeg", 2560, 1920, cover = Outgoing.Cover(small, 800, 600)), "Это мы на море")
+    a.send(Outgoing(Media.Kind.Video, photo, "video/mp4", 1280, 720, 12_500, Outgoing.Cover(small, 800, 450)), null)
+    a.send(Outgoing(Media.Kind.File, photo, "application/pdf"), null)
+    wait("фото, видео и файл дошли") { m.messages.value.mapNotNull { it.media?.kind }.containsAll(listOf(Media.Kind.Image, Media.Kind.Video, Media.Kind.File)) }
+    val got = m.messages.value.first { it.media?.kind == Media.Kind.Image }
+    check("подпись, размер и имя на месте", got.text == "Это мы на море" && got.media!!.run { width == 2560 && height == 1920 && size == photo.length() && name == photo.name })
+    check("длительность видео на месте", m.messages.value.first { it.media?.kind == Media.Kind.Video }.media!!.duration == 12_500L)
+    check("миниатюра расшифрована", mama.matrix.cover(got.media!!).contentEquals(small))
+    val opened = File(root, "полученное/фото.jpg")
+    mama.matrix.open(got.media!!, opened) {}
+    check("файл расшифрован байт в байт", opened.readBytes().contentEquals(photo.readBytes()))
+    wait("в списке чатов видно вложение") { mama.matrix.chats.value.orEmpty().any { it.preview == "Файл: ${photo.name}" } }
+    val raw = java.net.URI("${server}/_matrix/client/v1/media/download/" + got.media!!.address.removePrefix("mxc://")).toURL().openConnection().apply { setRequestProperty("Authorization", "Bearer " + mama.stored!!.accessToken) }.getInputStream().readBytes()
+    check("на сервере только шифротекст", raw.size == photo.length().toInt() && !raw.contentEquals(photo.readBytes()))
+
     println("— Перезапуск приложения")
     val before = mama.matrix
     before.close()

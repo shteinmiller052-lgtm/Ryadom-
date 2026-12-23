@@ -38,6 +38,7 @@ import org.matrix.rustcomponents.sdk.EnableRecoveryProgressListener
 import org.matrix.rustcomponents.sdk.LatestEventValue
 import org.matrix.rustcomponents.sdk.MediaSource
 import org.matrix.rustcomponents.sdk.Membership
+import org.matrix.rustcomponents.sdk.ProgressWatcher
 import org.matrix.rustcomponents.sdk.RecoveryException
 import org.matrix.rustcomponents.sdk.RecoveryState
 import org.matrix.rustcomponents.sdk.RequestConfig
@@ -63,6 +64,7 @@ import org.matrix.rustcomponents.sdk.TaskHandle
 import org.matrix.rustcomponents.sdk.TimelineItemContent
 import org.matrix.rustcomponents.sdk.ToDeviceMessage
 import org.matrix.rustcomponents.sdk.ToDeviceMessageListener
+import org.matrix.rustcomponents.sdk.TransmissionProgress
 import org.matrix.rustcomponents.sdk.VerificationState
 import uniffi.matrix_sdk.BackupDownloadStrategy
 import uniffi.matrix_sdk_base.DmRoomDefinition
@@ -249,6 +251,19 @@ class MatrixSession private constructor(internal val client: Client, folder: Fil
 
     suspend fun photoAddress(user: String): String? = client.getProfile(user).avatarUrl?.ifEmpty { null }
     suspend fun download(address: String): ByteArray = client.getMediaContent(MediaSource.fromUrl(address), null)
+    /** Маленькая картинка для ленты: миниатюра, а если её нет, сам снимок. */
+    suspend fun cover(media: Media): ByteArray? = (media.cover ?: media.source.takeIf { media.kind == Media.Kind.Image })?.let { client.getMediaContent(it, null) }
+
+    /** Расшифрованный файл вложения. `onProgress`: доля от 0 до 1. */
+    suspend fun open(media: Media, target: File, onProgress: (Float) -> Unit) {
+        val watcher = object : ProgressWatcher {
+            override fun transmissionProgress(progress: TransmissionProgress) { if (progress.total > 0uL) onProgress(progress.current.toFloat() / progress.total.toFloat()) }
+        }
+        val folder = checkNotNull(target.parentFile).apply { mkdirs() }
+        // Без имени из сообщения: его выбирает собеседник.
+        client.getMediaFile(media.source, null, Media.UNKNOWN, false, folder.path, watcher).use { check(it.persist(target.path)) { "Не удалось сохранить файл." } }
+    }
+
     suspend fun setPhoto(jpeg: ByteArray?) = if (jpeg != null) client.uploadAvatar("image/jpeg", jpeg) else client.removeAvatar()
 
     private suspend fun fingerprint(user: String): String? = client.encryption().userIdentity(user, true)?.masterKey()
@@ -268,6 +283,7 @@ class MatrixSession private constructor(internal val client: Client, folder: Fil
         handles += client.subscribeToSendQueueStatus(object : SendQueueRoomErrorListener {
             override fun onError(roomId: String, error: ClientException) = resumeSending(after = 5000)
         })
+        client.enableSendQueueUploadProgress(true)
         val service = client.syncService().withOfflineMode().withSharePos(true).finish()
         handles += service.state(object : SyncServiceStateObserver {
             override fun onUpdate(state: SyncServiceState) {

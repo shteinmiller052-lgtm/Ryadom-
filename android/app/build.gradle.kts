@@ -64,6 +64,8 @@ dependencies {
     implementation(libs.fragment)
     implementation(libs.core.telecom)
     implementation(libs.zxing)
+    implementation(libs.media3.transformer)
+    implementation(libs.media3.effect)
     androidTestImplementation(libs.test.runner)
     androidTestImplementation(libs.test.junit)
     androidTestImplementation(libs.test.uiautomator)

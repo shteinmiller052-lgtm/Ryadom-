@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import app.ryadom.AppModel
+import app.ryadom.Attachments
 import app.ryadom.MainActivity
 import app.ryadom.Page
 import app.ryadom.core.ChatSummary
@@ -56,6 +57,7 @@ import app.ryadom.matrix.ChatMessage
 import app.ryadom.matrix.ChatTimeline
 import app.ryadom.matrix.LinkState
 import app.ryadom.matrix.MatrixError
+import app.ryadom.matrix.Media
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import java.text.Collator
@@ -174,7 +176,9 @@ fun ChatScreen(model: AppModel, activity: MainActivity, roomId: String) {
     var timeline by remember { mutableStateOf<ChatTimeline?>(null) }
     var changed by remember { mutableStateOf(listOf<String>()) }
     var error by remember { mutableStateOf<String?>(null) }
-    var draft by remember { mutableStateOf("") }
+    var draft by remember { mutableStateOf(model.drafts[roomId].orEmpty()) }
+    var isAttaching by remember { mutableStateOf(false) }
+    val pending = model.files.pending(roomId)
     var replyTo by remember { mutableStateOf<ChatMessage?>(null) }
     var editing by remember { mutableStateOf<ChatMessage?>(null) }
     var toDelete by remember { mutableStateOf<ChatMessage?>(null) }
@@ -190,12 +194,13 @@ fun ChatScreen(model: AppModel, activity: MainActivity, roomId: String) {
     }
     fun send() {
         val text = draft.trim()
-        if (text.isEmpty() || timeline == null) return
         val edit = editing?.eventId
+        val hasFiles = pending.isNotEmpty() && edit == null
+        if (timeline == null || if (hasFiles) pending.any { it.ready == null } else text.isEmpty()) return
         val reply = replyTo?.eventId
         act {
-            try { if (edit != null) it.edit(edit, text) else it.send(text, reply) } catch (e: Exception) {
-                if (edit == null && draft.isEmpty()) draft = text // не ушло: текст возвращается в поле
+            try { if (edit != null) it.edit(edit, text) else if (hasFiles) model.files.send(it, text, reply) else it.send(text, reply) } catch (e: Exception) {
+                if (edit == null && draft.isEmpty() && e !is Attachments.PartlySent) draft = text // не ушло: текст возвращается в поле
                 throw e
             }
         }
@@ -213,7 +218,7 @@ fun ChatScreen(model: AppModel, activity: MainActivity, roomId: String) {
             changed = timeline?.changedIdentities().orEmpty()
         } catch (e: CancellationException) { throw e } catch (e: Exception) { error = e.message }
     }
-    DisposableEffect(roomId) { onDispose { timeline?.close() } }
+    DisposableEffect(roomId) { onDispose { timeline?.close(); if (editing == null) model.drafts[roomId] = draft } }
     LaunchedEffect(messages.lastOrNull()?.id, model.permissionsChanged) { if (messages.isNotEmpty() && model.isOnScreen) timeline?.markRead() }
 
     val glass = rememberLayerBackdrop()
@@ -282,22 +287,25 @@ fun ChatScreen(model: AppModel, activity: MainActivity, roomId: String) {
                             Icon(if (editing != null) Glyphs.Edit else Glyphs.Reply, null, Modifier.size(20.dp), tint = Theme.colors.link)
                             Column(Modifier.weight(1f)) {
                                 Text(if (editing != null) "Изменить сообщение" else model.name(context.sender), fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold, color = Theme.colors.link)
-                                Text(context.text, color = Theme.colors.secondary, fontSize = 13.sp, lineHeight = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(context.summary(), color = Theme.colors.secondary, fontSize = 13.sp, lineHeight = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                             IconAction(Glyphs.Close, "Отменить", glyph = 18.dp, tint = Theme.colors.secondary) { if (editing != null) draft = ""; editing = null; replyTo = null }
                         }
                     }
+                    if (pending.isNotEmpty() && editing == null) PendingRow(pending) { model.files.remove(roomId, it) }
                     Row(Modifier.padding(4.dp), Arrangement.spacedBy(4.dp), Alignment.Bottom) {
+                        if (editing == null) IconAction(Glyphs.Attach, "Прикрепить фото, видео или файл", tint = Theme.colors.secondary, enabled = pending.size < Attachments.LIMIT) { isAttaching = true }
                         val style = LocalTextStyle.current.copy(color = Theme.colors.text, fontSize = maxOf(16, model.look.textSize).sp, lineHeight = 1.35.em)
-                        BasicTextField(draft, { draft = it }, Modifier.weight(1f).heightIn(min = 48.dp).padding(horizontal = 14.dp, vertical = 12.dp), textStyle = style, maxLines = 6,
+                        BasicTextField(draft, { draft = it }, Modifier.weight(1f).heightIn(min = 48.dp).padding(start = if (editing == null) 2.dp else 14.dp, end = 14.dp, top = 12.dp, bottom = 12.dp), textStyle = style, maxLines = 6,
                             cursorBrush = SolidColor(Accent), keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences),
-                            decorationBox = { field -> Box { if (draft.isEmpty()) Text("Сообщение", style = style, color = Theme.colors.secondary); field() } })
-                        IconAction(if (editing == null) Glyphs.Send else Glyphs.Check, "Отправить", fill = Deep, tint = Color.White, enabled = draft.isNotBlank() && timeline != null, onClick = ::send)
+                            decorationBox = { field -> Box { if (draft.isEmpty()) Text(if (pending.isNotEmpty()) "Подпись" else "Сообщение", style = style, color = Theme.colors.secondary); field() } })
+                        IconAction(if (editing == null) Glyphs.Send else Glyphs.Check, "Отправить", fill = Deep, tint = Color.White, enabled = timeline != null && if (pending.isNotEmpty() && editing == null) pending.all { it.ready != null } else draft.isNotBlank(), onClick = ::send)
                     }
                 }
             }
         }
     }
+    if (isAttaching) AttachSheet(activity, roomId) { isAttaching = false }
     toDelete?.let { m -> Confirm("Удалить сообщение у всех?", null, "Удалить у всех", { toDelete = null }) { m.eventId?.let { id -> act { it.delete(id) } } } }
     error?.let { Notice(it) { error = null } }
 }
@@ -309,24 +317,32 @@ private fun Bubble(model: AppModel, message: ChatMessage, showsSender: Boolean, 
     val p = Theme.colors
     var hasMenu by remember { mutableStateOf(false) }
     val own = message.isOwn
+    val media = message.media
+    val isPicture = media?.kind == Media.Kind.Image || media?.kind == Media.Kind.Video
     fun choose(action: () -> Unit): () -> Unit = { hasMenu = false; action() }
     Column(Modifier.fillMaxWidth().padding(start = if (own) 48.dp else 0.dp, end = if (own) 0.dp else 48.dp), Arrangement.spacedBy(4.dp), if (own) Alignment.End else Alignment.Start) {
         Box {
             val shape = RoundedCornerShape(18.dp, 18.dp, if (own && isLast) 6.dp else 18.dp, if (!own && isLast) 6.dp else 18.dp)
             Column(
                 Modifier.widthIn(max = 520.dp).shadow(.6.dp, shape).background(if (own) p.bubbleOwn else p.panel, shape).clip(shape)
-                    .combinedClickable(onLongClickLabel = "Действия с сообщением", onLongClick = { hasMenu = message.eventId != null && message.isContent }, onClick = {})
-                    .padding(start = 12.dp, end = 12.dp, top = 7.dp, bottom = 6.dp),
+                    .combinedClickable(onLongClickLabel = "Действия с сообщением", onLongClick = { hasMenu = message.eventId != null && message.isContent }, onClickLabel = if (media != null) "Открыть" else null) {
+                        if (media != null && message.eventId != null) if (isPicture) model.viewing = Viewing(media, model.name(message.sender), message.date) else model.openFile(media)
+                    }
+                    .padding(if (isPicture) PaddingValues(3.dp) else PaddingValues(start = 12.dp, end = 12.dp, top = 7.dp, bottom = 6.dp)),
                 Arrangement.spacedBy(5.dp),
             ) {
-                if (showsSender && !own) Text(model.name(message.sender), fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold, color = personColor(message.sender))
+                if (showsSender && !own) Text(model.name(message.sender), fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold, color = personColor(message.sender), modifier = if (isPicture) Modifier.padding(start = 9.dp, top = 4.dp) else Modifier)
                 message.quote?.let { q ->
                     Column(Modifier.background(p.highlight, RoundedCornerShape(10.dp)).padding(horizontal = 10.dp, vertical = 5.dp)) {
                         Text(model.name(q.sender), color = p.link, fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold)
                         Text(q.text, fontSize = 13.sp, lineHeight = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
-                Words(message, model.look.textSize)
+                if (media != null) {
+                    if (isPicture) MediaCover(model.files, message, media, if (message.text.isEmpty()) { { Mark(message, onPhoto = true) } } else null) else FileLine(model.files, message, media)
+                }
+                if (message.text.isNotEmpty() || media == null) Box(if (isPicture) Modifier.widthIn(max = 300.dp).padding(start = 9.dp, end = 9.dp, bottom = 3.dp) else Modifier) { Words(message, model.look.textSize) }
+                else if (!isPicture) Box(Modifier.align(Alignment.End)) { Mark(message) }
                 if (message.reactions.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     for (r in message.reactions) Text(if (r.count > 1) "${r.emoji} ${r.count}" else r.emoji,
                         Modifier.clip(CircleShape).background(if (r.isMine) Deep else p.highlight).clickable { onReact(r.emoji) }.padding(horizontal = 10.dp, vertical = 4.dp),
@@ -338,9 +354,13 @@ private fun Bubble(model: AppModel, message: ChatMessage, showsSender: Boolean, 
                     for (emoji in listOf("❤️", "👍", "😂", "😮")) Box(Modifier.size(52.dp).clip(CircleShape).clickable(onClick = choose { onReact(emoji) }), Alignment.Center) { Text(emoji, fontSize = 26.sp, lineHeight = 32.sp) }
                 }
                 MenuItem(Glyphs.Reply, "Ответить", onClick = choose(onReply))
-                MenuItem(Glyphs.Copy, "Скопировать", onClick = choose { context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Рядом", message.text)) })
+                if (media != null) {
+                    if (model.files.canSave) MenuItem(Glyphs.Download, "Сохранить", onClick = choose { model.saveFile(media) })
+                    MenuItem(Glyphs.Share, "Поделиться", onClick = choose { model.shareFile(media) })
+                }
+                if (message.text.isNotEmpty()) MenuItem(Glyphs.Copy, "Скопировать", onClick = choose { context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Рядом", message.text)) })
                 if (own) {
-                    MenuItem(Glyphs.Edit, "Изменить", onClick = choose(onEdit))
+                    if (media == null) MenuItem(Glyphs.Edit, "Изменить", onClick = choose(onEdit))
                     MenuItem(Glyphs.Trash, "Удалить у всех", Danger, choose(onDelete))
                 }
             }
@@ -363,25 +383,35 @@ private fun Bubble(model: AppModel, message: ChatMessage, showsSender: Boolean, 
 private fun Words(message: ChatMessage, size: Int) {
     val p = Theme.colors
     val faint = if (message.isOwn) p.bubbleOwnDim else p.secondary
-    val note = (if (message.isEdited) "изменено\u00a0" else "") + time(message.date)
-    val small = TextStyle(fontSize = 12.sp, lineHeight = 16.sp, fontFeatureSettings = "tnum")
+    val note = note(message)
     Box {
         Text(buildAnnotatedString {
             append(message.text)
             append("\u2003")
-            withStyle(small.toSpanStyle().copy(color = Color.Transparent)) { append(note + if (message.isOwn) "\u00a0".repeat(7) else "") }
+            withStyle(NoteStyle.toSpanStyle().copy(color = Color.Transparent)) { append(note + if (message.isOwn) "\u00a0".repeat(7) else "") }
         }, Modifier.clearAndSetSemantics { text = AnnotatedString(message.text) }, color = if (message.isContent) p.text else faint, fontSize = size.sp, lineHeight = 1.35.em, fontStyle = if (message.isContent) null else FontStyle.Italic)
-        Row(Modifier.align(Alignment.BottomEnd), Arrangement.spacedBy(3.dp), Alignment.CenterVertically) {
-            Text(note, color = faint, style = LocalTextStyle.current.merge(small), maxLines = 1, softWrap = false)
-            if (message.isOwn) {
-                val (icon, label) = when (message.status) {
-                    ChatMessage.Status.Sending -> Glyphs.Clock to "Отправляется"
-                    ChatMessage.Status.Sent -> Glyphs.Check to "Отправлено"
-                    ChatMessage.Status.Read -> Glyphs.Checks to "Прочитано"
-                    is ChatMessage.Status.Failed -> Glyphs.Warning to "Не отправлено"
-                }
-                Icon(icon, label, Modifier.size(16.dp), tint = if (message.status is ChatMessage.Status.Failed) Danger else if (message.status == ChatMessage.Status.Sending) faint else p.tick)
+        Box(Modifier.align(Alignment.BottomEnd)) { Mark(message) }
+    }
+}
+
+private val NoteStyle = TextStyle(fontSize = 12.sp, lineHeight = 16.sp, fontFeatureSettings = "tnum")
+private fun note(message: ChatMessage) = (if (message.isEdited) "изменено\u00a0" else "") + time(message.date)
+
+/** Время и состояние отправки. */
+@Composable
+private fun Mark(message: ChatMessage, onPhoto: Boolean = false) {
+    val p = Theme.colors
+    val faint = if (onPhoto) Color.White else if (message.isOwn) p.bubbleOwnDim else p.secondary
+    Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(note(message), color = faint, style = LocalTextStyle.current.merge(NoteStyle), maxLines = 1, softWrap = false)
+        if (message.isOwn) {
+            val (icon, label) = when (message.status) {
+                ChatMessage.Status.Sending, is ChatMessage.Status.Uploading -> Glyphs.Clock to "Отправляется"
+                ChatMessage.Status.Sent -> Glyphs.Check to "Отправлено"
+                ChatMessage.Status.Read -> Glyphs.Checks to "Прочитано"
+                is ChatMessage.Status.Failed -> Glyphs.Warning to "Не отправлено"
             }
+            Icon(icon, label, Modifier.size(16.dp), tint = if (message.status is ChatMessage.Status.Failed) Danger else if (onPhoto || message.status == ChatMessage.Status.Sending || message.status is ChatMessage.Status.Uploading) faint else p.tick)
         }
     }
 }

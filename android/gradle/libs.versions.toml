@@ -16,6 +16,8 @@ coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-androi
 serialization = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "serialization" }
 okhttp = { module = "com.squareup.okhttp3:okhttp", version.ref = "okhttp" }
 jna = { module = "net.java.dev.jna:jna", version = "5.19.1" }
+media3-transformer = { module = "androidx.media3:media3-transformer", version = "1.11.2" } # уменьшает видео перед отправкой
+media3-effect = { module = "androidx.media3:media3-effect", version = "1.11.2" }
 zxing = { module = "com.google.zxing:core", version = "3.6.0" }
 compose-bom = { module = "androidx.compose:compose-bom", version.ref = "composeBom" }
 compose-material3 = { module = "androidx.compose.material3:material3" }

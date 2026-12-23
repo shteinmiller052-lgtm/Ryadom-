@@ -3,13 +3,16 @@ package app.ryadom
 import android.app.Application
 import android.content.Intent
 import android.content.SharedPreferences
+import android.net.Uri
 import android.os.Build
 import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.content.IntentCompat
 import app.ryadom.core.*
+import app.ryadom.ui.Viewing
 import app.ryadom.matrix.LinkState
 import app.ryadom.matrix.MatrixError
 import app.ryadom.matrix.MatrixSession
@@ -63,6 +66,16 @@ class AppModel(val app: RyadomApplication) {
     val notices = Notices(app)
     val calls = CallCenter(this)
     val photos = Photos(vault) { connect().matrix }
+    val files = Attachments(app, scope, { connect().matrix }) { alert = it }
+    /** Снимок или видео поверх всего экрана. */
+    var viewing by mutableStateOf<Viewing?>(null)
+    /** То, чем поделились из другого приложения и для чего ещё не выбран человек. */
+    var shared by mutableStateOf<Shared?>(null)
+    /** Чат, для которого открыта галерея, и место для снимка с камеры. */
+    var pickingFor: String? = null
+    var newPhoto: Uri? = null
+    /** Начатые, но не отправленные сообщения. */
+    val drafts = mutableMapOf<String, String>()
 
     var stage by mutableStateOf(Stage.Launching)
         private set
@@ -123,6 +136,7 @@ class AppModel(val app: RyadomApplication) {
     // Запуск
 
     fun launch() = scope.launch {
+        withContext(Dispatchers.IO) { files.clear() }
         val (session, saved) = withContext(Dispatchers.IO) { vault.load() to vault.read("join", JoinRequest.serializer()) }
         when {
             session != null -> {
@@ -156,6 +170,7 @@ class AppModel(val app: RyadomApplication) {
             pages.clear()
             tab = Tab.valueOf(name)
         }
+        if (intent != null && (intent.action == Intent.ACTION_SEND || intent.action == Intent.ACTION_SEND_MULTIPLE)) receive(intent)
         val link = intent?.data?.toString()?.let(InviteLink::parse) ?: return
         intent.data = null
         when (stage) {
@@ -163,6 +178,33 @@ class AppModel(val app: RyadomApplication) {
             Stage.Welcome, Stage.Rejected -> { stage = Stage.Welcome; invite = link }
             else -> alert = "На этом телефоне уже выполнен вход."
         }
+    }
+
+    private fun receive(intent: Intent) {
+        val isRepeat = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+        val uris = if (intent.action == Intent.ACTION_SEND) listOfNotNull(IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java))
+            else IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
+        val text = intent.getStringExtra(Intent.EXTRA_TEXT)?.take(10_000)
+        intent.action = Intent.ACTION_MAIN // поворот экрана не должен предложить то же самое второй раз
+        if (isRepeat) return
+        val allowed = uris.filter { Attachments.isForeign(it, app.packageName) }
+        if (allowed.isEmpty() && text.isNullOrBlank()) return
+        if (stage != Stage.Launching && !isSignedIn) return
+        viewing = null
+        shared = Shared(allowed, text.takeIf { allowed.isEmpty() })
+        pages.clear()
+        pages += Page.Share
+    }
+
+    fun shareWith(member: Member) = act {
+        val what = shared ?: return@act
+        val room = it.matrix.directRoom(member.userId)
+        shared = null
+        what.text?.let { text -> drafts[room] = text }
+        if (what.files.isNotEmpty()) files.add(room, what.files, asFile = false)
+        pages.clear()
+        tab = Tab.Chats
+        openRoom = room
     }
 
     /** Одно подключение на всех: экран, служба и звонок не создают вторых экземпляров. */
@@ -410,6 +452,10 @@ class AppModel(val app: RyadomApplication) {
         openRoom = null
         pages.clear()
         photos.clear()
+        drafts.clear()
+        shared = null
+        viewing = null
+        withContext(Dispatchers.IO) { files.clear() }
         asked.clear()
         isLocked = false
         lockEnabled = false
@@ -435,7 +481,10 @@ sealed interface Page {
     data object Notifications : Page
     data object Appearance : Page
     data object Recovery : Page
+    data object Share : Page
 }
+
+class Shared(val files: List<Uri>, val text: String?)
 
 /** Оформление. Остаётся на телефоне и после выхода. */
 class Look(private val settings: SharedPreferences) {

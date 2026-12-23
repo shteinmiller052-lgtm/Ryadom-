@@ -1,14 +1,18 @@
 package app.ryadom.matrix
 
+import java.time.Duration
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import org.matrix.rustcomponents.sdk.AttachmentKind
 import org.matrix.rustcomponents.sdk.EditedContent
 import org.matrix.rustcomponents.sdk.EmbeddedEventDetails
 import org.matrix.rustcomponents.sdk.EventOrTransactionId
 import org.matrix.rustcomponents.sdk.EventSendState
+import org.matrix.rustcomponents.sdk.FileInfo
+import org.matrix.rustcomponents.sdk.ImageInfo
 import org.matrix.rustcomponents.sdk.MessageType
 import org.matrix.rustcomponents.sdk.MsgLikeKind
 import org.matrix.rustcomponents.sdk.QueueWedgeError
@@ -16,11 +20,15 @@ import org.matrix.rustcomponents.sdk.ReceiptType
 import org.matrix.rustcomponents.sdk.Room
 import org.matrix.rustcomponents.sdk.TaskHandle
 import org.matrix.rustcomponents.sdk.TextMessageContent
+import org.matrix.rustcomponents.sdk.ThumbnailInfo
 import org.matrix.rustcomponents.sdk.Timeline
 import org.matrix.rustcomponents.sdk.TimelineDiff
 import org.matrix.rustcomponents.sdk.TimelineItem
 import org.matrix.rustcomponents.sdk.TimelineItemContent
 import org.matrix.rustcomponents.sdk.TimelineListener
+import org.matrix.rustcomponents.sdk.UploadParameters
+import org.matrix.rustcomponents.sdk.UploadSource
+import org.matrix.rustcomponents.sdk.VideoInfo
 import org.matrix.rustcomponents.sdk.messageEventContentNew
 import uniffi.matrix_sdk_base.EncryptionState
 
@@ -30,9 +38,13 @@ data class ChatMessage(
     /** Настоящий текст, а не служебная строка вроде «Сообщение удалено». */
     val isContent: Boolean,
     val quote: Quote?, val reactions: List<Reaction>, val status: Status,
+    /** Вложение. Подпись к нему лежит в `text` и может быть пустой. */
+    val media: Media? = null,
 ) {
     sealed interface Status {
         data object Sending : Status
+        /** Вложение загружается, доля от 0 до 1. */
+        data class Uploading(val part: Float) : Status
         data object Sent : Status
         data object Read : Status
         data class Failed(val reason: String) : Status
@@ -45,10 +57,10 @@ data class ChatMessage(
             is MessageType.Text -> type.content.body
             is MessageType.Emote -> type.content.body
             is MessageType.Notice -> type.content.body
-            is MessageType.Image -> "Фотография"
-            is MessageType.Video -> "Видео"
+            is MessageType.Image -> type.content.caption ?: "Фотография"
+            is MessageType.Video -> type.content.caption ?: "Видео"
             is MessageType.Audio -> "Голосовое сообщение"
-            is MessageType.File -> "Файл: " + type.content.filename
+            is MessageType.File -> type.content.caption ?: ("Файл: " + type.content.filename)
             is MessageType.Gallery -> "Фотографии"
             is MessageType.Location -> "Местоположение"
             is MessageType.Other -> type.body
@@ -119,15 +131,16 @@ class ChatTimeline internal constructor(private val room: Room, private val time
             if (event.readReceipts.keys.any { it != me }) readUpTo = result.size // включая это сообщение
             val like = (event.content as? TimelineItemContent.MsgLike)?.content ?: continue
             val kind = like.kind
+            val media = (kind as? MsgLikeKind.Message)?.let { Media.from(it.content.msgType) }
             val text = when (kind) {
-                is MsgLikeKind.Message -> ChatMessage.text(kind.content.msgType)
+                is MsgLikeKind.Message -> if (media != null) media.caption else ChatMessage.text(kind.content.msgType)
                 MsgLikeKind.Redacted -> "Сообщение удалено"
                 is MsgLikeKind.UnableToDecrypt -> "Сообщение пока не расшифровано"
                 else -> "Это сообщение не поддерживается"
             }
             val quote = (like.inReplyTo?.event() as? EmbeddedEventDetails.Ready)?.let { ChatMessage.Quote(it.sender, ChatMessage.preview(it.content)) }
             val status = when (val s = event.localSendState) {
-                is EventSendState.NotSentYet -> ChatMessage.Status.Sending
+                is EventSendState.NotSentYet -> s.progress?.progress?.takeIf { it.total > 0uL }?.let { ChatMessage.Status.Uploading(it.current.toFloat() / it.total.toFloat()) } ?: ChatMessage.Status.Sending
                 // Сетевая ошибка: сообщение остаётся в очереди и уйдёт само.
                 is EventSendState.SendingFailed -> if (s.isRecoverable) ChatMessage.Status.Sending else ChatMessage.Status.Failed(explain(s.error))
                 is EventSendState.Sent, null -> ChatMessage.Status.Sent
@@ -137,7 +150,7 @@ class ChatTimeline internal constructor(private val room: Room, private val time
                 sender = event.sender, isOwn = event.isOwn, text = text, date = event.timestamp.toLong(),
                 isEdited = (kind as? MsgLikeKind.Message)?.content?.isEdited == true, isContent = kind is MsgLikeKind.Message, quote = quote,
                 reactions = event.reactions.map { r -> ChatMessage.Reaction(r.key, r.senders.size, r.senders.any { it.senderId == me }) },
-                status = status,
+                status = status, media = media,
             )
         }
         return result.mapIndexed { i, m -> if (i <= readUpTo && m.isOwn && m.status == ChatMessage.Status.Sent) m.copy(status = ChatMessage.Status.Read) else m }
@@ -180,6 +193,20 @@ class ChatTimeline internal constructor(private val room: Room, private val time
     suspend fun send(text: String, replyTo: String? = null) {
         requireEncryption()
         if (replyTo != null) timeline.sendReply(content(text), replyTo) else timeline.send(content(text))
+    }
+
+    /** Файл шифруется на телефоне до загрузки. Он нужен до конца отправки только SDK: тот сразу делает свою копию. */
+    suspend fun send(file: Outgoing, caption: String?, replyTo: String? = null) {
+        requireEncryption()
+        val size = file.file.length().toULong()
+        val cover = file.cover?.let { ThumbnailInfo(it.height.toULong(), it.width.toULong(), "image/jpeg", it.data.size.toULong()) }
+        val coverSource = file.cover?.let { UploadSource.Data(it.data, "thumbnail.jpg") }
+        val kind = when (file.kind) {
+            Media.Kind.Image -> AttachmentKind.Image(ImageInfo(file.height.toULong(), file.width.toULong(), file.mime, size, cover, null, null, null), coverSource)
+            Media.Kind.Video -> AttachmentKind.Video(VideoInfo(Duration.ofMillis(file.duration), file.height.toULong(), file.width.toULong(), file.mime, size, cover, null, null), coverSource)
+            Media.Kind.Audio, Media.Kind.File -> AttachmentKind.File(FileInfo(file.mime, size, null, null))
+        }
+        timeline.sendAttachment(UploadParameters(UploadSource.File(file.file.path), caption?.ifBlank { null }, null, null, replyTo), kind).join()
     }
 
     suspend fun edit(eventId: String, text: String) {

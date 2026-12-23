@@ -95,6 +95,7 @@ private fun Main(model: AppModel, activity: MainActivity) = BoxWithConstraints(M
             }, label = "экран") { shown -> if (shown.depth == 0) Tabs(model, activity) else Shown(model, activity, shown) }
         }
     }
+    model.viewing?.let { key(it) { Viewer(model, it) } }
 }
 
 @Composable
@@ -108,6 +109,7 @@ private fun Shown(model: AppModel, activity: MainActivity, layer: Layer) {
         Page.Notifications -> NotificationCheck(model, activity)
         Page.Appearance -> AppearanceScreen(model)
         Page.Recovery -> RecoveryKeyScreen(model)
+        Page.Share -> ShareScreen(model)
     }
 }
 
