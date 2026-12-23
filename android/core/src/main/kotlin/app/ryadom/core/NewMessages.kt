@@ -8,6 +8,8 @@ data class ChatSummary(
     val lastSender: String? = null,
     /** Настоящий расшифрованный текст, а не служебная строка. */
     val isContent: Boolean = false,
+    /** Все комнаты этого диалога. Их больше одной, если двое когда-то начали переписку одновременно. */
+    val rooms: List<String> = listOf(id),
 )
 
 /**
@@ -25,13 +27,13 @@ class NewMessages(private val seen: MutableMap<String, Long> = mutableMapOf()) {
         val show = mutableListOf<Notice>()
         val clear = mutableListOf<String>()
         for (chat in chats) {
-            if (chat.unread == 0) clear += chat.id
+            if (chat.unread == 0) clear += chat.rooms
             val date = chat.date ?: continue
-            if (date <= (seen[chat.id] ?: 0L)) continue
+            if (date <= (chat.rooms.maxOfOrNull { seen[it] ?: 0L } ?: 0L)) continue
             seen[chat.id] = date
             val sender = chat.lastSender ?: continue
             // Прочитанное на другом телефоне или открытое прямо сейчас не требует внимания.
-            if (chat.unread == 0 || chat.id == openRoom) continue
+            if (chat.unread == 0 || openRoom in chat.rooms) continue
             show += Notice(chat.id, sender, if (chat.isContent) chat.preview else "Новое сообщение", date)
         }
         return Result(show, clear)

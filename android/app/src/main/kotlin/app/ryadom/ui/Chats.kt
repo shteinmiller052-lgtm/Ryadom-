@@ -123,7 +123,7 @@ fun ChatsScreen(model: AppModel, activity: MainActivity, space: PaddingValues) {
 @Composable
 private fun ChatRow(model: AppModel, chat: ChatSummary, modifier: Modifier) {
     var hasMenu by remember { mutableStateOf(false) }
-    val isSelected = LocalWide.current && model.openRoom == chat.id && model.pages.isEmpty()
+    val isSelected = LocalWide.current && model.openRoom in chat.rooms && model.pages.isEmpty()
     Box(modifier) {
         Row(
             Modifier.fillMaxWidth().clip(CardShape).background(if (isSelected) Theme.colors.highlight else Color.Transparent)
@@ -191,7 +191,7 @@ fun ChatScreen(model: AppModel, activity: MainActivity, roomId: String) {
     var topHeight by remember { mutableStateOf(90.dp) }
     var bottomHeight by remember { mutableStateOf(90.dp) }
     val messages = timeline?.messages?.collectAsState()?.value.orEmpty()
-    val summary = model.chats.firstOrNull { it.id == roomId }
+    val summary = model.chats.firstOrNull { roomId in it.rooms }
     val peer = summary?.peerId?.let { id -> model.members.firstOrNull { it.userId == id } }
 
     fun act(work: suspend (ChatTimeline) -> Unit) {
@@ -215,7 +215,7 @@ fun ChatScreen(model: AppModel, activity: MainActivity, roomId: String) {
     }
 
     LaunchedEffect(roomId) {
-        model.notices.clearRoom(roomId)
+        model.clearNotices(roomId)
         try {
             val matrix = model.connect().matrix
             // Сразу после запуска комната может ещё не загрузиться из базы.

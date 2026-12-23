@@ -290,6 +290,34 @@ suspend fun newcomers(args: Array<String>) {
     wait("оба выбирают один чат") { admin.matrix.directRoom(fourth.matrix.userId) == fourth.matrix.directRoom(admin.matrix.userId) }
     wait("в списке у каждого один чат с другим") { listOf(admin to fourth, fourth to admin).all { (x, y) -> x.matrix.chats.value.orEmpty().count { it.peerId == y.matrix.userId } == 1 } }
     talk("четвёртый", admin, fourth)
+
+    println("— Две комнаты с одним человеком")
+    val old = admin.matrix.directRoom(second.matrix.userId)
+    val x = admin.matrix.chat(old).also { it.open() }
+    val y = second.matrix.chat(old).also { it.open() }
+    // Так вторую комнату создавала прежняя версия приложения.
+    val extra = second.matrix.client.createRoom(org.matrix.rustcomponents.sdk.CreateRoomParameters(
+        name = null, isEncrypted = true, isDirect = true, visibility = org.matrix.rustcomponents.sdk.RoomVisibility.Private, preset = org.matrix.rustcomponents.sdk.RoomPreset.TRUSTED_PRIVATE_CHAT,
+        invite = listOf(admin.matrix.userId), historyVisibilityOverride = org.matrix.rustcomponents.sdk.RoomHistoryVisibility.Invited))
+    fun row(p: Phone, peer: Phone) = p.matrix.chats.value.orEmpty().filter { it.peerId == peer.matrix.userId }
+    wait("в списке по-прежнему один чат из двух комнат") { listOf(row(admin, second), row(second, admin)).all { it.size == 1 && it[0].rooms.size == 2 } }
+    val direct = second.matrix.room(extra).also { it.open {} }
+    direct.send("во вторую комнату")
+    wait("сообщение второй комнаты видно в открытом чате") { x.sees("во вторую комнату") && y.sees("во вторую комнату") }
+    check("старые сообщения на месте и раньше", x.messages.value.indexOfFirst { it.text == "туда" } in 0 until x.messages.value.indexOfFirst { it.text == "во вторую комнату" })
+    check("номера сообщений не повторяются", x.messages.value.let { m -> m.map { it.id }.toSet().size == m.size })
+    x.send("новое")
+    wait("новое сообщение ушло туда, где писали последним") { direct.messages.any { it.text == "новое" } }
+    x.send("ответ на старое", x.messages.value.first { it.text == "обратно" }.eventId)
+    wait("ответ ушёл в комнату самого сообщения") { y.messages.value.any { it.text == "ответ на старое" && it.quote?.text == "обратно" } && direct.messages.none { it.text == "ответ на старое" } }
+    x.react(x.messages.value.first { it.text == "во вторую комнату" }.eventId!!, "👍")
+    wait("реакция дошла") { y.messages.value.any { it.text == "во вторую комнату" && it.reactions.isNotEmpty() } }
+    y.markRead(); x.markRead()
+    wait("прочитано всё") { row(admin, second).single().unread == 0 && row(second, admin).single().unread == 0 }
+    admin.matrix.setPinned(row(admin, second).single(), true)
+    wait("диалог закреплён") { row(admin, second).single().isFavourite }
+    admin.matrix.setPinned(row(admin, second).single(), false)
+    wait("диалог откреплён") { !row(admin, second).single().isFavourite }
 }
 
 fun main(args: Array<String>) {

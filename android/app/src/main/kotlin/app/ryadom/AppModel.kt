@@ -260,7 +260,7 @@ class AppModel(val app: RyadomApplication, val crashes: Crashes) {
     private fun show(new: List<ChatSummary>) {
         val list = new.distinctBy { it.id }
         // Лишний пустой чат с тем же человеком исчез: остаёмся в главном.
-        chats.firstOrNull { it.id == openRoom }?.peerId?.let { peer -> if (list.none { it.id == openRoom }) list.firstOrNull { it.peerId == peer }?.let { openRoom = it.id } }
+        chats.firstOrNull { openRoom in it.rooms }?.peerId?.let { peer -> if (list.none { openRoom in it.rooms }) list.firstOrNull { it.peerId == peer }?.let { openRoom = it.id } }
         chats = list
         // Написал тот, кого в списке ещё нет: он вошёл недавно.
         if (list.mapNotNull { it.peerId }.filter { !isMember(it) }.any(asked::add)) scope.launch { refresh() }
@@ -273,6 +273,9 @@ class AppModel(val app: RyadomApplication, val crashes: Crashes) {
             notices.message(n, sender = name(n.sender), group = if (chat.peerId == null) chat.title else null)
         }
     }
+
+    /** Уведомления диалога, из какой бы его комнаты они ни пришли. */
+    fun clearNotices(room: String) = (chats.firstOrNull { room in it.rooms }?.rooms ?: listOf(room)).forEach(notices::clearRoom)
 
     private fun <T> save(name: String, format: kotlinx.serialization.KSerializer<T>, value: T) {
         scope.launch(Dispatchers.IO) { runCatching { vault.write(name, format, value) }.onFailure { Log.w(TAG, "не сохранено: $name", it) } }
@@ -421,7 +424,7 @@ class AppModel(val app: RyadomApplication, val crashes: Crashes) {
 
     fun decide(claim: PendingClaim, approve: Boolean) = act { it.gate.decide(claim.id, approve); refresh() }
 
-    fun setPinned(chat: ChatSummary, on: Boolean) = act { it.matrix.setPinned(chat.id, on) }
+    fun setPinned(chat: ChatSummary, on: Boolean) = act { it.matrix.setPinned(chat, on) }
 
     fun openChat(member: Member) = act {
         val room = it.matrix.directRoom(member.userId)
@@ -437,7 +440,7 @@ class AppModel(val app: RyadomApplication, val crashes: Crashes) {
         isVisible = true
         if (isSignedIn) {
             ConnectionService.start(app)
-            openRoom?.let(notices::clearRoom)
+            openRoom?.let(::clearNotices)
         }
         freshening?.cancel()
         // Новые люди и имена появляются без перезапуска.

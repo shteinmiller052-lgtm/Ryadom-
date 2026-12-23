@@ -421,7 +421,11 @@ class FamilyTest {
             katya.signIn(request, server)
         }
         waitFor("новый контакт появился сам", 40) { model.contacts.any { it.displayName == "Катя" } }
-        val hers = runBlocking { katya.matrix.chat(katya.matrix.directRoom(admin.matrix.userId)).also { it.open(); it.send("Я тоже здесь") } }
+        val hers = runBlocking { katya.matrix.chat(katya.matrix.directRoom(admin.matrix.userId)).also { it.open() } }
+        // Чат, в котором ещё не писали, стоит в списке рядом с обычным: на этом падала версия 6
+        waitFor("пустой чат в списке") { model.chats.size == 2 && model.chats.any { it.date == null } }
+        text("Напишите первым")
+        runBlocking { hers.send("Я тоже здесь") }
         text("Я тоже здесь")
         text("Катя")
         shot("newcomer")
@@ -484,7 +488,7 @@ class FamilyTest {
         text("Вышла новая версия")
         shot("update")
         tap("Обновить")
-        find(By.res("android:id/switch_widget"), "разрешение ставить обновления").click()
+        text("Allow from this source").click()
         device.pressBack()
         find(By.res("android:id/button1"), "вопрос системы об обновлении", 60).click()
         Thread.sleep(60_000)

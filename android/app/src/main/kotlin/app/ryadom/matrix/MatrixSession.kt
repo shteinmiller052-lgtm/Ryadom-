@@ -385,8 +385,8 @@ class MatrixSession private constructor(internal val client: Client, folder: Fil
             ChatSummary(info.id, info.displayName ?: "Чат", peer(info),
                 preview, date, info.numUnreadMessages.toInt(), info.isFavourite, sender, isContent)
         }
-        // Двое открыли чат одновременно, и получилось две комнаты: пустую лишнюю не показываем.
-        _chats.value = all.filter { c -> c.date != null || c.peerId == null || c.id == all.filter { it.peerId == c.peerId }.preferred({ it.date }, { it.id })?.id }
+        // Двое открыли чат одновременно, и получилось две комнаты: для человека это всё равно один диалог.
+        _chats.value = ChatOrder.merge(all)
     }
 
     /** Приглашение уже принято, а состав комнаты с сервера ещё не пришёл. */
@@ -423,12 +423,18 @@ class MatrixSession private constructor(internal val client: Client, folder: Fil
         id
     }
 
-    suspend fun setPinned(roomId: String, on: Boolean) = (client.getRoom(roomId) ?: throw MatrixError.NotReady()).setIsFavourite(on, null)
+    suspend fun setPinned(chat: ChatSummary, on: Boolean) {
+        // Диалог закреплён, если закреплена любая его комната: снимать нужно со всех.
+        for (id in if (on) listOf(chat.id) else chat.rooms) (client.getRoom(id) ?: throw MatrixError.NotReady()).setIsFavourite(on, null)
+    }
 
-    suspend fun chat(roomId: String): ChatTimeline {
+    /** Диалог целиком, с какой бы его комнаты он ни открылся. */
+    suspend fun chat(roomId: String): ChatTimeline = ChatTimeline(roomId, room(roomId), this)
+
+    internal suspend fun room(roomId: String): RoomTimeline {
         val room = client.getRoom(roomId) ?: throw MatrixError.NotReady()
         if (room.latestEncryptionState() != EncryptionState.ENCRYPTED) throw MatrixError.NotEncrypted()
-        return ChatTimeline(room, room.timeline(), this)
+        return RoomTimeline(room, room.timeline(), this)
     }
 
     // Сигналы звонка

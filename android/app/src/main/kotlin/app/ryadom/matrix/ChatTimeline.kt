@@ -1,6 +1,8 @@
 package app.ryadom.matrix
 
 import java.time.Duration
+import app.ryadom.core.ChatOrder
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -80,25 +82,103 @@ data class ChatMessage(
     }
 }
 
-/** Открытый чат: лента, отправка, ответы, реакции, правка и удаление. */
-class ChatTimeline internal constructor(private val room: Room, private val timeline: Timeline, private val session: MatrixSession) {
+/**
+ * Открытый диалог. Обычно это одна комната, но если их с одним человеком несколько, ленты сложены по времени.
+ * Ответ, реакция, правка и удаление идут в комнату самого сообщения, а новое сообщение туда, где писали последним.
+ */
+class ChatTimeline internal constructor(val roomId: String, first: RoomTimeline, private val session: MatrixSession) {
+    @Volatile private var parts = listOf(first)
+    private val _messages = MutableStateFlow<List<ChatMessage>>(emptyList())
+    val messages: StateFlow<List<ChatMessage>> = _messages
+    private var work: Job? = null
+
+    suspend fun open() {
+        parts.first().open(::update)
+        work = session.scope.launch {
+            // Вторая комната может появиться и тогда, когда чат уже открыт.
+            session.chats.collect { all ->
+                val rooms = all?.firstOrNull { roomId in it.rooms }?.rooms.orEmpty()
+                for (id in rooms - parts.map { it.roomId }.toSet()) try {
+                    val part = session.room(id)
+                    parts = parts + part
+                    part.open(::update)
+                } catch (e: CancellationException) { throw e } catch (e: Exception) { session.problem("вторая комната", e) }
+            }
+        }
+    }
+
+    fun close() { work?.cancel(); parts.forEach { it.close() } }
+
+    @Synchronized
+    private fun update() {
+        // Вторая комната присоединяется, когда загрузилась: открытая переписка при этом не мигает.
+        val parts = parts.filterIndexed { i, p -> i == 0 || p.isLoaded }
+        // Пока у одной комнаты прошлое не догружено, более старое из другой не показываем: иначе в середине ленты были бы дыры.
+        val since = parts.filter { !it.isComplete && !it.isStuck }.mapNotNull { it.messages.firstOrNull()?.date }.maxOrNull()
+        val lists = parts.map { p -> if (since == null || parts.size == 1) p.messages else p.messages.filter { it.date >= since } }
+        _messages.value = ChatOrder.braid(lists) { it.date }
+    }
+
+    /** `true`, если начало переписки уже загружено. */
+    suspend fun loadOlder(): Boolean {
+        val part = parts.filter { !it.isComplete }.maxByOrNull { it.messages.firstOrNull()?.date ?: Long.MAX_VALUE } ?: return true
+        part.loadOlder()
+        return parts.all { it.isComplete }
+    }
+
+    private fun main() = ChatOrder.preferred(parts, { it.messages.lastOrNull()?.date }, { it.roomId })!!
+    private fun partOf(eventId: String) = parts.firstOrNull { p -> p.messages.any { it.eventId == eventId } } ?: main()
+    private fun partById(id: String) = parts.firstOrNull { p -> p.messages.any { it.id == id } }
+
+    suspend fun changedIdentities(): List<String> = parts.flatMap { it.changedIdentities() }.distinct()
+    suspend fun send(text: String, replyTo: String? = null) = (replyTo?.let(::partOf) ?: main()).send(text, replyTo)
+    suspend fun send(file: Outgoing, caption: String?, replyTo: String? = null) = (replyTo?.let(::partOf) ?: main()).send(file, caption, replyTo)
+    suspend fun edit(eventId: String, text: String) = partOf(eventId).edit(eventId, text)
+    suspend fun retry(id: String) { partById(id)?.retry(id) }
+    suspend fun discard(id: String) { partById(id)?.discard(id) }
+    suspend fun delete(eventId: String) = partOf(eventId).delete(eventId)
+    suspend fun react(eventId: String, emoji: String) = partOf(eventId).react(eventId, emoji)
+    suspend fun markRead() { for (part in parts) part.markRead() }
+}
+
+/** Лента одной комнаты. */
+internal class RoomTimeline(private val room: Room, private val timeline: Timeline, private val session: MatrixSession) {
     val roomId: String = room.id()
     private var items = listOf<TimelineItem>()
     private var handle: TaskHandle? = null
     private var history: Job? = null
-    private val _messages = MutableStateFlow<List<ChatMessage>>(emptyList())
-    val messages: StateFlow<List<ChatMessage>> = _messages
+    private var onChange: () -> Unit = {}
+    @Volatile var messages = listOf<ChatMessage>()
+        private set
+    /** Начало переписки уже загружено. */
+    @Volatile var isComplete = false
+        private set
 
-    suspend fun open() {
+    /** Начальная загрузка закончилась, удачно или нет. */
+    @Volatile var isLoaded = false
+        private set
+    /** Прошлое сейчас не загрузить, например нет сети. */
+    @Volatile var isStuck = false
+        private set
+
+    suspend fun open(onChange: () -> Unit) {
+        this.onChange = onChange
         handle = timeline.addListener(object : TimelineListener {
             override fun onUpdate(diff: List<TimelineDiff>) = session.guarded("лента") { apply(diff) }
         })
         // Прошлое догружается отдельно: на плохой связи это долго, а писать можно сразу.
-        history = session.scope.launch { runCatching { loadOlder() } }
+        history = session.scope.launch {
+            // Первая порция часто состоит из одних служебных событий.
+            try { repeat(5) { if (!isComplete && messages.size < 20) loadOlder() } } catch (e: CancellationException) { throw e } catch (_: Exception) {}
+            isLoaded = true
+            onChange()
+        }
     }
 
-    /** `true`, если начало переписки уже загружено. */
-    suspend fun loadOlder(): Boolean = timeline.paginateBackwards(40u)
+    suspend fun loadOlder() {
+        val before = isComplete to isStuck
+        try { isComplete = timeline.paginateBackwards(40u); isStuck = false } catch (e: CancellationException) { throw e } catch (e: Exception) { isStuck = true; throw e } finally { if (before != isComplete to isStuck) onChange() }
+    }
 
     fun close() { history?.cancel(); handle?.cancel() }
 
@@ -119,7 +199,8 @@ class ChatTimeline internal constructor(private val room: Room, private val time
             is TimelineDiff.Reset -> { list.clear(); list += d.values }
         }
         items = list
-        _messages.value = render(list)
+        messages = render(list)
+        onChange()
     }
 
     private fun render(items: List<TimelineItem>): List<ChatMessage> {
@@ -146,7 +227,7 @@ class ChatTimeline internal constructor(private val room: Room, private val time
                 is EventSendState.Sent, null -> ChatMessage.Status.Sent
             }
             result += ChatMessage(
-                id = item.uniqueId().id, eventId = (event.eventOrTransactionId as? EventOrTransactionId.EventId)?.eventId,
+                id = roomId + item.uniqueId().id, eventId = (event.eventOrTransactionId as? EventOrTransactionId.EventId)?.eventId,
                 sender = event.sender, isOwn = event.isOwn, text = text, date = event.timestamp.toLong(),
                 isEdited = (kind as? MsgLikeKind.Message)?.content?.isEdited == true, isContent = kind is MsgLikeKind.Message, quote = quote,
                 reactions = event.reactions.map { r -> ChatMessage.Reaction(r.key, r.senders.size, r.senders.any { it.senderId == me }) },
@@ -224,7 +305,7 @@ class ChatTimeline internal constructor(private val room: Room, private val time
     suspend fun discard(id: String) { handleOf(id)?.abort(null) }
 
     @Synchronized
-    private fun handleOf(id: String) = items.firstOrNull { it.uniqueId().id == id }?.asEvent()?.lazyProvider?.getSendHandle()
+    private fun handleOf(id: String) = items.firstOrNull { roomId + it.uniqueId().id == id }?.asEvent()?.lazyProvider?.getSendHandle()
 
     suspend fun delete(eventId: String) = timeline.redactEvent(EventOrTransactionId.EventId(eventId), null)
     suspend fun react(eventId: String, emoji: String) { timeline.toggleReaction(EventOrTransactionId.EventId(eventId), emoji) }

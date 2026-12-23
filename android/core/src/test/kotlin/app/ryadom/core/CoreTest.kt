@@ -191,6 +191,23 @@ class CoreTest {
         assertEquals("a", main(chat("b", 7), chat("a", 7)))
     }
 
+    @Test fun onePersonOneChat() {
+        fun chat(id: String, peer: String?, date: Long?, unread: Int = 0, pinned: Boolean = false) = ChatSummary(id, id, peer, "текст $id", date, unread, pinned, "@a:x", true)
+        val all = ChatOrder.merge(listOf(chat("a1", "@a:x", 5, 2, true), chat("b", "@b:x", 6), chat("a2", "@a:x", 9, 1), chat("a3", "@a:x", null), chat("группа", null, 1), chat("вторая", null, 2)))
+        assertEquals(listOf("a2", "b", "группа", "вторая"), all.map { it.id })
+        assertEquals(listOf("a2", "a1", "a3"), all[0].rooms)
+        assertEquals("текст a2" to 3, all[0].preview to all[0].unread)
+        assertTrue(all[0].isFavourite)
+        val n = NewMessages()
+        assertEquals("a2", n.update(all, null).show.first().room)
+        // Старая комната снова стала главной без новых сообщений: второй раз не звеним.
+        assertTrue(n.update(ChatOrder.merge(listOf(chat("a1", "@a:x", 8, 3), chat("a2", "@a:x", null))), null).show.none { it.sender == "@a:x" && it.date < 9 })
+        assertTrue(NewMessages().update(all.take(1), "a1").show.isEmpty(), "диалог открыт через другую комнату")
+        assertEquals(listOf("a2", "a1", "a3"), NewMessages().update(all.take(1).map { it.copy(unread = 0) }, null).clear)
+        assertEquals(listOf(1, 2, 3, 3, 4, 9), ChatOrder.braid(listOf(listOf(1, 3, 9), listOf(2, 3), emptyList(), listOf(4))) { it.toLong() })
+        assertEquals(emptyList<Int>(), ChatOrder.braid(emptyList<List<Int>>()) { 0L })
+    }
+
     /** Те же числа проверяются в тестах iPhone. */
     @Test fun safetyCodeMatchesIPhone() {
         val code = "90936 03124 58499 39340 90546 48280 79807 17760".split(" ")
