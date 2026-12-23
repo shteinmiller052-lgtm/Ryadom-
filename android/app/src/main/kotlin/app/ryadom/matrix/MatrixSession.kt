@@ -9,6 +9,8 @@ import java.io.File
 import java.util.Base64
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -110,7 +112,12 @@ class MatrixSession private constructor(internal val client: Client, folder: Fil
     val userId: String = client.userId()
     val deviceId: String = client.deviceId()
     private val pins = PinStore(File(folder, "pins.json"))
-    internal val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    /** Ошибка в фоновой работе: приложение её запоминает и продолжает работать. */
+    @Volatile var onProblem: ((String, Throwable) -> Unit)? = null
+    internal val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, e -> problem("Matrix", e) })
+    internal fun problem(place: String, error: Throwable) { onProblem?.invoke(place, error) }
+    /** Ошибка внутри обработчика не должна уходить в SDK: там она остановила бы приложение целиком. */
+    internal inline fun guarded(place: String, work: () -> Unit) = try { work() } catch (e: Exception) { problem(place, e) }
     private val starting = Mutex()
     private val opening = Mutex()
     /** Кто входил у нас на глазах и когда у него ещё не было ключей. */
@@ -259,10 +266,10 @@ class MatrixSession private constructor(internal val client: Client, folder: Fil
         sync?.let { it.start(); return@withLock }
         // Подписка на сигналы раньше синхронизации, иначе можно потерять предложение звонка.
         handles += client.subscribeToCustomToDeviceMessages(listOf(CallSignal.EVENT_TYPE), object : ToDeviceMessageListener {
-            override fun onMessage(message: ToDeviceMessage) = receive(message)
+            override fun onMessage(message: ToDeviceMessage) = guarded("сигнал") { receive(message) }
         })
         client.setDelegate(object : ClientDelegate {
-            override fun didReceiveAuthError(isSoftLogout: Boolean) { onRevoked?.invoke() }
+            override fun didReceiveAuthError(isSoftLogout: Boolean) = guarded("доступ") { onRevoked?.invoke() }
             override fun onBackgroundTaskErrorReport(taskName: String, error: BackgroundTaskFailureReason) {}
         })?.let { handles += it }
         handles += client.subscribeToSendQueueStatus(object : SendQueueRoomErrorListener {
@@ -279,11 +286,11 @@ class MatrixSession private constructor(internal val client: Client, folder: Fil
                 }
             }
         })
-        scope.launch { for (rooms in snapshots) publish(rooms) }
+        scope.launch { for (rooms in snapshots) try { publish(rooms) } catch (e: CancellationException) { throw e } catch (e: Exception) { problem("список чатов", e) } }
         val list = service.roomListService().allRooms()
         roomList = list
         val result = list.entriesWithDynamicAdapters(100u, object : RoomListEntriesListener {
-            override fun onUpdate(roomEntriesUpdate: List<RoomListEntriesUpdate>) = apply(roomEntriesUpdate)
+            override fun onUpdate(roomEntriesUpdate: List<RoomListEntriesUpdate>) = guarded("список чатов") { apply(roomEntriesUpdate) }
         })
         entries = result
         handles += result.entriesStream()
@@ -337,13 +344,15 @@ class MatrixSession private constructor(internal val client: Client, folder: Fil
     }
 
     private suspend fun publish(rooms: List<Room>) {
-        val all = rooms.filter { it.membership() == Membership.JOINED }.mapNotNull { room ->
+        val all = rooms.distinctBy { it.id() }.filter { it.membership() == Membership.JOINED }.mapNotNull { room ->
             val info = runCatching { room.roomInfo() }.getOrNull()?.takeUnless(::isArriving) ?: return@mapNotNull null
             var preview = ""
             var date: Long? = null
             var sender: String? = null
             var isContent = false
-            when (val last = room.latestEvent()) {
+            // Одно непонятное сообщение не должно прятать остальные чаты.
+            val latest = try { room.latestEvent() } catch (e: CancellationException) { throw e } catch (e: Exception) { problem("последнее сообщение", e); LatestEventValue.None }
+            when (val last = latest) {
                 is LatestEventValue.Remote -> if (last.content is TimelineItemContent.MsgLike) {
                     preview = (if (last.isOwn) "Вы: " else "") + ChatMessage.preview(last.content)
                     date = last.timestamp.toLong()

@@ -39,6 +39,7 @@ val LocalWide = staticCompositionLocalOf { false }
 
 @Composable
 fun Root(model: AppModel, activity: MainActivity) = RyadomTheme(model) {
+    model.crash?.let { return@RyadomTheme CrashScreen(it, onOpen = model::leaveCrash) }
     if (model.isLocked && model.isSignedIn) {
         // Под замком переписка не рисуется совсем.
         Lock { activity.unlock { model.isLocked = false } }

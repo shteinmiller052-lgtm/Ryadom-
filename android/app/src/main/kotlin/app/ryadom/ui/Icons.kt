@@ -31,6 +31,7 @@ object Glyphs {
     val Pin = icon("Pin", "M9 4h6l-1 6 3 3H7l3-3zM12 13v7")
     val Bell = icon("Bell", "M6 16c1-2 1-4 1-7a5 5 0 0 1 10 0c0 3 0 5 1 7zM10 19a2 2 0 0 0 4 0")
     val Reply = icon("Reply", "M9 7l-5 5 5 5M4 12h9c4 0 6 2 7 6")
+    val Share = icon("Share", "M12 15V3M8 7l4-4 4 4M6 11H5v10h14V11h-1")
     val Copy = icon("Copy", "M9 8h10v12H9zM5 16V4h10")
     val Trash = icon("Trash", "M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13")
     val Plus = icon("Plus", "M12 5v14M5 12h14")

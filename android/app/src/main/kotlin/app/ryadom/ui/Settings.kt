@@ -72,6 +72,7 @@ fun SettingsScreen(model: AppModel, activity: MainActivity, space: PaddingValues
             }) { toggle() }
         }
         item { HorizontalDivider(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), color = Theme.colors.line) }
+        if (model.crashes.hasReport) item { InfoRow(Glyphs.Warning, "Отчёт об ошибке", "Без сообщений и имён") { model.showCrash() } }
         item { InfoRow(Glyphs.Exit, "Выйти на этом телефоне", tint = Danger) { isLeaving = true } }
         item { Small("Рядом " + context.packageManager.getPackageInfo(context.packageName, 0).let { "${it.versionName} (${if (Build.VERSION.SDK_INT >= 28) it.longVersionCode else 0})" }, Modifier.padding(12.dp)) }
     }

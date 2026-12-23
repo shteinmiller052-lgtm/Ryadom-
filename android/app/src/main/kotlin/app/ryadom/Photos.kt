@@ -2,6 +2,7 @@ package app.ryadom
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.ColorSpace
 import android.graphics.ImageDecoder
 import android.graphics.Matrix
 import android.media.ExifInterface
@@ -106,9 +107,10 @@ class Photos(private val vault: Vault, private val matrix: suspend () -> MatrixS
         fun decode(data: ByteArray, side: Int): Bitmap {
             if (Build.VERSION.SDK_INT >= 28) return ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(data))) { decoder, info, _ ->
                 decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                decoder.setTargetColorSpace(ColorSpace.get(ColorSpace.Named.SRGB))
                 val longest = maxOf(info.size.width, info.size.height)
                 if (longest > side) decoder.setTargetSize((info.size.width.toLong() * side / longest).toInt().coerceAtLeast(1), (info.size.height.toLong() * side / longest).toInt().coerceAtLeast(1))
-            }
+            }.also { if (Build.VERSION.SDK_INT >= 34) it.gainmap = null } // яркость HDR маленькому портрету не нужна
             val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeByteArray(data, 0, data.size, options)
             options.inJustDecodeBounds = false

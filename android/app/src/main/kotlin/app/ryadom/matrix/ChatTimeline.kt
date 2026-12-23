@@ -79,7 +79,7 @@ class ChatTimeline internal constructor(private val room: Room, private val time
 
     suspend fun open() {
         handle = timeline.addListener(object : TimelineListener {
-            override fun onUpdate(diff: List<TimelineDiff>) = apply(diff)
+            override fun onUpdate(diff: List<TimelineDiff>) = session.guarded("лента") { apply(diff) }
         })
         // Прошлое догружается отдельно: на плохой связи это долго, а писать можно сразу.
         history = session.scope.launch { runCatching { loadOlder() } }
@@ -140,7 +140,7 @@ class ChatTimeline internal constructor(private val room: Room, private val time
                 status = status,
             )
         }
-        return result.mapIndexed { i, m -> if (i <= readUpTo && m.isOwn && m.status == ChatMessage.Status.Sent) m.copy(status = ChatMessage.Status.Read) else m }
+        return result.distinctBy { it.id }.mapIndexed { i, m -> if (i <= readUpTo && m.isOwn && m.status == ChatMessage.Status.Sent) m.copy(status = ChatMessage.Status.Read) else m }
     }
 
     private fun explain(error: QueueWedgeError): String = when (error) {
