@@ -23,6 +23,9 @@ public struct ChatMessage: Identifiable, Equatable, Sendable {
     public let isContent: Bool
     public let quote: Quote?
     public let reactions: [Reaction]
+    public let attachment: Attachment?
+    /// Доля отправленного файла, пока он уходит.
+    public let progress: Double?
     public internal(set) var status: Status
 
     static func text(of type: MessageType) -> String {
@@ -30,8 +33,8 @@ public struct ChatMessage: Identifiable, Equatable, Sendable {
         case let .text(content): content.body
         case let .emote(content): content.body
         case let .notice(content): content.body
-        case .image: "Фотография"
-        case .video: "Видео"
+        case let .image(content): content.caption ?? "Фотография"
+        case let .video(content): content.caption ?? "Видео"
         case .audio: "Голосовое сообщение"
         case let .file(content): "Файл: " + content.filename
         case .gallery: "Фотографии"
@@ -62,7 +65,7 @@ public final class ChatTimeline: @unchecked Sendable {
     public let roomID: String
     private let room: Room
     private let session: MatrixSession
-    private let timeline: Timeline
+    let timeline: Timeline
     private let queue = DispatchQueue(label: "ryadom.timeline")
     private var items: [TimelineItem] = []
     private var handle: TaskHandle?
@@ -115,13 +118,14 @@ public final class ChatTimeline: @unchecked Sendable {
             guard let event = item.asEvent() else { continue }
             if event.readReceipts.keys.contains(where: { $0 != me }) { readUpTo = messages.count } // включая это сообщение
             guard case let .msgLike(like) = event.content else { continue }
-            var edited = false, isContent = false
+            var edited = false, isContent = false, attachment: Attachment?
             let text: String
             switch like.kind {
             case let .message(message):
                 text = ChatMessage.text(of: message.msgType)
                 edited = message.isEdited
                 isContent = true
+                attachment = Attachment(message.msgType)
             case .redacted: text = "Сообщение удалено"
             case .unableToDecrypt: text = "Сообщение пока не расшифровано"
             default: text = "Это сообщение не поддерживается"
@@ -139,11 +143,13 @@ public final class ChatTimeline: @unchecked Sendable {
             case let .sendingFailed(error, _): .failed(Self.explain(error))
             case .sent, nil: .sent
             }
+            var progress: Double?
+            if case let .notSentYet(upload?) = event.localSendState, upload.progress.total > 0 { progress = Double(upload.progress.current) / Double(upload.progress.total) }
             messages.append(ChatMessage(
                 id: item.uniqueId().id, eventID: eventID, sender: event.sender, isOwn: event.isOwn, text: text, date: event.timestamp.date,
                 isEdited: edited, isContent: isContent, quote: quote,
                 reactions: event.reactions.map { r in .init(emoji: r.key, count: r.senders.count, isMine: r.senders.contains { $0.senderId == me }) },
-                status: status))
+                attachment: attachment, progress: progress, status: status))
         }
         if let readUpTo {
             for i in messages.indices where i <= readUpTo && messages[i].isOwn && messages[i].status == .sent { messages[i].status = .read }
@@ -170,7 +176,7 @@ public final class ChatTimeline: @unchecked Sendable {
 
     /// Чат мог потерять шифрование, а собеседник сменить ключ только при вмешательстве,
     /// поэтому проверяем и то и другое перед каждой отправкой.
-    private func requireEncryption() async throws {
+    func requireEncryption() async throws {
         guard room.encryptionState() == .encrypted else { throw MatrixError.notEncrypted }
         if let user = await changedIdentities().first {
             throw MatrixError.untrustedIdentity((try? await room.memberDisplayName(userId: user)) ?? "собеседник")

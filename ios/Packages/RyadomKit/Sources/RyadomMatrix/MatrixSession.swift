@@ -16,13 +16,15 @@ public struct StoredSession: Codable, Sendable {
 }
 
 public enum MatrixError: LocalizedError, Sendable {
-    case notEncrypted, untrustedIdentity(String), noDevices, notReady, needsRecoveryKey, peerNotReady
+    case notEncrypted, untrustedIdentity(String), noDevices, notReady, needsRecoveryKey, peerNotReady, emptyFile, fileTooBig
     public var errorDescription: String? {
         switch self {
         case .notEncrypted: "Этот чат не зашифрован, поэтому отправка запрещена."
         case let .untrustedIdentity(name): "Ключ безопасности изменился: \(name). Сверьте его голосом, прежде чем продолжать."
         case .noDevices: "У собеседника нет устройства, на которое можно позвонить."
         case .notReady: "Подключение ещё не готово. Попробуйте через несколько секунд."
+        case .emptyFile: "Файл пустой или его не удалось прочитать."
+        case .fileTooBig: "Файл больше 200 МБ. Такие пока не отправляются."
         case .peerNotReady: "Собеседник ещё завершает вход, и прочитать сообщение он бы не смог. Попробуйте через минуту."
         case .needsRecoveryKey: "На этом телефоне ещё нет ваших ключей. Сначала введите ключ восстановления со старого телефона."
         }

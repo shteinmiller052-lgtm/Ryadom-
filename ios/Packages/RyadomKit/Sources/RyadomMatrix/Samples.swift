@@ -9,9 +9,25 @@ extension ChatSummary {
 }
 
 extension ChatMessage {
-    public init(sample id: String, from sender: String, isOwn: Bool, _ text: String, date: Date, quote: Quote? = nil, reactions: [Reaction] = [], isEdited: Bool = false, status: Status = .read) {
+    public init(sample id: String, from sender: String, isOwn: Bool, _ text: String, date: Date, quote: Quote? = nil, reactions: [Reaction] = [], attachment: Attachment? = nil, isEdited: Bool = false, status: Status = .read) {
         self.init(id: id, eventID: "$" + id, sender: sender, isOwn: isOwn, text: text, date: date, isEdited: isEdited, isContent: true,
-                  quote: quote, reactions: reactions, status: status)
+                  quote: quote, reactions: reactions, attachment: attachment, progress: nil, status: status)
+    }
+}
+
+extension Attachment {
+    public init(sample kind: Kind, _ name: String, size: Int64, width: Int? = nil, height: Int? = nil, duration: TimeInterval? = nil, caption: String? = nil) {
+        self.kind = kind
+        self.name = name
+        mimeType = ""
+        self.size = size
+        self.width = width
+        self.height = height
+        self.duration = duration
+        self.caption = caption
+        source = ""
+        thumbnail = nil
+        id = name
     }
 }
 

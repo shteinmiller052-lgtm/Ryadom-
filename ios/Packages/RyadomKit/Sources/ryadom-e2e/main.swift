@@ -202,6 +202,33 @@ func run() async throws {
     try await a.edit(event, text: "Исправлено")
     try await wait("правка дошла") { mList.get.contains { $0.text == "Исправлено" && $0.isEdited } }
 
+    print("— Вложения")
+    let folder = root.appendingPathComponent("files"), inbox = root.appendingPathComponent("inbox")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    let content = Data((0 ..< 3_000_000).map { UInt8(truncatingIfNeeded: $0 &* 31) })
+    func outgoing(_ kind: Attachment.Kind, _ name: String, _ mime: String) throws -> Outgoing {
+        let file = folder.appendingPathComponent(name)
+        try content.write(to: file)
+        return Outgoing(kind: kind, file: file, mimeType: mime, width: kind == .file ? nil : 1600, height: kind == .file ? nil : 1200,
+                        duration: kind == .video ? 12.5 : nil, thumbnail: kind == .file ? nil : .init(jpeg: Data(repeating: 9, count: 5000), width: 800, height: 600))
+    }
+    for (kind, name, mime) in [(Attachment.Kind.photo, "фото.jpg", "image/jpeg"), (.video, "видео.mp4", "video/mp4"), (.file, "Билеты Бостон.pdf", "application/pdf")] {
+        let item = try outgoing(kind, name, mime)
+        try await a.send(item, caption: kind == .photo ? "Подпись" : nil)
+        try FileManager.default.removeItem(at: item.file) // очередь уже держит свою копию
+        try await wait("\(name): дошло") { mList.get.contains { $0.attachment?.name == name && $0.attachment?.kind == kind } }
+        let got = mList.get.last { $0.attachment?.name == name }!, attachment = got.attachment!
+        if kind != .file {
+            let small = try await mama.matrix.preview(of: attachment)
+            try check("\(name): размеры и миниатюра", attachment.width == 1600 && attachment.height == 1200 && small?.count == 5000)
+        }
+        if kind == .photo { try check("подпись под фото", attachment.caption == "Подпись" && got.text == "Подпись") }
+        if kind == .video { try check("длительность видео", abs((attachment.duration ?? 0) - 12.5) < 0.01) }
+        let file = try await mama.matrix.download(attachment, to: inbox)
+        try check("\(name): скачан целиком", try Data(contentsOf: file) == content)
+        try await wait("\(name): у отправителя отправлено") { aList.get.contains { $0.attachment?.name == name && $0.eventID != nil } }
+    }
+
     print("— Фото профиля и код безопасности")
     let picture = Data([0xFF, 0xD8, 0xFF, 0xE0]) + Data(repeating: 7, count: 60000)
     try await admin.matrix.setPhoto(picture)
