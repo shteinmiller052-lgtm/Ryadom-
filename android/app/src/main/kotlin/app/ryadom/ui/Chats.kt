@@ -3,6 +3,7 @@ package app.ryadom.ui
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.text.format.DateUtils
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -16,38 +17,48 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import app.ryadom.AppModel
 import app.ryadom.MainActivity
+import app.ryadom.Page
 import app.ryadom.core.ChatSummary
+import app.ryadom.core.Member
 import app.ryadom.matrix.ChatMessage
 import app.ryadom.matrix.ChatTimeline
+import app.ryadom.matrix.LinkState
 import app.ryadom.matrix.MatrixError
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
+import java.text.Collator
 import java.text.DateFormat
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -57,42 +68,99 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private val Russian = Locale.forLanguageTag("ru-RU")
+/** Порядок букв русского алфавита. */
+val ByName: Comparator<Member> = Collator.getInstance(Russian).let { order -> Comparator { a, b -> order.compare(a.displayName, b.displayName) } }
 fun time(ms: Long): String = DateFormat.getTimeInstance(DateFormat.SHORT, Russian).format(Date(ms))
-fun day(ms: Long, long: Boolean = false): String = SimpleDateFormat(if (long) "d MMMM" else "d MMM", Russian).format(Date(ms))
-private fun sameDay(a: Long, b: Long) = SimpleDateFormat("yyyyMMdd", Locale.ROOT).run { format(Date(a)) == format(Date(b)) }
+private fun format(pattern: String, ms: Long) = SimpleDateFormat(pattern, Russian).format(Date(ms))
+private fun sameDay(a: Long, b: Long) = format("yyyyMMdd", a) == format("yyyyMMdd", b)
+private fun isYesterday(ms: Long) = DateUtils.isToday(ms + DateUtils.DAY_IN_MILLIS)
+/** Время сегодня, «вчера», а раньше число и месяц. */
+fun brief(ms: Long): String = if (DateUtils.isToday(ms)) time(ms) else if (isYesterday(ms)) "вчера" else format("d MMM", ms)
+private fun dayMark(ms: Long) = when {
+    DateUtils.isToday(ms) -> "Сегодня"
+    isYesterday(ms) -> "Вчера"
+    format("yyyy", ms) == format("yyyy", System.currentTimeMillis()) -> format("d MMMM", ms)
+    else -> format("d MMMM yyyy 'г.'", ms)
+}
+private val Tabular = TextStyle(fontFeatureSettings = "tnum")
 
 @Composable
 fun ChatsScreen(model: AppModel, space: PaddingValues) {
     var search by remember { mutableStateOf("") }
+    var isWriting by remember { mutableStateOf(false) }
     val chats = model.chats.sortedWith(compareByDescending<ChatSummary> { it.isFavourite }.thenByDescending { it.date ?: 0 })
         .filter { search.isBlank() || model.title(it).contains(search.trim(), ignoreCase = true) }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = space, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        item { Header("Чаты", model) }
-        if (model.chats.size > 7) item { BigField(search, { search = it }, "Найти чат", Modifier.padding(bottom = 8.dp), singleLine = true) }
-        items(chats, { it.id }) { ChatRow(model, it) }
-        if (model.chats.isEmpty()) item {
-            Column(Modifier.padding(vertical = 32.dp), Arrangement.spacedBy(20.dp)) {
-                Text("Здесь будут чаты. Откройте вкладку «Контакты» и напишите первым.")
-                BigButton("Выбрать, кому написать") { model.tab = AppModel.Tab.Contacts }
+    Box(Modifier.fillMaxSize()) {
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(space.start(), space.calculateTopPadding(), space.start(), space.calculateBottomPadding() + 72.dp)) {
+            item { Header("Чаты", model) }
+            if (model.chats.isNotEmpty()) item { SearchField(search, { search = it }, "Поиск", Modifier.padding(horizontal = 8.dp).padding(bottom = 8.dp)) }
+            item { SetupCard(model) }
+            items(chats, { it.id }) { ChatRow(model, it, Modifier.animateItem()) }
+            if (model.chats.isEmpty()) item {
+                val hasContacts = model.contacts.isNotEmpty()
+                Empty(Glyphs.Chat, "Здесь будут чаты", if (hasContacts) "Выберите, кому написать первым." else "Сначала откройте вкладку «Контакты».", if (hasContacts) "Написать" else "Открыть контакты") {
+                    if (hasContacts) isWriting = true else model.tab = AppModel.Tab.Contacts
+                }
+            } else if (chats.isEmpty()) item { Empty(Glyphs.Search, "Ничего не нашлось", null) }
+        }
+        if (model.contacts.isNotEmpty() && model.chats.isNotEmpty() && search.isEmpty()) IconAction(Glyphs.Edit, "Новый чат",
+            Modifier.align(Alignment.BottomEnd).padding(end = 18.dp, bottom = space.calculateBottomPadding() - 8.dp).shadow(8.dp, PanelShape, ambientColor = Deep, spotColor = Deep), 56.dp, shape = PanelShape, fill = Deep, tint = Color.White) { isWriting = true }
+    }
+    if (isWriting) NewChat(model) { isWriting = false }
+}
+
+@Composable private fun PaddingValues.start() = calculateLeftPadding(androidx.compose.ui.platform.LocalLayoutDirection.current)
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ChatRow(model: AppModel, chat: ChatSummary, modifier: Modifier) {
+    var hasMenu by remember { mutableStateOf(false) }
+    val isSelected = LocalWide.current && model.openRoom == chat.id && model.pages.isEmpty()
+    Box(modifier) {
+        Row(
+            Modifier.fillMaxWidth().clip(CardShape).background(if (isSelected) Theme.colors.highlight else Color.Transparent)
+                .combinedClickable(onLongClickLabel = "Закрепить", onLongClick = { hasMenu = true }) { model.pages.clear(); model.openRoom = chat.id }.padding(horizontal = 8.dp, vertical = 9.dp),
+            Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
+        ) {
+            Avatar(model.title(chat), chat.peerId ?: chat.id)
+            Column(Modifier.weight(1f), Arrangement.spacedBy(3.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Name(model.title(chat), Modifier.weight(1f))
+                    chat.date?.let { Text(brief(it), Modifier.padding(start = 8.dp), color = Theme.colors.secondary, fontSize = 13.sp, style = Tabular) }
+                }
+                Row(Modifier.heightIn(min = 22.dp), verticalAlignment = Alignment.CenterVertically) {
+                    val ink = Theme.colors.text
+                    val line = buildAnnotatedString {
+                        if (chat.preview.startsWith(MINE)) { withStyle(SpanStyle(ink)) { append(MINE) }; append(chat.preview.removePrefix(MINE)) } else append(chat.preview.ifEmpty { "Напишите первым" })
+                    }
+                    Text(line, Modifier.weight(1f), color = Theme.colors.secondary, fontSize = 15.sp, lineHeight = 20.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (chat.unread > 0) Text("${chat.unread}", Modifier.padding(start = 8.dp).background(Deep, CircleShape).defaultMinSize(22.dp, 22.dp).wrapContentSize().padding(horizontal = 7.dp).semantics { contentDescription = "Непрочитанных: ${chat.unread}" },
+                        color = Color.White, fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold, style = Tabular)
+                    else if (chat.isFavourite) Icon(Glyphs.Pin, "Закреплён", Modifier.padding(start = 8.dp).size(16.dp), tint = Theme.colors.secondary)
+                }
             }
+        }
+        DropdownMenu(hasMenu, { hasMenu = false }, shape = RoundedCornerShape(18.dp)) {
+            MenuItem(Glyphs.Pin, if (chat.isFavourite) "Открепить" else "Закрепить") { hasMenu = false; model.setPinned(chat, !chat.isFavourite) }
         }
     }
 }
 
+private const val MINE = "Вы: "
+
 @Composable
-private fun ChatRow(model: AppModel, chat: ChatSummary) {
-    Row(Modifier.fillMaxWidth().clip(CardShape).clickable { model.openRoom = chat.id }.padding(8.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
-        Avatar(model.title(chat), chat.peerId ?: chat.id, 62.dp)
-        Column(Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(model.title(chat), Modifier.weight(1f), fontSize = 20.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (chat.isFavourite) Icon(Icons.Filled.Star, "Закреплён", Modifier.size(16.dp), tint = Theme.colors.secondary)
-                chat.date?.let { Text(if (DateUtils.isToday(it)) time(it) else day(it), Modifier.padding(start = 8.dp), fontSize = 15.sp, color = Theme.colors.secondary) }
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(chat.preview.ifEmpty { "Напишите первым" }, Modifier.weight(1f), color = Theme.colors.secondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                if (chat.unread > 0) Text("${chat.unread}", Modifier.padding(start = 8.dp).background(Theme.colors.accent, CircleShape).padding(horizontal = 9.dp, vertical = 2.dp),
-                    color = Theme.colors.onAccent, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+private fun MenuItem(icon: ImageVector, title: String, color: Color = Theme.colors.text, onClick: () -> Unit) =
+    DropdownMenuItem({ Text(title, color = color) }, onClick, leadingIcon = { Icon(icon, null, Modifier.size(22.dp), tint = if (color == Danger) Danger else Theme.colors.secondary) })
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun NewChat(model: AppModel, onClose: () -> Unit) = ModalBottomSheet(onClose, containerColor = Theme.colors.canvas, shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)) {
+    LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(start = 8.dp, end = 8.dp, bottom = 24.dp)) {
+        item { Title("Кому написать", Modifier.padding(start = 12.dp, bottom = 8.dp)) }
+        items(model.contacts.sortedWith(ByName), { it.userId }) { member ->
+            Row(Modifier.fillMaxWidth().clip(CardShape).clickable { onClose(); model.openChat(member) }.padding(horizontal = 12.dp, vertical = 8.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+                Avatar(member.displayName, member.userId, 42.dp)
+                Name(member.displayName)
             }
         }
     }
@@ -100,9 +168,9 @@ private fun ChatRow(model: AppModel, chat: ChatSummary) {
 
 @Composable
 fun ChatScreen(model: AppModel, activity: MainActivity, roomId: String) {
-    val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
     val density = LocalDensity.current
+    val still = LocalStill.current
     var timeline by remember { mutableStateOf<ChatTimeline?>(null) }
     var changed by remember { mutableStateOf(listOf<String>()) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -145,16 +213,22 @@ fun ChatScreen(model: AppModel, activity: MainActivity, roomId: String) {
 
     val glass = rememberLayerBackdrop()
     Box(Modifier.fillMaxSize()) {
-        Backdrop(Modifier.layerBackdrop(glass)) {
+        Box(Modifier.fillMaxSize().layerBackdrop(glass).chatWall(model.look.pattern), Alignment.TopCenter) {
             val list = rememberLazyListState()
             val lines = messages.asReversed() // снизу вверх: новые сообщения всегда у поля ввода
-            LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp), list, PaddingValues(top = topHeight + 8.dp, bottom = bottomHeight + 8.dp), reverseLayout = true) {
+            LazyColumn(Modifier.widthIn(max = 824.dp).fillMaxSize(), list, PaddingValues(12.dp, topHeight + 6.dp, 12.dp, bottomHeight + 4.dp), reverseLayout = true) {
                 itemsIndexed(lines, { _, m -> m.id }) { i, message ->
-                    Column {
-                        if (i == lines.lastIndex || !sameDay(message.date, lines[i + 1].date)) {
-                            Text(day(message.date, long = true), Modifier.align(Alignment.CenterHorizontally).padding(vertical = 12.dp), fontSize = 15.sp, color = Theme.colors.secondary, fontWeight = FontWeight.Medium)
-                        }
-                        Bubble(model, message, showsSender = peer == null,
+                    val older = lines.getOrNull(i + 1)
+                    val newer = lines.getOrNull(i - 1)
+                    val startsDay = older == null || !sameDay(message.date, older.date)
+                    // Сообщения одного человека подряд стоят плотнее.
+                    val isFirst = startsDay || older.sender != message.sender
+                    val isLast = newer == null || newer.sender != message.sender || !sameDay(message.date, newer.date)
+                    Column(if (still) Modifier else Modifier.animateItem(fadeInSpec = tween(200), placementSpec = tween(200), fadeOutSpec = tween(150))) {
+                        if (startsDay) Text(dayMark(message.date), Modifier.align(Alignment.CenterHorizontally).padding(top = 14.dp, bottom = 2.dp).background(Theme.colors.panel.copy(alpha = .85f), RoundedCornerShape(12.dp)).padding(horizontal = 12.dp, vertical = 4.dp),
+                            fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium)
+                        Spacer(Modifier.height(if (isFirst) 10.dp else 3.dp))
+                        Bubble(model, message, showsSender = peer == null && isFirst, isLast = isLast,
                             onReact = { emoji -> message.eventId?.let { id -> act { it.react(id, emoji) } } },
                             onReply = { replyTo = message; editing = null },
                             onEdit = { editing = message; replyTo = null; draft = message.text },
@@ -168,114 +242,138 @@ fun ChatScreen(model: AppModel, activity: MainActivity, roomId: String) {
         }
 
         CompositionLocalProvider(LocalGlass provides glass) {
-            Row(
-                Modifier.align(Alignment.TopCenter).onSizeChanged { topHeight = with(density) { it.height.toDp() } }.statusBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp),
-                Arrangement.spacedBy(10.dp), Alignment.CenterVertically,
-            ) {
-                RoundButton(Icons.AutoMirrored.Filled.ArrowBack, "Назад", size = 56.dp) { model.openRoom = null }
-                Row(Modifier.weight(1f).height(56.dp).glass().padding(horizontal = 10.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+            Column(Modifier.align(Alignment.TopCenter).onSizeChanged { topHeight = with(density) { it.height.toDp() } }.glass(RoundedCornerShape(0.dp), outline = false)) {
+                Row(Modifier.fillMaxWidth().statusBarsPadding().height(60.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (LocalWide.current) Spacer(Modifier.width(8.dp)) else IconAction(Glyphs.Back, "Назад", tint = Theme.colors.text) { model.openRoom = null }
                     val title = summary?.let(model::title) ?: "Чат"
-                    Avatar(title, peer?.userId ?: roomId, 40.dp)
-                    Text(title, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Row(Modifier.weight(1f).clip(CardShape).clickable(peer != null, "Открыть профиль") { peer?.let { model.pages += Page.Profile(it.userId) } }.padding(vertical = 4.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+                        Avatar(title, peer?.userId ?: roomId, 42.dp)
+                        Column {
+                            Name(title)
+                            if (model.link != LinkState.Online) Small(if (model.link == LinkState.Offline) "нет сети" else "соединяемся…")
+                        }
+                    }
+                    if (peer != null) IconAction(Glyphs.Phone, "Позвонить") { activity.call(peer) }
                 }
-                if (peer != null) RoundButton(Glyphs.Phone, "Позвонить", size = 56.dp, tint = Theme.colors.accent, foreground = Theme.colors.onAccent) { activity.call(peer) }
+                HorizontalDivider(color = Theme.colors.line)
             }
 
             Column(
-                Modifier.align(Alignment.BottomCenter).onSizeChanged { bottomHeight = with(density) { it.height.toDp() } }.navigationBarsPadding().imePadding().padding(horizontal = 12.dp, vertical = 8.dp),
+                Modifier.align(Alignment.BottomCenter).widthIn(max = 836.dp).onSizeChanged { bottomHeight = with(density) { it.height.toDp() } }.navigationBarsPadding().imePadding().padding(horizontal = 10.dp, vertical = 8.dp),
                 Arrangement.spacedBy(8.dp),
             ) {
                 changed.firstOrNull()?.let { user ->
-                    Column(Modifier.fillMaxWidth().background(Theme.colors.surface, CardShape).padding(16.dp), Arrangement.spacedBy(10.dp)) {
-                        Text("Ключ безопасности изменился: ${model.name(user)}", fontWeight = FontWeight.Bold)
+                    Column(Modifier.fillMaxWidth().background(Theme.colors.panel, PanelShape).padding(16.dp), Arrangement.spacedBy(10.dp)) {
+                        Text("Ключ безопасности изменился: ${model.name(user)}", fontWeight = FontWeight.SemiBold)
                         Secondary("Отправка остановлена. Позвоните этому человеку обычным звонком и спросите, менял ли он телефон.")
                         BigButton("Да, это точно он", quiet = true) { model.act { for (u in changed) it.matrix.acceptIdentity(u); changed = emptyList() } }
                     }
                 }
-                (editing ?: replyTo)?.let { context ->
-                    Row(Modifier.fillMaxWidth().glass(RoundedCornerShape(22.dp)).padding(start = 18.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
-                            Text(if (editing != null) "Изменить сообщение" else "Ответ: " + model.name(context.sender), fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Theme.colors.accent)
-                            Text(context.text, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Column(Modifier.fillMaxWidth().glass(PanelShape)) {
+                    (editing ?: replyTo)?.let { context ->
+                        Row(Modifier.fillMaxWidth().padding(start = 14.dp, top = 2.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+                            Icon(if (editing != null) Glyphs.Edit else Glyphs.Reply, null, Modifier.size(20.dp), tint = Theme.colors.link)
+                            Column(Modifier.weight(1f)) {
+                                Text(if (editing != null) "Изменить сообщение" else model.name(context.sender), fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold, color = Theme.colors.link)
+                                Text(context.text, color = Theme.colors.secondary, fontSize = 13.sp, lineHeight = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            IconAction(Glyphs.Close, "Отменить", glyph = 18.dp, tint = Theme.colors.secondary) { if (editing != null) draft = ""; editing = null; replyTo = null }
                         }
-                        IconButton({ if (editing != null) draft = ""; editing = null; replyTo = null }) { Icon(Icons.Filled.Close, "Отменить") }
                     }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Bottom) {
-                    val style = LocalTextStyle.current.copy(color = Theme.colors.text, fontSize = 19.sp)
-                    BasicTextField(draft, { draft = it }, Modifier.weight(1f).heightIn(min = 56.dp).glass(RoundedCornerShape(28.dp)).padding(horizontal = 20.dp, vertical = 15.dp), textStyle = style, maxLines = 6,
-                        cursorBrush = SolidColor(Theme.colors.accent), keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences),
-                        decorationBox = { field -> Box { if (draft.isEmpty()) Text("Сообщение", style = style, color = Theme.colors.secondary); field() } })
-                    RoundButton(if (editing == null) Glyphs.ArrowUp else Icons.Filled.Check, "Отправить", size = 56.dp, tint = Theme.colors.accent, foreground = Theme.colors.onAccent,
-                        enabled = draft.isNotBlank() && timeline != null, onClick = ::send)
+                    Row(Modifier.padding(4.dp), Arrangement.spacedBy(4.dp), Alignment.Bottom) {
+                        val style = LocalTextStyle.current.copy(color = Theme.colors.text, fontSize = maxOf(16, model.look.textSize).sp, lineHeight = 1.35.em)
+                        BasicTextField(draft, { draft = it }, Modifier.weight(1f).heightIn(min = 48.dp).padding(horizontal = 14.dp, vertical = 12.dp), textStyle = style, maxLines = 6,
+                            cursorBrush = SolidColor(Accent), keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences),
+                            decorationBox = { field -> Box { if (draft.isEmpty()) Text("Сообщение", style = style, color = Theme.colors.secondary); field() } })
+                        IconAction(if (editing == null) Glyphs.Send else Glyphs.Check, "Отправить", fill = Deep, tint = Color.White, enabled = draft.isNotBlank() && timeline != null, onClick = ::send)
+                    }
                 }
             }
         }
     }
     toDelete?.let { m -> Confirm("Удалить сообщение у всех?", null, "Удалить у всех", { toDelete = null }) { m.eventId?.let { id -> act { it.delete(id) } } } }
-    error?.let { AlertDialog({ error = null }, { TextButton({ error = null }) { Text("Понятно", fontSize = 17.sp) } }, text = { Text(it, fontSize = 18.sp) }) }
+    error?.let { Notice(it) { error = null } }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
-private fun Bubble(model: AppModel, message: ChatMessage, showsSender: Boolean, onReact: (String) -> Unit, onReply: () -> Unit, onEdit: () -> Unit, onDelete: () -> Unit) {
+private fun Bubble(model: AppModel, message: ChatMessage, showsSender: Boolean, isLast: Boolean, onReact: (String) -> Unit, onReply: () -> Unit, onEdit: () -> Unit, onDelete: () -> Unit) {
     val context = LocalContext.current
+    val p = Theme.colors
     var hasMenu by remember { mutableStateOf(false) }
-    val color = if (message.isOwn) Color.White else Theme.colors.text
+    val own = message.isOwn
     fun choose(action: () -> Unit): () -> Unit = { hasMenu = false; action() }
-    Column(Modifier.fillMaxWidth().padding(vertical = 3.dp).padding(start = if (message.isOwn) 48.dp else 0.dp, end = if (message.isOwn) 0.dp else 48.dp),
-        horizontalAlignment = if (message.isOwn) Alignment.End else Alignment.Start) {
+    Column(Modifier.fillMaxWidth().padding(start = if (own) 48.dp else 0.dp, end = if (own) 0.dp else 48.dp), Arrangement.spacedBy(4.dp), if (own) Alignment.End else Alignment.Start) {
         Box {
+            val shape = RoundedCornerShape(18.dp, 18.dp, if (own && isLast) 6.dp else 18.dp, if (!own && isLast) 6.dp else 18.dp)
             Column(
-                Modifier.clip(RoundedCornerShape(22.dp)).background(if (message.isOwn) Theme.colors.bubbleOwn else Theme.colors.bubbleOther)
+                Modifier.widthIn(max = 520.dp).shadow(.6.dp, shape).background(if (own) p.bubbleOwn else p.panel, shape).clip(shape)
                     .combinedClickable(onLongClickLabel = "Действия с сообщением", onLongClick = { hasMenu = message.eventId != null && message.isContent }, onClick = {})
-                    .padding(horizontal = 15.dp, vertical = 9.dp),
-                Arrangement.spacedBy(4.dp),
+                    .padding(start = 12.dp, end = 12.dp, top = 7.dp, bottom = 6.dp),
+                Arrangement.spacedBy(5.dp),
             ) {
-                if (showsSender && !message.isOwn) Text(model.name(message.sender), fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Theme.colors.accent)
+                if (showsSender && !own) Text(model.name(message.sender), fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold, color = personColor(message.sender))
                 message.quote?.let { q ->
-                    Row(Modifier.height(IntrinsicSize.Min), Arrangement.spacedBy(8.dp)) {
-                        Box(Modifier.width(3.dp).fillMaxHeight().background(color, CircleShape))
-                        Column {
-                            Text(model.name(q.sender), color = color, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                            Text(q.text, color = color, fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        }
+                    Column(Modifier.background(p.highlight, RoundedCornerShape(10.dp)).padding(horizontal = 10.dp, vertical = 5.dp)) {
+                        Text(model.name(q.sender), color = p.link, fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold)
+                        Text(q.text, fontSize = 13.sp, lineHeight = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
-                Text(message.text, color = if (message.isContent) color else color.copy(alpha = .75f), fontSize = 19.sp, lineHeight = 25.sp, fontStyle = if (message.isContent) null else FontStyle.Italic)
-                Row(Modifier.align(Alignment.End), Arrangement.spacedBy(5.dp), Alignment.CenterVertically) {
-                    val faint = color.copy(alpha = .8f)
-                    if (message.isEdited) Text("изменено", color = faint, fontSize = 13.sp)
-                    Text(time(message.date), color = faint, fontSize = 13.sp)
-                    if (message.isOwn) {
-                        val (icon, label) = when (message.status) {
-                            ChatMessage.Status.Sending -> Glyphs.Clock to "Отправляется"
-                            ChatMessage.Status.Sent -> Icons.Filled.Check to "Отправлено"
-                            ChatMessage.Status.Read -> Glyphs.Eye to "Прочитано"
-                            is ChatMessage.Status.Failed -> Icons.Filled.Warning to "Не отправлено"
-                        }
-                        Icon(icon, label, Modifier.size(15.dp), tint = faint)
-                    }
+                Words(message, model.look.textSize)
+                if (message.reactions.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    for (r in message.reactions) Text(if (r.count > 1) "${r.emoji} ${r.count}" else r.emoji,
+                        Modifier.clip(CircleShape).background(if (r.isMine) Deep else p.highlight).clickable { onReact(r.emoji) }.padding(horizontal = 10.dp, vertical = 4.dp),
+                        color = if (r.isMine) Color.White else p.text, fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium)
                 }
             }
-            DropdownMenu(hasMenu, { hasMenu = false }) {
+            DropdownMenu(hasMenu, { hasMenu = false }, shape = RoundedCornerShape(18.dp)) {
                 Row(Modifier.padding(horizontal = 8.dp)) {
-                    for (emoji in listOf("❤️", "👍", "😂", "😮")) TextButton(choose { onReact(emoji) }) { Text(emoji, fontSize = 26.sp) }
+                    for (emoji in listOf("❤️", "👍", "😂", "😮")) Box(Modifier.size(52.dp).clip(CircleShape).clickable(onClick = choose { onReact(emoji) }), Alignment.Center) { Text(emoji, fontSize = 26.sp, lineHeight = 32.sp) }
                 }
-                DropdownMenuItem({ Text("Ответить", fontSize = 18.sp) }, choose(onReply))
-                DropdownMenuItem({ Text("Скопировать", fontSize = 18.sp) }, choose {
-                    context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Рядом", message.text))
-                })
-                if (message.isOwn) {
-                    DropdownMenuItem({ Text("Изменить", fontSize = 18.sp) }, choose(onEdit))
-                    DropdownMenuItem({ Text("Удалить у всех", fontSize = 18.sp, color = Theme.colors.callEnd) }, choose(onDelete))
+                MenuItem(Glyphs.Reply, "Ответить", onClick = choose(onReply))
+                MenuItem(Glyphs.Copy, "Скопировать", onClick = choose { context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Рядом", message.text)) })
+                if (own) {
+                    MenuItem(Glyphs.Edit, "Изменить", onClick = choose(onEdit))
+                    MenuItem(Glyphs.Trash, "Удалить у всех", Danger, choose(onDelete))
                 }
             }
         }
-        (message.status as? ChatMessage.Status.Failed)?.let { Text(it.reason, fontSize = 15.sp, color = Theme.colors.callEnd) }
-        if (message.reactions.isNotEmpty()) Row(Modifier.padding(top = 4.dp), Arrangement.spacedBy(6.dp)) {
-            for (r in message.reactions) Text(if (r.count > 1) "${r.emoji} ${r.count}" else r.emoji,
-                Modifier.clip(CircleShape).background(if (r.isMine) Theme.colors.accent.copy(alpha = .25f) else Theme.colors.bubbleOther).clickable { onReact(r.emoji) }.padding(horizontal = 10.dp, vertical = 4.dp))
+        (message.status as? ChatMessage.Status.Failed)?.let { Text(it.reason, fontSize = 13.sp, lineHeight = 18.sp, color = Danger) }
+    }
+}
+
+/**
+ * Время стоит в последней строке справа, а если не помещается, на своей строке.
+ * Место под него держит невидимый хвост из тех же знаков и неразрывных пробелов.
+ */
+@Composable
+private fun Words(message: ChatMessage, size: Int) {
+    val p = Theme.colors
+    val faint = if (message.isOwn) p.bubbleOwnDim else p.secondary
+    val note = (if (message.isEdited) "изменено\u00a0" else "") + time(message.date)
+    val small = TextStyle(fontSize = 12.sp, lineHeight = 16.sp, fontFeatureSettings = "tnum")
+    Box {
+        Text(buildAnnotatedString {
+            append(message.text)
+            append("\u2003")
+            withStyle(small.toSpanStyle().copy(color = Color.Transparent)) { append(note + if (message.isOwn) "\u00a0".repeat(7) else "") }
+        }, Modifier.clearAndSetSemantics { text = AnnotatedString(message.text) }, color = if (message.isContent) p.text else faint, fontSize = size.sp, lineHeight = 1.35.em, fontStyle = if (message.isContent) null else FontStyle.Italic)
+        Row(Modifier.align(Alignment.BottomEnd), Arrangement.spacedBy(3.dp), Alignment.CenterVertically) {
+            Text(note, color = faint, style = LocalTextStyle.current.merge(small), maxLines = 1, softWrap = false)
+            if (message.isOwn) {
+                val (icon, label) = when (message.status) {
+                    ChatMessage.Status.Sending -> Glyphs.Clock to "Отправляется"
+                    ChatMessage.Status.Sent -> Glyphs.Check to "Отправлено"
+                    ChatMessage.Status.Read -> Glyphs.Checks to "Прочитано"
+                    is ChatMessage.Status.Failed -> Glyphs.Warning to "Не отправлено"
+                }
+                Icon(icon, label, Modifier.size(16.dp), tint = if (message.status is ChatMessage.Status.Failed) Danger else if (message.status == ChatMessage.Status.Sending) faint else p.tick)
+            }
         }
     }
 }
+
+/** Пузырь для экрана «Оформление». */
+@Composable
+fun SampleBubble(model: AppModel, text: String, isOwn: Boolean, at: Long) =
+    Bubble(model, ChatMessage(text, null, "", isOwn, text, at, isEdited = false, isContent = true, quote = null, reactions = emptyList(), status = ChatMessage.Status.Read), showsSender = false, isLast = true, {}, {}, {}, {})

@@ -20,7 +20,7 @@ import app.ryadom.core.NewMessages
 /** Все уведомления приложения. Текст расшифрован на этом же телефоне и никуда не отправляется. */
 class Notices(private val context: Context) {
     private val manager = NotificationManagerCompat.from(context)
-    private val accent = 0xFF0B6E5D.toInt()
+    private val accent = 0xFF2481CC.toInt()
 
     init {
         val system = context.getSystemService(NotificationManager::class.java)

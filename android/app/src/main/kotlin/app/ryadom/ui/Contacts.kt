@@ -5,15 +5,13 @@ import android.graphics.Bitmap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -33,7 +31,8 @@ import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
 import app.ryadom.AppModel
 import app.ryadom.MainActivity
-import app.ryadom.SettingsPage
+import app.ryadom.Page
+import app.ryadom.core.Birthday
 import app.ryadom.core.Member
 import app.ryadom.core.NewInvite
 import app.ryadom.core.PendingClaim
@@ -43,53 +42,58 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-/** Главный экран для старших: крупный портрет, имя и две большие кнопки. */
 @Composable
 fun ContactsScreen(model: AppModel, activity: MainActivity, space: PaddingValues) {
     var isInviting by remember { mutableStateOf(false) }
+    var search by remember { mutableStateOf("") }
     val isAdmin = model.me?.isAdmin == true
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = space, verticalArrangement = Arrangement.spacedBy(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        item { Header("Контакты", model) }
-        item { SetupCard(model) }
-        items(model.pendingClaims, { it.id }) { ClaimCard(model, it) }
-        items(model.contacts, { it.userId }) { MemberCard(model, activity, it) }
-        if (model.contacts.isEmpty() && model.pendingClaims.isEmpty()) item {
-            Text(if (isAdmin) "Пока здесь только вы. Пригласите первого человека." else "Пока здесь только вы. Администратор скоро пригласит остальных.", Modifier.padding(vertical = 24.dp))
+    val people = model.contacts.filter { it.displayName.contains(search.trim(), ignoreCase = true) }.sortedWith(ByName)
+    val letters = people.groupBy { m -> m.displayName.firstOrNull()?.takeIf(Char::isLetter)?.uppercase() ?: "#" }
+    val soon = model.contacts.mapNotNull { m -> m.birthday?.let { m to it.daysLeft() } }.filter { it.second <= 30 }.sortedBy { it.second }
+    fun open(member: Member) { model.pages.clear(); model.pages += Page.Profile(member.userId) }
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = space) {
+        item { Header("Контакты", model) { if (isAdmin) IconAction(Glyphs.Plus, "Пригласить") { isInviting = true } } }
+        if (model.contacts.isNotEmpty()) item { SearchField(search, { search = it }, "Найти контакт", Modifier.padding(horizontal = 8.dp).padding(bottom = 8.dp)) }
+        if (search.isBlank()) {
+            item { SetupCard(model) }
+            items(model.pendingClaims, { it.id }) { ClaimCard(model, it) }
+            if (isAdmin) item { InfoRow(Glyphs.Qr, "Пригласить человека", "Личная ссылка или QR-код") { isInviting = true } }
+            if (soon.isNotEmpty()) {
+                item { SectionTitle("Скоро день рождения") }
+                items(soon, { "soon " + it.first.userId }) { (member, days) -> ContactRow(member, Birthday.left(days), { open(member) }) }
+            }
         }
-        if (isAdmin) item { BigButton("Пригласить человека", Modifier.widthIn(max = 560.dp)) { isInviting = true } }
+        letters.forEach { (letter, group) ->
+            item(letter) { SectionTitle(letter) }
+            items(group, { it.userId }) { member -> ContactRow(member, null, { open(member) }) { activity.call(member) } }
+        }
+        if (model.contacts.isEmpty() && model.pendingClaims.isEmpty()) item { Empty(Glyphs.People, "Пока здесь только вы", if (isAdmin) "Пригласите первого человека." else "Администратор скоро пригласит остальных.") }
+        else if (people.isEmpty() && search.isNotBlank()) item { Empty(Glyphs.Search, "Ничего не нашлось", null) }
     }
     if (isInviting) InviteDialog(model, null) { isInviting = false }
     if (isAdmin) LaunchedEffect(Unit) { while (true) { delay(8000); if (model.isOnScreen) model.refresh() } } // новые заявки появляются сами
 }
 
-/** Пока телефон может пропустить звонок, об этом надо сказать прямо на главном экране. */
 @Composable
-private fun SetupCard(model: AppModel) {
-    val context = LocalContext.current
-    val problems = remember(model.permissionsChanged) { healthChecks(context, model).filter { !it.isOk && it.fix != null } }
-    if (problems.isEmpty()) return
-    Column(Modifier.widthIn(max = 560.dp).fillMaxWidth().card().padding(18.dp), Arrangement.spacedBy(12.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Icon(Icons.Filled.Notifications, null, tint = Theme.colors.warning)
-            Text("Телефон может пропустить звонок", fontWeight = FontWeight.Bold, fontSize = 20.sp)
+private fun ContactRow(member: Member, note: String?, onOpen: () -> Unit, onCall: (() -> Unit)? = null) = Row(verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.weight(1f).clip(CardShape).clickable(onClick = onOpen).padding(horizontal = 12.dp, vertical = 8.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+        Avatar(member.displayName, member.userId, 42.dp)
+        Column(Modifier.weight(1f)) {
+            Name(member.displayName)
+            member.birthday?.let { Small(it.shown) }
         }
-        Secondary("Осталось настроить: " + problems.joinToString(", ") { it.title.replaceFirstChar(Char::lowercase) } + ".")
-        BigButton("Настроить", quiet = true) { model.settingsPath.clear(); model.settingsPath += SettingsPage.Notifications; model.tab = AppModel.Tab.Settings }
+        if (note != null) Small(note)
     }
+    if (onCall != null) IconAction(Glyphs.Phone, "Позвонить: ${member.displayName}", glyph = 22.dp, onClick = onCall)
 }
 
+/** Пока телефон может пропустить звонок, об этом надо сказать прямо на главном экране. */
 @Composable
-private fun MemberCard(model: AppModel, activity: MainActivity, member: Member) {
-    Column(Modifier.widthIn(max = 560.dp).fillMaxWidth().card().padding(18.dp), Arrangement.spacedBy(18.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-            Avatar(member.displayName, member.userId, 92.dp)
-            Column {
-                Text(member.displayName, fontSize = 27.sp, lineHeight = 32.sp, fontWeight = FontWeight.SemiBold, maxLines = 2)
-                member.birthday?.let { Secondary("День рождения: ${it.shown}") }
-            }
-        }
-        BigButton("Позвонить", icon = Glyphs.Phone) { activity.call(member) }
-        BigButton("Написать", icon = Glyphs.Chat, quiet = true) { model.openChat(member) }
+fun SetupCard(model: AppModel) {
+    val context = LocalContext.current
+    val hasProblems = remember(model.permissionsChanged) { healthChecks(context, model).any { !it.isOk && it.fix != null } }
+    if (hasProblems) Box(Modifier.padding(horizontal = 8.dp, vertical = 4.dp).card()) {
+        InfoRow(Glyphs.Warning, "Телефон может пропустить звонок", "Нажмите, чтобы настроить", tint = Theme.colors.warning) { model.pages.clear(); model.pages += Page.Notifications }
     }
 }
 
@@ -97,17 +101,19 @@ private fun MemberCard(model: AppModel, activity: MainActivity, member: Member) 
 private fun ClaimCard(model: AppModel, claim: PendingClaim) {
     var isBusy by remember { mutableStateOf(false) }
     fun decide(approve: Boolean) { isBusy = true; model.decide(claim, approve).invokeOnCompletion { isBusy = false } }
-    Column(Modifier.widthIn(max = 560.dp).fillMaxWidth().card().border(2.dp, Theme.colors.accent, CardShape).padding(18.dp), Arrangement.spacedBy(14.dp)) {
-        Text(if (claim.newDevice) "${claim.displayName} входит с нового телефона" else "${claim.displayName} просит разрешения войти", fontSize = 23.sp, lineHeight = 28.sp, fontWeight = FontWeight.Bold)
+    Column(Modifier.padding(horizontal = 8.dp, vertical = 6.dp).fillMaxWidth().card().border(1.5.dp, Accent, CardShape).padding(16.dp), Arrangement.spacedBy(12.dp)) {
+        Text(if (claim.newDevice) "${claim.displayName} входит с нового телефона" else "${claim.displayName} просит разрешения войти", fontSize = 18.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold)
         Text("Позвоните этому человеку. На его экране должны быть те же цифры:")
-        Text(claim.pairingCode, Modifier.fillMaxWidth(), style = BigCode)
-        Secondary("${claim.deviceModel}, ${time(claim.createdAt * 1000)}, адрес ${claim.ip}")
-        BigButton("Впустить", enabled = !isBusy) { decide(true) }
-        BigButton("Отклонить", quiet = true, enabled = !isBusy) { decide(false) }
+        Text(claim.pairingCode, Modifier.fillMaxWidth(), style = bigCode())
+        Small("${claim.deviceModel}, ${time(claim.createdAt * 1000)}, адрес ${claim.ip}")
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            BigButton("Впустить", Modifier.weight(1f), enabled = !isBusy) { decide(true) }
+            BigButton("Отклонить", Modifier.weight(1f), quiet = true, enabled = !isBusy) { decide(false) }
+        }
     }
 }
 
-/** `member` заполнен, если приглашается новый телефон того, кто уже в семье. */
+/** `member` заполнен, если приглашается новый телефон того, кто уже есть в контактах. */
 @Composable
 fun InviteDialog(model: AppModel, member: Member?, onClose: () -> Unit) {
     var name by remember { mutableStateOf("") }
@@ -118,7 +124,7 @@ fun InviteDialog(model: AppModel, member: Member?, onClose: () -> Unit) {
     // Код показывается один раз, поэтому случайное касание мимо окна его не закрывает.
     Dialog({ if (invite == null) onClose() }, DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false, decorFitsSystemWindows = false)) {
         val view = LocalView.current
-        val isDark = isSystemInDarkTheme()
+        val isDark = Theme.colors.isDark
         SideEffect {
             (view.parent as? DialogWindowProvider)?.window?.let { WindowCompat.getInsetsController(it, view).apply { isAppearanceLightStatusBars = !isDark; isAppearanceLightNavigationBars = !isDark } }
         }
@@ -155,15 +161,15 @@ fun InviteDialog(model: AppModel, member: Member?, onClose: () -> Unit) {
 private fun Ready(invite: NewInvite) {
     val context = LocalContext.current
     val qr = remember(invite.link) { qr(invite.link) }
-    Text("1. Отправьте ссылку", fontSize = 23.sp, fontWeight = FontWeight.Bold)
+    Text("1. Отправьте ссылку", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
     Box(Modifier.fillMaxWidth(), Alignment.Center) {
         Image(qr.asImageBitmap(), "QR-код приглашения", Modifier.size(230.dp).clip(RoundedCornerShape(20.dp)).background(Color.White).padding(6.dp), filterQuality = FilterQuality.None)
     }
     BigButton("Отправить ссылку") {
         context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, invite.link), "Кому отправить"))
     }
-    Text("2. Код назовите голосом", fontSize = 23.sp, fontWeight = FontWeight.Bold)
-    Text(invite.code, Modifier.fillMaxWidth(), style = BigCode)
+    Text("2. Код назовите голосом", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+    Text(invite.code, Modifier.fillMaxWidth(), style = bigCode())
     Secondary("Не пишите код рядом со ссылкой: по отдельности они бесполезны для посторонних. Приглашение сработает один раз и действует 48 часов. Потом вы увидите заявку и решите, впустить ли человека.")
 }
 

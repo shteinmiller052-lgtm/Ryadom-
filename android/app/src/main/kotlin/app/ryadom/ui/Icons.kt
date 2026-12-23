@@ -2,27 +2,51 @@ package app.ryadom.ui
 
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.addPathNodes
 import androidx.compose.ui.unit.dp
 
-/** Значки Material (Apache 2.0), которых нет в основном наборе. Полный набор утяжелил бы приложение на десятки мегабайт. */
+/** Свои контурные значки, одной толщины во всём приложении. */
 object Glyphs {
-    private fun icon(name: String, path: String, rotate: Float = 0f) = ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f).apply {
-        addGroup(rotate = rotate, pivotX = 12f, pivotY = 12f)
-        addPath(addPathNodes(path), fill = SolidColor(Color.Black))
-        clearGroup()
-    }.build()
+    private fun icon(name: String, path: String) = ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f)
+        .addPath(addPathNodes(path), stroke = SolidColor(Color.Black), strokeLineWidth = 1.7f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round).build()
 
-    private const val PHONE = "M6.62,10.79c1.44,2.83 3.76,5.14 6.59,6.59l2.2,-2.2c0.27,-0.27 0.67,-0.36 1.02,-0.24 1.12,0.37 2.33,0.57 3.57,0.57 0.55,0 1,0.45 1,1V20c0,0.55 -0.45,1 -1,1 -9.39,0 -17,-7.61 -17,-17 0,-0.55 0.45,-1 1,-1h3.5c0.55,0 1,0.45 1,1 0,1.25 0.2,2.45 0.57,3.57 0.11,0.35 0.03,0.74 -0.25,1.02l-2.2,2.2z"
-    val Phone = icon("Phone", PHONE)
-    val HangUp = icon("HangUp", PHONE, 135f)
-    val Mic = icon("Mic", "M12,14c1.66,0 2.99,-1.34 2.99,-3L15,5c0,-1.66 -1.34,-3 -3,-3S9,3.34 9,5v6c0,1.66 1.34,3 3,3zM17.3,11c0,3 -2.54,5.1 -5.3,5.1S6.7,14 6.7,11L5,11c0,3.41 2.72,6.23 6,6.72L11,21h2v-3.28c3.28,-0.48 6,-3.3 6,-6.72h-1.7z")
-    val MicOff = icon("MicOff", "M19,11h-1.7c0,0.74 -0.16,1.43 -0.43,2.05l1.23,1.23c0.56,-0.98 0.9,-2.09 0.9,-3.28zM14.98,11.17c0,-0.06 0.02,-0.11 0.02,-0.17L15,5c0,-1.66 -1.34,-3 -3,-3S9,3.34 9,5v0.18l5.98,5.99zM4.27,3L3,4.27l6.01,6.01L9.01,11c0,1.66 1.33,3 2.99,3 0.22,0 0.44,-0.03 0.65,-0.08l1.66,1.66c-0.71,0.33 -1.5,0.52 -2.31,0.52 -2.76,0 -5.3,-2.1 -5.3,-5.1L5,11c0,3.41 2.72,6.23 6,6.72L11,21h2v-3.28c0.91,-0.13 1.77,-0.45 2.54,-0.9L19.73,21 21,19.73 4.27,3z")
-    val Speaker = icon("Speaker", "M3,9v6h4l5,5L12,4L7,9L3,9zM16.5,12c0,-1.77 -1.02,-3.29 -2.5,-4.03v8.05c1.48,-0.73 2.5,-2.25 2.5,-4.02zM14,3.23v2.06c2.89,0.86 5,3.54 5,6.71s-2.11,5.85 -5,6.71v2.06c4.01,-0.91 7,-4.49 7,-8.77s-2.99,-7.86 -7,-8.77z")
-    val Chat = icon("Chat", "M20,2L4,2c-1.1,0 -1.99,0.9 -1.99,2L2,22l4,-4h14c1.1,0 2,-0.9 2,-2L22,4c0,-1.1 -0.9,-2 -2,-2z")
-    val People = icon("People", "M16,11c1.66,0 2.99,-1.34 2.99,-3S17.66,5 16,5c-1.66,0 -3,1.34 -3,3s1.34,3 3,3zM8,11c1.66,0 2.99,-1.34 2.99,-3S9.66,5 8,5C6.34,5 5,6.34 5,8s1.34,3 3,3zM8,13c-2.33,0 -7,1.17 -7,3.5L1,19h14v-2.5c0,-2.33 -4.67,-3.5 -7,-3.5zM16,13c-0.29,0 -0.62,0.02 -0.97,0.05 1.16,0.84 1.97,1.97 1.97,3.45L17,19h6v-2.5c0,-2.33 -4.67,-3.5 -7,-3.5z")
-    val Eye = icon("Eye", "M12,4.5C7,4.5 2.73,7.61 1,12c1.73,4.39 6,7.5 11,7.5s9.27,-3.11 11,-7.5c-1.73,-4.39 -6,-7.5 -11,-7.5zM12,17c-2.76,0 -5,-2.24 -5,-5s2.24,-5 5,-5 5,2.24 5,5 -2.24,5 -5,5zM12,9c-1.66,0 -3,1.34 -3,3s1.34,3 3,3 3,-1.34 3,-3 -1.34,-3 -3,-3z")
-    val Clock = icon("Clock", "M11.99,2C6.47,2 2,6.48 2,12s4.47,10 9.99,10C17.52,22 22,17.52 22,12S17.52,2 11.99,2zM12,20c-4.42,0 -8,-3.58 -8,-8s3.58,-8 8,-8 8,3.58 8,8 -3.58,8 -8,8zM12.5,7L11,7v6l5.25,3.15 0.75,-1.23 -4.5,-2.67z")
-    val ArrowUp = icon("ArrowUp", "M4,12l1.41,1.41L11,7.83V20h2V7.83l5.58,5.59L20,12l-8,-8 -8,8z")
+    val Phone = icon("Phone", "M6 4h3l2 5-2 1.5a11 11 0 0 0 4.5 4.5L15 13l5 2v3a2 2 0 0 1-2 2A14 14 0 0 1 4 6a2 2 0 0 1 2-2z")
+    val Mic = icon("Mic", "M12 15a3 3 0 0 0 3-3V7a3 3 0 0 0-6 0v5a3 3 0 0 0 3 3zM6 12a6 6 0 0 0 12 0M12 18v3")
+    val Speaker = icon("Speaker", "M4 10v4h3l5 4V6L7 10zM16 9c1.5 2 1.5 4 0 6M18.5 6.5c3 3.5 3 7.5 0 11")
+    val Chat = icon("Chat", "M5 5h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-7l-5 4v-4H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z")
+    val People = icon("People", "M9 12a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM3 19c.5-3.5 3-4.5 6-4.5s5.5 1 6 4.5M16 5.5a3.2 3.2 0 0 1 0 6M18 14.8c1.8.6 2.8 2 3 4.2")
+    val Settings = icon("Settings", "M4 7h9M17 7h3M4 17h3M11 17h9M15 9a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM9 19a2 2 0 1 0 0-4 2 2 0 0 0 0 4z")
+    val Clock = icon("Clock", "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2")
+    val Send = icon("Send", "M12 19V5M6 11l6-6 6 6")
+    val Back = icon("Back", "M15 5l-7 7 7 7")
+    val Next = icon("Next", "M9 5l7 7-7 7")
+    val Close = icon("Close", "M6 6l12 12M18 6L6 18")
+    val Check = icon("Check", "M5 12.5l4.5 4.5L19 7")
+    val Checks = icon("Checks", "M2 12.5l4.5 4.5L15 8M11 16l1 1 9-9")
+    val Search = icon("Search", "M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4")
+    val Edit = icon("Edit", "M4 20l1-4L16 5l3 3L8 19zM14 7l3 3")
+    val Pin = icon("Pin", "M9 4h6l-1 6 3 3H7l3-3zM12 13v7")
+    val Bell = icon("Bell", "M6 16c1-2 1-4 1-7a5 5 0 0 1 10 0c0 3 0 5 1 7zM10 19a2 2 0 0 0 4 0")
+    val Reply = icon("Reply", "M9 7l-5 5 5 5M4 12h9c4 0 6 2 7 6")
+    val Copy = icon("Copy", "M9 8h10v12H9zM5 16V4h10")
+    val Trash = icon("Trash", "M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13")
+    val Plus = icon("Plus", "M12 5v14M5 12h14")
+    val Camera = icon("Camera", "M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1zM12 16a3 3 0 1 0 0-6 3 3 0 0 0 0 6z")
+    val Gift = icon("Gift", "M4 10h16v4H4zM6 14v6h12v-6M12 10v10M12 10c-5 0-5-5-2-5 2 0 2 3 2 5zM12 10c5 0 5-5 2-5-2 0-2 3-2 5z")
+    val Qr = icon("Qr", "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h2v2M20 14v6h-3M14 20v-1")
+    val Shield = icon("Shield", "M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6zM9 12l2 2 4-4")
+    val Key = icon("Key", "M8 19a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM11 12l8-8M16 7l3 3")
+    val Lock = icon("Lock", "M7 11h10a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1zM8.5 11V8a3.5 3.5 0 0 1 7 0v3")
+    val Device = icon("Device", "M8 3h8a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zM11 18h2")
+    val Brush = icon("Brush", "M12 21a9 9 0 1 1 9-9c0 3-2 4-4 4h-2c-2 0-2 2-1 3s0 2-2 2zM8 10v.01M12 7v.01M16 10v.01")
+    val Image = icon("Image", "M5 5h14a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zM4 16l5-5 4 4 2-2 5 5M15 9v.01")
+    val Outgoing = icon("Outgoing", "M7 17L17 7M9 7h8v8")
+    val Incoming = icon("Incoming", "M17 7L7 17M15 17H7V9")
+    val HangUp = icon("HangUp", "M3 15c0-2 .5-3 1.5-3.8C6.500 9.700 9 9 12 9s5.500.7 7.500 2.200c1 .8 1.500 1.800 1.500 3.800a1 1 0 0 1-1.200 1l-3.300-.7a1 1 0 0 1-.8-1v-1.800a11 11 0 0 0-7.400 0v1.800a1 1 0 0 1-.8 1L4.200 16A1 1 0 0 1 3 15z")
+    val MicOff = icon("MicOff", "M12 15a3 3 0 0 0 3-3V7a3 3 0 0 0-6 0v5a3 3 0 0 0 3 3zM6 12a6 6 0 0 0 12 0M12 18v3M4 4l16 16")
+    val Warning = icon("Warning", "M12 4l9 16H3zM12 10v4M12 17v.01")
+    val Exit = icon("Exit", "M10 4H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h5M15 8l4 4-4 4M19 12H9")
 }

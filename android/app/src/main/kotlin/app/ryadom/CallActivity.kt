@@ -28,7 +28,7 @@ class CallActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         setShowWhenLockedCompat()
         setContent {
-            RyadomTheme {
+            RyadomTheme(model, isNight = true) {
                 val call = model.calls.current
                 if (call != null) CallScreen(call, model.calls, onAnswer = ::answer)
                 LaunchedEffect(call == null) { if (call == null) finish() }

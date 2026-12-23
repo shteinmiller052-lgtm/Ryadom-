@@ -2,36 +2,43 @@ package app.ryadom.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.max
 import androidx.compose.ui.unit.sp
 import app.ryadom.AppModel
 import app.ryadom.AppModel.Stage
 import app.ryadom.AppModel.Tab
 import app.ryadom.MainActivity
+import app.ryadom.Page
 import app.ryadom.matrix.LinkState
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 
+/** Планшет или телефон на боку: слева список, справа чат. */
+val LocalWide = staticCompositionLocalOf { false }
+
 @Composable
-fun Root(model: AppModel, activity: MainActivity) = RyadomTheme {
+fun Root(model: AppModel, activity: MainActivity) = RyadomTheme(model) {
     if (model.isLocked && model.isSignedIn) {
         // Под замком переписка не рисуется совсем.
         Lock { activity.unlock { model.isLocked = false } }
@@ -45,12 +52,12 @@ fun Root(model: AppModel, activity: MainActivity) = RyadomTheme {
         }
         LaunchedEffect(model.stage) { if (model.stage == Stage.Main) activity.askForPermissions() }
     }
-    model.alert?.let { AlertDialog({ model.alert = null }, { TextButton({ model.alert = null }) { Text("Понятно", fontSize = 17.sp) } }, text = { Text(it, fontSize = 18.sp) }) }
+    model.alert?.let { Notice(it) { model.alert = null } }
 }
 
 @Composable
 private fun Lock(unlock: () -> Unit) = Backdrop {
-    Column(Modifier.align(Alignment.Center).padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(Modifier.align(Alignment.Center).widthIn(max = 420.dp).padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Wordmark(44)
         Spacer(Modifier.height(28.dp))
         BigButton("Открыть", onClick = unlock)
@@ -58,68 +65,108 @@ private fun Lock(unlock: () -> Unit) = Backdrop {
     LaunchedEffect(Unit) { unlock() }
 }
 
-@Composable
-private fun Main(model: AppModel, activity: MainActivity) {
-    val room = model.openRoom
-    BackHandler(room != null || model.settingsPath.isNotEmpty() && model.tab == Tab.Settings || model.tab != Tab.Contacts) {
-        when {
-            room != null -> model.openRoom = null
-            model.tab == Tab.Settings && model.settingsPath.isNotEmpty() -> model.settingsPath.removeAt(model.settingsPath.lastIndex)
-            else -> model.tab = Tab.Contacts
-        }
-    }
-    if (room != null) return key(room) { ChatScreen(model, activity, room) }
+/** Что показано поверх вкладок: чат и страницы над ним. */
+private data class Layer(val depth: Int, val room: String?, val page: Page?)
 
-    val glass = rememberLayerBackdrop()
-    Box(Modifier.fillMaxSize()) {
-        Box(Modifier.fillMaxSize().layerBackdrop(glass)) {
-            Backdrop {
-                // Место под плавающей панелью, чтобы последний пункт списка не прятался за ней.
-                val insets = WindowInsets.systemBars.asPaddingValues()
-                val space = PaddingValues(start = 16.dp, end = 16.dp, top = insets.calculateTopPadding() + 12.dp, bottom = insets.calculateBottomPadding() + 108.dp)
-                when (model.tab) {
-                    Tab.Chats -> ChatsScreen(model, space)
-                    Tab.Calls -> CallsScreen(model, activity, space)
-                    Tab.Contacts -> ContactsScreen(model, activity, space)
-                    Tab.Settings -> SettingsScreen(model, activity, space)
+@Composable
+private fun Main(model: AppModel, activity: MainActivity) = BoxWithConstraints(Modifier.fillMaxSize().background(Theme.colors.canvas)) {
+    val full = maxWidth
+    val isWide = full >= 700.dp
+    BackHandler(model.pages.isNotEmpty() || model.openRoom != null || model.tab != Tab.Chats) {
+        if (model.pages.isNotEmpty()) model.pages.removeAt(model.pages.lastIndex) else if (model.openRoom != null) model.openRoom = null else model.tab = Tab.Chats
+    }
+    val page = model.pages.lastOrNull()
+    val layer = Layer(model.pages.size + if (model.openRoom != null) 1 else 0, model.openRoom.takeIf { page == null }, page)
+    CompositionLocalProvider(LocalWide provides isWide) {
+        if (isWide) Row {
+            Box(Modifier.width(max(292.dp, full * .3f)).fillMaxHeight()) { Tabs(model, activity) }
+            Box(Modifier.width(1.dp).fillMaxHeight().background(Theme.colors.line))
+            Box(Modifier.weight(1f).fillMaxHeight()) {
+                if (layer.depth > 0) Shown(model, activity, layer) else Box(Modifier.fillMaxSize().chatWall(model.look.pattern), Alignment.Center) {
+                    Text("Выберите, кому написать", Modifier.background(Theme.colors.panel, CardShape).padding(horizontal = 16.dp, vertical = 8.dp), color = Theme.colors.secondary)
                 }
             }
+        } else {
+            val still = LocalStill.current
+            AnimatedContent(layer, transitionSpec = {
+                val forward = targetState.depth >= initialState.depth
+                if (still) fadeIn(tween(0)) togetherWith fadeOut(tween(0))
+                else (slideInHorizontally(tween(220)) { if (forward) it else -it / 4 } + fadeIn(tween(160))) togetherWith (slideOutHorizontally(tween(220)) { if (forward) -it / 4 else it } + fadeOut(tween(200)))
+            }, label = "экран") { shown -> if (shown.depth == 0) Tabs(model, activity) else Shown(model, activity, shown) }
         }
-        CompositionLocalProvider(LocalGlass provides glass) { TabBar(model, Modifier.align(Alignment.BottomCenter)) }
     }
 }
 
 @Composable
-private fun TabBar(model: AppModel, modifier: Modifier) {
-    Row(modifier.navigationBarsPadding().padding(horizontal = 14.dp, vertical = 10.dp).widthIn(max = 560.dp).glass(RoundedCornerShape(34.dp)).padding(6.dp)) {
-        TabItem(model, Tab.Chats, "Чаты", Glyphs.Chat, model.unread)
-        TabItem(model, Tab.Calls, "Звонки", Glyphs.Phone, 0)
-        TabItem(model, Tab.Contacts, "Контакты", Glyphs.People, model.pendingClaims.size)
-        TabItem(model, Tab.Settings, "Настройки", Icons.Filled.Settings, 0)
+private fun Shown(model: AppModel, activity: MainActivity, layer: Layer) {
+    when (val page = layer.page) {
+        null -> layer.room?.let { room -> key(room) { ChatScreen(model, activity, room) } }
+        is Page.Profile -> ProfileScreen(model, activity, page.user)
+        is Page.Safety -> SafetyScreen(model, page.user)
+        is Page.Devices -> key(page) { DevicesScreen(model, page.member) }
+        Page.MyProfile -> MyProfileScreen(model)
+        Page.Notifications -> NotificationCheck(model, activity)
+        Page.Appearance -> AppearanceScreen(model)
+        Page.Recovery -> RecoveryKeyScreen(model)
+    }
+}
+
+@Composable
+private fun Tabs(model: AppModel, activity: MainActivity) {
+    val glass = rememberLayerBackdrop()
+    Box(Modifier.fillMaxSize()) {
+        Backdrop(Modifier.layerBackdrop(glass)) {
+            // Место под плавающей панелью, чтобы последний пункт списка не прятался за ней.
+            val insets = WindowInsets.systemBars.asPaddingValues()
+            val space = PaddingValues(start = 8.dp, end = 8.dp, top = insets.calculateTopPadding() + 4.dp, bottom = insets.calculateBottomPadding() + 100.dp)
+            when (model.tab) {
+                Tab.Chats -> ChatsScreen(model, space)
+                Tab.Calls -> CallsScreen(model, activity, space)
+                Tab.Contacts -> ContactsScreen(model, activity, space)
+                Tab.Settings -> SettingsScreen(model, activity, space)
+            }
+        }
+        CompositionLocalProvider(LocalGlass provides glass) {
+            Row(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(horizontal = 12.dp, vertical = 10.dp).widthIn(max = 560.dp).glass(PanelShape).padding(5.dp)) {
+                TabItem(model, Tab.Chats, "Чаты", Glyphs.Chat, model.unread)
+                TabItem(model, Tab.Contacts, "Контакты", Glyphs.People, model.pendingClaims.size)
+                TabItem(model, Tab.Calls, "Звонки", Glyphs.Phone, 0)
+                TabItem(model, Tab.Settings, "Настройки", Glyphs.Settings, 0)
+            }
+        }
     }
 }
 
 @Composable
 private fun RowScope.TabItem(model: AppModel, tab: Tab, title: String, icon: ImageVector, badge: Int) {
     val isSelected = model.tab == tab
-    val color = if (isSelected) Theme.colors.accent else Theme.colors.text
+    val color = if (isSelected) Theme.colors.link else Theme.colors.secondary
     Column(
-        Modifier.weight(1f).clip(RoundedCornerShape(28.dp)).clickable(role = Role.Tab) { model.tab = tab }.semantics { selected = isSelected }.heightIn(min = 60.dp).padding(vertical = 8.dp),
+        Modifier.weight(1f).clip(CardShape).background(if (isSelected) Theme.colors.highlight else Color.Transparent).clickable(role = Role.Tab) { model.tab = tab }
+            .semantics { selected = isSelected }.heightIn(min = 54.dp).padding(vertical = 6.dp),
         Arrangement.Center, Alignment.CenterHorizontally,
     ) {
-        BadgedBox({ if (badge > 0) Badge { Text(if (badge > 99) "99+" else "$badge") } }) { Icon(icon, null, Modifier.size(27.dp), tint = color) }
-        Text(title, color = color, fontSize = 13.sp, maxLines = 1, fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium)
+        BadgedBox({ if (badge > 0) Badge(containerColor = Deep, contentColor = Color.White) { Text(if (badge > 99) "99+" else "$badge", fontSize = 11.sp) } }) { Icon(icon, null, Modifier.size(24.dp), tint = color) }
+        Text(title, color = color, fontSize = 12.sp, lineHeight = 16.sp, maxLines = 1, softWrap = false, fontWeight = FontWeight.Medium)
     }
 }
 
 /** Заголовок вкладки и честное состояние связи. */
 @Composable
-fun Header(title: String, model: AppModel, extra: @Composable RowScope.() -> Unit = {}) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Title(title)
-            if (model.link == LinkState.Offline) Secondary("Нет связи с сервером") else if (model.link == LinkState.Connecting) Secondary("Соединяемся…")
-        }
+fun Header(title: String, model: AppModel, extra: @Composable RowScope.() -> Unit = {}) =
+    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Title(title, Modifier.weight(1f))
+        if (model.link != LinkState.Online) Small(if (model.link == LinkState.Offline) "Нет сети" else "Соединяемся…")
         extra()
     }
+
+/** Страница поверх вкладок: стрелка назад, заголовок и содержимое на всю высоту. */
+@Composable
+fun PageFrame(model: AppModel, title: String, content: @Composable BoxScope.() -> Unit) = Column(Modifier.fillMaxSize().background(Theme.colors.canvas)) {
+    Row(Modifier.fillMaxWidth().statusBarsPadding().height(56.dp).padding(horizontal = 4.dp), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
+        IconAction(Glyphs.Back, "Назад", tint = Theme.colors.text) { model.pages.removeLastOrNull() }
+        Text(title, Modifier.weight(1f), fontSize = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+    }
+    HorizontalDivider(color = Theme.colors.line)
+    Box(Modifier.weight(1f).fillMaxWidth(), Alignment.TopCenter, content = content)
 }

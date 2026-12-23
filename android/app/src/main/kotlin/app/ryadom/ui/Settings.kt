@@ -11,22 +11,23 @@ import android.os.Build
 import android.os.PersistableBundle
 import android.os.PowerManager
 import android.provider.Settings
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Warning
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -35,83 +36,94 @@ import androidx.compose.ui.unit.sp
 import app.ryadom.AppModel
 import app.ryadom.MainActivity
 import app.ryadom.Notices
-import app.ryadom.SettingsPage
+import app.ryadom.Page
+import app.ryadom.Look
 import app.ryadom.Services
 import app.ryadom.core.FamilyDevice
 import app.ryadom.core.Member
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
 fun SettingsScreen(model: AppModel, activity: MainActivity, space: PaddingValues) {
-    when (val page = model.settingsPath.lastOrNull()) {
-        SettingsPage.Notifications -> NotificationCheck(model, activity, space)
-        SettingsPage.Recovery -> RecoveryKey(model, space)
-        is SettingsPage.Devices -> key(page) { Devices(model, page.member, space) }
-        null -> Overview(model, activity, space)
-    }
-}
-
-@Composable
-private fun Page(space: PaddingValues, content: LazyListScope.() -> Unit) =
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = space, verticalArrangement = Arrangement.spacedBy(16.dp), content = content)
-
-private fun LazyListScope.pageTitle(model: AppModel, title: String) = item {
-    Row(Modifier.padding(vertical = 8.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
-        RoundButton(Icons.AutoMirrored.Filled.ArrowBack, "Назад", size = 52.dp) { model.settingsPath.removeLastOrNull() }
-        Title(title, Modifier.weight(1f))
-    }
-}
-
-@Composable
-private fun Line(title: String, color: androidx.compose.ui.graphics.Color = Theme.colors.text, onClick: () -> Unit) =
-    Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).heightIn(min = 60.dp).padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(title, Modifier.weight(1f), fontSize = 19.sp, color = color)
-        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = Theme.colors.secondary)
-    }
-
-@Composable
-private fun Overview(model: AppModel, activity: MainActivity, space: PaddingValues) {
     var isLeaving by remember { mutableStateOf(false) }
-    Page(space) {
+    val context = LocalContext.current
+    fun open(page: Page) { model.pages.clear(); model.pages += page }
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = space) {
         item { Header("Настройки", model) }
         model.me?.let { me ->
             item {
-                Row(Modifier.fillMaxWidth().card().padding(18.dp), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
-                    Avatar(me.displayName, me.userId, 76.dp)
-                    Column {
-                        Text(me.displayName, fontSize = 24.sp, fontWeight = FontWeight.Bold)
-                        Secondary(if (me.isAdmin) "Администратор" else me.familyName)
-                    }
+                Row(Modifier.fillMaxWidth().clip(CardShape).clickable { open(Page.MyProfile) }.padding(horizontal = 12.dp, vertical = 10.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+                    Avatar(me.displayName, me.userId)
+                    Column { Name(me.displayName); Secondary("Фото и день рождения") }
                 }
             }
         }
+        item { InfoRow(Glyphs.Bell, "Уведомления") { open(Page.Notifications) } }
+        item { InfoRow(Glyphs.Brush, "Оформление", value = model.look.theme.title) { open(Page.Appearance) } }
+        item { InfoRow(Glyphs.Device, "Мои устройства") { open(Page.Devices(null)) } }
+        item { InfoRow(Glyphs.Key, "Ключ восстановления") { open(Page.Recovery) } }
         item {
-            Column(Modifier.card()) {
-                Line("Проверка уведомлений") { model.settingsPath += SettingsPage.Notifications }
-                Line("Мои устройства") { model.settingsPath += SettingsPage.Devices(null) }
-                Line("Ключ восстановления") { model.settingsPath += SettingsPage.Recovery }
-                Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Блокировка приложения", fontSize = 19.sp)
-                        Secondary("Лицо, отпечаток или код телефона")
-                    }
-                    Switch(model.lockEnabled, { on -> activity.unlock { model.lockEnabled = on } })
-                }
-            }
+            fun toggle() = activity.unlock { model.lockEnabled = !model.lockEnabled }
+            InfoRow(Glyphs.Lock, "Блокировка приложения", "Лицо, отпечаток или код телефона", trailing = {
+                Switch(model.lockEnabled, { toggle() }, colors = SwitchDefaults.colors(checkedTrackColor = Accent, uncheckedTrackColor = Theme.colors.field, uncheckedBorderColor = Theme.colors.secondary, uncheckedThumbColor = Theme.colors.secondary))
+            }) { toggle() }
         }
-        if (model.me?.isAdmin == true && model.contacts.isNotEmpty()) {
-            item { Text("Участники", fontWeight = FontWeight.Bold, fontSize = 21.sp) }
-            item { Column(Modifier.card()) { for (m in model.contacts) Line(m.displayName) { model.settingsPath += SettingsPage.Devices(m) } } }
-        }
-        item { BigButton("Выйти на этом телефоне", quiet = true) { isLeaving = true } }
-        item {
-            val context = LocalContext.current
-            Secondary("Рядом " + context.packageManager.getPackageInfo(context.packageName, 0).let { "${it.versionName} (${if (Build.VERSION.SDK_INT >= 28) it.longVersionCode else 0})" })
-        }
+        item { HorizontalDivider(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), color = Theme.colors.line) }
+        item { InfoRow(Glyphs.Exit, "Выйти на этом телефоне", tint = Danger) { isLeaving = true } }
+        item { Small("Рядом " + context.packageManager.getPackageInfo(context.packageName, 0).let { "${it.versionName} (${if (Build.VERSION.SDK_INT >= 28) it.longVersionCode else 0})" }, Modifier.padding(12.dp)) }
     }
     if (isLeaving) Confirm("Выйти?", "Переписка удалится с этого телефона. Чтобы вернуться, понадобятся новое приглашение и ключ восстановления.", "Выйти", { isLeaving = false }) { model.signOut() }
+}
+
+@Composable
+private fun Page(model: AppModel, title: String, content: LazyListScope.() -> Unit) = PageFrame(model, title) {
+    val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    LazyColumn(Modifier.column().fillMaxHeight(), contentPadding = PaddingValues(16.dp, 16.dp, 16.dp, bottom + 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
+}
+
+/** Выбор одного из нескольких: тема, список звонков. */
+@Composable
+fun <T> Choice(options: List<Pair<T, String>>, selected: T, modifier: Modifier = Modifier, onSelect: (T) -> Unit) =
+    Row(modifier.fillMaxWidth().background(Theme.colors.field, RoundedCornerShape(14.dp)).padding(3.dp)) {
+        for ((value, title) in options) {
+            val isOn = value == selected
+            Box(Modifier.weight(1f).clip(RoundedCornerShape(11.dp)).background(if (isOn) (if (Theme.colors.isDark) Theme.colors.highlight else Color.White) else Color.Transparent)
+                .selectable(isOn, role = Role.RadioButton) { onSelect(value) }.heightIn(min = 44.dp), Alignment.Center) {
+                Text(title, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = if (isOn) Theme.colors.link else Theme.colors.secondary, maxLines = 1)
+            }
+        }
+    }
+
+// Оформление
+
+@Composable
+fun AppearanceScreen(model: AppModel) = Page(model, "Оформление") {
+    val look = model.look
+    item { SectionTitle("Тема"); Choice(Look.Theme.entries.map { it to it.title }, look.theme) { look.theme = it } }
+    item {
+        SectionTitle("Размер текста в чате")
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            Text("А", fontSize = 14.sp)
+            Slider(look.textSize.toFloat(), { look.textSize = it.roundToInt() }, Modifier.weight(1f).semantics { contentDescription = "Размер текста" }, valueRange = 14f..24f, steps = 9,
+                colors = SliderDefaults.colors(thumbColor = Accent, activeTrackColor = Accent, inactiveTrackColor = Theme.colors.highlight, activeTickColor = Color.Transparent, inactiveTickColor = Color.Transparent))
+            Text("А", fontSize = 24.sp)
+        }
+    }
+    item {
+        val now = remember { System.currentTimeMillis() }
+        Column(Modifier.fillMaxWidth().clip(PanelShape).chatWall(look.pattern).padding(14.dp), Arrangement.spacedBy(6.dp)) {
+            SampleBubble(model, "Так будут выглядеть сообщения", false, now)
+            SampleBubble(model, "Отлично, всё видно", true, now)
+        }
+    }
+    item {
+        InfoRow(Glyphs.Image, "Рисунок на фоне чата", trailing = {
+            Switch(look.pattern, { look.pattern = it }, colors = SwitchDefaults.colors(checkedTrackColor = Accent, uncheckedTrackColor = Theme.colors.field, uncheckedBorderColor = Theme.colors.secondary, uncheckedThumbColor = Theme.colors.secondary))
+        }) { look.pattern = !look.pattern }
+    }
 }
 
 // Проверка уведомлений
@@ -144,7 +156,7 @@ fun healthChecks(context: Context, model: AppModel): List<HealthCheck> {
 private val Restless = listOf("xiaomi", "redmi", "poco", "huawei", "honor", "oppo", "realme", "vivo", "oneplus", "tecno", "infinix", "meizu")
 
 @Composable
-private fun NotificationCheck(model: AppModel, activity: MainActivity, space: PaddingValues) {
+fun NotificationCheck(model: AppModel, activity: MainActivity) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val checks = remember(model.permissionsChanged) { healthChecks(context, model) }
@@ -153,13 +165,12 @@ private fun NotificationCheck(model: AppModel, activity: MainActivity, space: Pa
     LaunchedEffect(model.permissionsChanged, model.link) {
         server = try { model.connect().gate.isHealthy(); HealthCheck("Связь с сервером", true, "Есть") } catch (e: CancellationException) { throw e } catch (e: Exception) { HealthCheck("Связь с сервером", false, e.message ?: "Нет") }
     }
-    Page(space) {
-        pageTitle(model, "Проверка уведомлений")
+    Page(model, "Уведомления") {
         items(checks + listOfNotNull(server)) { check ->
-            Column(Modifier.fillMaxWidth().card().padding(18.dp), Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.fillMaxWidth().card().padding(16.dp), Arrangement.spacedBy(12.dp)) {
                 Row(Modifier.semantics(mergeDescendants = true) {}, Arrangement.spacedBy(14.dp)) {
-                    Icon(if (check.isOk) Icons.Filled.CheckCircle else Icons.Filled.Warning, null, tint = if (check.isOk) Theme.colors.accent else Theme.colors.warning)
-                    Column { Text(check.title, fontWeight = FontWeight.Bold); Secondary(check.detail) }
+                    Icon(if (check.isOk) Glyphs.Check else Glyphs.Warning, null, tint = if (check.isOk) Accent else Theme.colors.warning)
+                    Column { Text(check.title, fontWeight = FontWeight.SemiBold); Secondary(check.detail) }
                 }
                 val fix = check.fix
                 if (!check.isOk && fix != null) BigButton("Исправить") {
@@ -168,8 +179,8 @@ private fun NotificationCheck(model: AppModel, activity: MainActivity, space: Pa
             }
         }
         if (Build.MANUFACTURER.lowercase() in Restless) item {
-            Column(Modifier.fillMaxWidth().card().padding(18.dp), Arrangement.spacedBy(12.dp)) {
-                Text("Автозапуск", fontWeight = FontWeight.Bold)
+            Column(Modifier.fillMaxWidth().card().padding(16.dp), Arrangement.spacedBy(12.dp)) {
+                Text("Автозапуск", fontWeight = FontWeight.SemiBold)
                 Secondary("Телефоны ${Build.MANUFACTURER} сами закрывают приложения. Откройте сведения о приложении и включите «Автозапуск», а в разделе батареи выберите «Нет ограничений». Проверить это за вас приложение не может.")
                 BigButton("Сведения о приложении", quiet = true) { activity.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + context.packageName))) }
             }
@@ -184,16 +195,15 @@ private fun NotificationCheck(model: AppModel, activity: MainActivity, space: Pa
 // Ключ восстановления
 
 @Composable
-private fun RecoveryKey(model: AppModel, space: PaddingValues) {
+fun RecoveryKeyScreen(model: AppModel) {
     val context = LocalContext.current
     var isBusy by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { model.loadRecoveryKey() }
     val value = model.recoveryKey
-    Page(space) {
-        pageTitle(model, "Ключ восстановления")
+    Page(model, "Ключ восстановления") {
         item { Text("Он нужен, чтобы открыть старую переписку на новом телефоне. Перепишите его на бумагу и храните дома. Сервер этого ключа не знает, и восстановить его не сможет никто.") }
         if (value != null) {
-            item { Text(value, Modifier.fillMaxWidth().card().padding(18.dp), fontFamily = FontFamily.Monospace, fontSize = 20.sp, lineHeight = 30.sp) }
+            item { Text(value, Modifier.fillMaxWidth().card().padding(16.dp), fontFamily = FontFamily.Monospace, fontSize = 18.sp, lineHeight = 28.sp) }
             item {
                 BigButton("Скопировать", quiet = true) {
                     val clip = ClipData.newPlainText("Рядом", value)
@@ -210,20 +220,19 @@ private fun RecoveryKey(model: AppModel, space: PaddingValues) {
 // Устройства
 
 @Composable
-private fun Devices(model: AppModel, member: Member?, space: PaddingValues) {
+fun DevicesScreen(model: AppModel, member: Member?) {
     var devices by remember { mutableStateOf<List<FamilyDevice>?>(null) }
     var target by remember { mutableStateOf<FamilyDevice?>(null) }
     var isRemoving by remember { mutableStateOf(false) }
     var isInviting by remember { mutableStateOf(false) }
     suspend fun load(s: Services) { devices = if (member != null) s.gate.devicesOf(member.userId) else s.gate.devices() }
     LaunchedEffect(Unit) { model.act { load(it) } }
-    Page(space) {
-        pageTitle(model, member?.displayName ?: "Мои устройства")
+    Page(model, member?.displayName ?: "Мои устройства") {
         if (devices == null) item { CircularProgressIndicator() }
         items(devices.orEmpty(), { it.deviceId }) { device ->
-            Column(Modifier.fillMaxWidth().card().padding(18.dp), Arrangement.spacedBy(10.dp)) {
-                Text(device.displayName ?: "Телефон", fontWeight = FontWeight.Bold)
-                device.lastSeen?.let { Secondary("Был в сети ${day(it)}, ${time(it)}") }
+            Column(Modifier.fillMaxWidth().card().padding(16.dp), Arrangement.spacedBy(10.dp)) {
+                Text(device.displayName ?: "Телефон", fontWeight = FontWeight.SemiBold)
+                device.lastSeen?.let { Secondary("Был в сети: ${brief(it)}") }
                 if (member == null && device.deviceId == model.me?.deviceId) Secondary("Этот телефон") else BigButton("Отключить", quiet = true) { target = device }
             }
         }
@@ -240,6 +249,6 @@ private fun Devices(model: AppModel, member: Member?, space: PaddingValues) {
         }
     }
     if (isRemoving && member != null) Confirm("Удалить ${member.displayName}?", "Человек потеряет доступ на всех телефонах. Отменить это нельзя, можно только пригласить заново.", "Удалить из контактов", { isRemoving = false }) {
-        model.act { it.gate.removeMember(member.userId); model.settingsPath.clear(); model.refresh() }
+        model.act { it.gate.removeMember(member.userId); model.pages.clear(); model.refresh() }
     }
 }

@@ -3,6 +3,11 @@ package app.ryadom
 import android.Manifest
 import android.app.NotificationManager
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.Shader
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -14,6 +19,7 @@ import androidx.test.uiautomator.UiObject2
 import androidx.test.uiautomator.Until
 import app.ryadom.core.*
 import app.ryadom.matrix.*
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.security.SecureRandom
 import java.util.UUID
@@ -73,6 +79,15 @@ class FamilyTest {
 
     private fun notifications() = app.getSystemService(NotificationManager::class.java).activeNotifications
         .map { "${it.notification.extras.getCharSequence("android.title")} ${it.notification.extras.getCharSequence("android.text")}" }
+
+    /** Настоящий JPEG без посторонних файлов в проекте. */
+    private fun portrait(): ByteArray = Bitmap.createBitmap(1200, 900, Bitmap.Config.ARGB_8888).run {
+        val canvas = Canvas(this)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { shader = LinearGradient(0f, 0f, 0f, 900f, 0xFFF7B267.toInt(), 0xFF3D5A98.toInt(), Shader.TileMode.CLAMP) }
+        canvas.drawPaint(paint)
+        canvas.drawCircle(600f, 380f, 150f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFFE8C9.toInt() })
+        ByteArrayOutputStream().also { compress(Bitmap.CompressFormat.JPEG, 90, it) }.toByteArray()
+    }
 
     private fun launch() {
         for (p in listOfNotNull(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS.takeIf { Build.VERSION.SDK_INT >= 33 }))
@@ -173,8 +188,23 @@ class FamilyTest {
         waitFor("заявка одобрена") { GateClient(server).claimStatus(claim.claimId, mama.key) == "approved" }
         runBlocking { mama.signIn(claim, server) }
         waitFor("телефон мамы подписан") { mama.matrix.isDeviceTrusted() }
-        text("День рождения")
-        shot("family")
+        text("12 мая")
+        shot("contacts")
+
+        // Профиль: фото мамы приходит с сервера, код безопасности одинаков на двух телефонах
+        runBlocking { mama.matrix.setPhoto(portrait()) }
+        text("12 мая").click()
+        text("Сквозное шифрование")
+        waitFor("фото контакта") { model.photos.ready(mama.matrix.userId, large = true) != null }
+        shot("profile")
+        tap("Сквозное шифрование")
+        val code = runBlocking { checkNotNull(mama.matrix.safetyCode(admin.matrix.userId)) }
+        for (part in code) text(part)
+        shot("safety")
+        label("Назад").click()
+        text("Сквозное шифрование")
+        label("Назад").click()
+        text("12 мая")
 
         // Сообщение при закрытом приложении
         val room = runBlocking { mama.matrix.directRoom(admin.matrix.userId) }
@@ -279,19 +309,53 @@ class FamilyTest {
         label("Назад").click()
         text("Сообщение во сне")
         shot("chats")
+        val row = text("Сообщение во сне")
+        row.longClick()
+        tap("Закрепить")
+        waitFor("чат закреплён") { model.chats.single().isFavourite }
         tap("Звонки")
-        text("пропущенный")
+        text("Пропущенный")
         shot("calls")
         assertEquals(3, model.calls.history.size)
         tap("Настройки")
-        text("Проверка уведомлений")
+        text("Оформление")
         shot("settings")
         tap("Ключ восстановления")
         text("Скопировать")
         label("Назад").click()
-        tap("Проверка уведомлений")
+        tap("Уведомления")
         text("Звук звонка")
         shot("health")
+        label("Назад").click()
+        text("Фото и день рождения").click()
+        text("Его увидят все контакты")
+        runBlocking { model.photos.setMine(Photos.decode(portrait(), 960), admin.matrix.userId) }
+        waitFor("новое фото видит мама") { mama.matrix.photoAddress(admin.matrix.userId) != null }
+        text("Убрать фото")
+        shot("my-profile")
+        label("Назад").click()
+        tap("Оформление")
+        tap("Тёмная")
+        text("Отлично, всё видно")
+        shot("appearance")
+        label("Назад").click()
+        tap("Чаты")
+        text("Сообщение во сне")
+        shot("dark-chats")
+        text("Сообщение во сне").click()
+        text("Всё хорошо, мама!")
+        shot("dark-chat")
+        label("Назад").click()
+
+        // Планшет: список и чат рядом
+        instrumentation.runOnMainSync { model.look.theme = Look.Theme.Light }
+        shell("wm size 1600x2560")
+        shell("wm density 280")
+        text("Сообщение во сне").click()
+        text("Всё хорошо, мама!")
+        shot("tablet")
+        shell("wm size reset")
+        shell("wm density reset")
         runBlocking { mama.matrix.close() }
     }
 
@@ -300,7 +364,6 @@ class FamilyTest {
         launch()
         text("Мама")
         shot("restart")
-        tap("Чаты")
         text("Сообщение во сне").click()
         text("Всё хорошо, мама!")
         shot("restart-chat")

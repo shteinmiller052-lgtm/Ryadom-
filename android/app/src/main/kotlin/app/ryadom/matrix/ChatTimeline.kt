@@ -178,5 +178,4 @@ class ChatTimeline internal constructor(private val room: Room, private val time
     suspend fun delete(eventId: String) = timeline.redactEvent(EventOrTransactionId.EventId(eventId), null)
     suspend fun react(eventId: String, emoji: String) { timeline.toggleReaction(EventOrTransactionId.EventId(eventId), emoji) }
     suspend fun markRead() { runCatching { timeline.markAsRead(ReceiptType.READ) } }
-    suspend fun setFavourite(on: Boolean) = room.setIsFavourite(on, null)
 }

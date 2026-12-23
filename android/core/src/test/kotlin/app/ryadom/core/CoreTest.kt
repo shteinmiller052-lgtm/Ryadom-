@@ -161,4 +161,17 @@ class CoreTest {
     }
 
     private companion object { const val EXPECTED_PAIRING = "381 208" }
+
+    /** Те же числа проверяются в тестах iPhone. */
+    @Test fun safetyCodeMatchesIPhone() {
+        val code = "90936 03124 58499 39340 90546 48280 79807 17760".split(" ")
+        assertEquals(code, SafetyCode.make("@a:x" to "AAA", "@b:x" to "BBB"))
+        assertEquals(code, SafetyCode.make("@b:x" to "BBB", "@a:x" to "AAA"))
+    }
+
+    @Test fun birthdayCountdown() {
+        val today = java.time.LocalDate.of(2026, 12, 23)
+        for ((date, left) in listOf((23 to 12) to 0, (24 to 12) to 1, (22 to 12) to 364, (1 to 1) to 9, (29 to 2) to 68)) assertEquals(left, Birthday(date.first, date.second).daysLeft(today), "$date")
+        assertEquals(listOf("сегодня", "завтра", "через 2 дня", "через 5 дней", "через 11 дней", "через 21 день", "через 112 дней"), listOf(0, 1, 2, 5, 11, 21, 112).map(Birthday::left))
+    }
 }

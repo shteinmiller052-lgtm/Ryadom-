@@ -3,6 +3,7 @@ package app.ryadom.matrix
 import app.ryadom.core.CallSignal
 import app.ryadom.core.ChatSummary
 import app.ryadom.core.Credentials
+import app.ryadom.core.SafetyCode
 import app.ryadom.core.SignalSender
 import java.io.File
 import java.util.Base64
@@ -33,6 +34,7 @@ import org.matrix.rustcomponents.sdk.CrossProcessLockConfig
 import org.matrix.rustcomponents.sdk.EnableRecoveryProgress
 import org.matrix.rustcomponents.sdk.EnableRecoveryProgressListener
 import org.matrix.rustcomponents.sdk.LatestEventValue
+import org.matrix.rustcomponents.sdk.MediaSource
 import org.matrix.rustcomponents.sdk.Membership
 import org.matrix.rustcomponents.sdk.RequestConfig
 import org.matrix.rustcomponents.sdk.Room
@@ -131,7 +133,7 @@ class MatrixSession private constructor(internal val client: Client, folder: Fil
                 .slidingSyncVersionBuilder(SlidingSyncVersionBuilder.UNSTABLE) // Synapse отдаёт MSC4186 по адресу с пометкой unstable
                 .sqliteStore(SqliteStoreBuilder(data.path, cache.path).key(Base64.getDecoder().decode(storeKey)))
                 .crossProcessLockConfig(CrossProcessLockConfig.SingleProcess)
-                .requestConfig(RequestConfig(retryLimit = 3u, timeout = 30000u, maxConcurrentRequests = null, maxRetryTime = null))
+                .requestConfig(RequestConfig(retryLimit = 6u, timeout = 30000u, maxConcurrentRequests = null, maxRetryTime = null))
                 .dmRoomDefinition(DmRoomDefinition.TWO_MEMBERS)
                 // Ключи получают только устройства, подписанные владельцем. Подставленное
                 // сервером устройство не сможет ни прочитать сообщение, ни подделать его.
@@ -199,6 +201,15 @@ class MatrixSession private constructor(internal val client: Client, folder: Fil
     }
 
     suspend fun acceptIdentity(user: String) = pins.accept(user, fingerprint(user) ?: throw MatrixError.NotReady())
+
+    /** Код для сверки при встрече. `null`, пока ключи одного из двоих ещё не готовы. */
+    suspend fun safetyCode(user: String): List<String>? = SafetyCode.make(userId to (fingerprint(userId) ?: return null), user to (fingerprint(user) ?: return null))
+
+    // Фото профиля. Его видят все контакты, и на сервере оно лежит открыто.
+
+    suspend fun photoAddress(user: String): String? = client.getProfile(user).avatarUrl?.ifEmpty { null }
+    suspend fun download(address: String): ByteArray = client.getMediaContent(MediaSource.fromUrl(address), null)
+    suspend fun setPhoto(jpeg: ByteArray?) = if (jpeg != null) client.uploadAvatar("image/jpeg", jpeg) else client.removeAvatar()
 
     private suspend fun fingerprint(user: String): String? = client.encryption().userIdentity(user, true)?.masterKey()
 
@@ -311,6 +322,8 @@ class MatrixSession private constructor(internal val client: Client, folder: Fil
         client.awaitRoomRemoteEcho(id)
         return id
     }
+
+    suspend fun setPinned(roomId: String, on: Boolean) = (client.getRoom(roomId) ?: throw MatrixError.NotReady()).setIsFavourite(on, null)
 
     suspend fun chat(roomId: String): ChatTimeline {
         val room = client.getRoom(roomId) ?: throw MatrixError.NotReady()

@@ -30,16 +30,16 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 private val LinkKeyboard = KeyboardOptions(KeyboardCapitalization.None, autoCorrectEnabled = false, keyboardType = KeyboardType.Uri)
-val BigCode = TextStyle(fontSize = 44.sp, lineHeight = 54.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, fontFeatureSettings = "tnum")
+@Composable fun bigCode() = LocalTextStyle.current.merge(fontSize = 40.sp, lineHeight = 48.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, fontFeatureSettings = "tnum")
 
 /** Вход: ссылка → код → сверка цифр → администратор впускает. */
 @Composable
 fun JoinFlow(model: AppModel) = Backdrop {
     Column(
-        Modifier.align(Alignment.TopCenter).widthIn(max = 560.dp).verticalScroll(rememberScrollState()).systemBarsPadding().imePadding().padding(24.dp),
-        Arrangement.spacedBy(24.dp),
+        Modifier.align(Alignment.TopCenter).widthIn(max = 560.dp).verticalScroll(rememberScrollState()).systemBarsPadding().imePadding().padding(20.dp),
+        Arrangement.spacedBy(20.dp),
     ) {
-        Wordmark(34, Modifier.padding(top = 20.dp))
+        Wordmark(32, Modifier.padding(top = 20.dp))
         when (model.stage) {
             Stage.Waiting -> Waiting(model)
             Stage.Rejected -> {
@@ -104,7 +104,7 @@ private fun EnterCode(model: AppModel, invite: InviteLink) {
     Title("Код из шести цифр")
     Text("Его называет тот, кто вас пригласил. Лучше всего по телефону.")
     BigField(code, { new -> code = new.filter { it in '0'..'9' }.take(6); if (code.length == 6) submit() }, "000000", Modifier.focusRequester(focus),
-        KeyboardOptions(keyboardType = KeyboardType.NumberPassword), BigCode, singleLine = true)
+        KeyboardOptions(keyboardType = KeyboardType.NumberPassword), bigCode(), singleLine = true)
     error?.let { Problem(it) }
     BigButton(if (isBusy) "Проверяем…" else "Продолжить", enabled = code.length == 6 && !isBusy) { submit() }
     BigButton("Другое приглашение", quiet = true) { model.invite = null }
@@ -128,7 +128,7 @@ private fun EnterBirthday(isBusy: Boolean, error: String?, submit: (Birthday) ->
         Box(Modifier.weight(1.4f)) {
             BigButton(month?.let { Birthday.MONTHS[it - 1] } ?: "Месяц", quiet = true) { isOpen = true }
             DropdownMenu(isOpen, { isOpen = false }) {
-                Birthday.MONTHS.forEachIndexed { i, name -> DropdownMenuItem({ Text(name, fontSize = 19.sp) }, { month = i + 1; isOpen = false }) }
+                Birthday.MONTHS.forEachIndexed { i, name -> DropdownMenuItem({ Text(name) }, { month = i + 1; isOpen = false }) }
             }
         }
     }
@@ -152,7 +152,7 @@ private fun Waiting(model: AppModel) {
     Title("${request.displayName}, вас сейчас впустят")
     Text("Назовите эти цифры тому, кто вас пригласил. У него на экране должны быть такие же.")
     Text(request.pairingCode, Modifier.fillMaxWidth().card().padding(vertical = 26.dp).semantics { contentDescription = request.pairingCode.toList().joinToString(" ") },
-        style = BigCode.copy(fontSize = 54.sp, lineHeight = 64.sp))
+        style = bigCode().copy(fontSize = 48.sp, lineHeight = 58.sp))
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
         CircularProgressIndicator(Modifier.size(28.dp))
         Secondary("Ждём решения. Приложение можно закрыть и вернуться позже.")
@@ -167,7 +167,7 @@ private fun Recovery(model: AppModel) {
     var isBusy by remember { mutableStateOf(false) }
     Title("Подтвердите новый телефон")
     Text("Введите ключ восстановления. Он есть на старом телефоне: Настройки, «Ключ восстановления». Без него никто не сможет писать на этот телефон.")
-    BigField(key, { key = it; error = null }, "Ключ восстановления", keyboard = LinkKeyboard, style = TextStyle(fontSize = 19.sp, lineHeight = 27.sp, fontFamily = FontFamily.Monospace))
+    BigField(key, { key = it; error = null }, "Ключ восстановления", keyboard = LinkKeyboard, style = TextStyle(fontSize = 17.sp, lineHeight = 25.sp, fontFamily = FontFamily.Monospace))
     error?.let { Problem(it) }
     BigButton(if (isBusy) "Проверяем…" else "Подтвердить", enabled = key.isNotBlank() && !isBusy) {
         isBusy = true

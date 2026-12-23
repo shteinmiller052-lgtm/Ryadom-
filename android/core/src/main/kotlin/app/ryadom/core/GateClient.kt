@@ -35,7 +35,9 @@ class GateError(val code: String, @SerialName("message") val text: String) : Exc
 @Serializable data class Member(
     val userId: String, val displayName: String, val role: String,
     @Serializable(with = BirthdaySerializer::class) val birthday: Birthday? = null,
-)
+) {
+    val isAdmin get() = role == "admin"
+}
 @Serializable data class Me(val userId: String, val displayName: String, val role: String, val deviceId: String, val familyName: String) {
     val isAdmin get() = role == "admin"
 }

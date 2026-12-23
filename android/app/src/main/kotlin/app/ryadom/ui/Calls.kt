@@ -5,22 +5,27 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import android.os.Build
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Lock
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -33,8 +38,6 @@ import app.ryadom.CallCenter
 import app.ryadom.MainActivity
 import app.ryadom.core.CallHistoryItem
 import app.ryadom.core.CallMachine
-import com.kyant.backdrop.backdrops.layerBackdrop
-import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import kotlinx.coroutines.delay
 
 private fun duration(seconds: Long) = if (seconds >= 3600) "%d:%02d:%02d".format(seconds / 3600, seconds / 60 % 60, seconds % 60) else "%d:%02d".format(seconds / 60, seconds % 60)
@@ -43,83 +46,85 @@ private fun duration(seconds: Long) = if (seconds >= 3600) "%d:%02d:%02d".format
 fun CallsScreen(model: AppModel, activity: MainActivity, space: PaddingValues) {
     var onlyMissed by remember { mutableStateOf(false) }
     val items = model.calls.history.filter { !onlyMissed || it.isMissed }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = space, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        item { Header("Звонки", model) { FilterChip(onlyMissed, { onlyMissed = !onlyMissed }, { Text("Пропущенные", fontSize = 16.sp) }) } }
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = space) {
+        item { Header("Звонки", model) }
+        if (model.calls.history.isNotEmpty()) item {
+            Choice(listOf(false to "Все", true to "Пропущенные"), onlyMissed, Modifier.padding(horizontal = 8.dp).padding(bottom = 8.dp)) { onlyMissed = it }
+        }
         items(items, { it.id }) { HistoryRow(model, activity, it) }
-        if (items.isEmpty()) item { Text(if (onlyMissed) "Пропущенных нет." else "Звонков пока не было. Позвонить можно из вкладки «Контакты».", Modifier.padding(vertical = 24.dp)) }
+        if (items.isEmpty()) item { Empty(Glyphs.Phone, if (onlyMissed) "Пропущенных нет" else "Звонков пока не было", if (onlyMissed) null else "Позвонить можно из вкладки «Контакты» или из чата.") }
     }
 }
 
 @Composable
 private fun HistoryRow(model: AppModel, activity: MainActivity, item: CallHistoryItem) {
     val member = model.members.firstOrNull { it.userId == item.peer }
-    val isOutgoing = item.direction == CallMachine.Direction.outgoing
-    val details = item.duration?.let(::duration) ?: if (item.isMissed) "пропущенный" else item.reason.title.lowercase()
-    Row(Modifier.fillMaxWidth().clip(CardShape).clickable(member != null, "Позвонить") { member?.let(activity::call) }.padding(8.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().clip(CardShape).clickable(member != null, "Позвонить") { member?.let(activity::call) }.padding(horizontal = 8.dp, vertical = 9.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
         Avatar(model.name(item.peer), item.peer)
-        Column(Modifier.weight(1f)) {
-            Text(model.name(item.peer), fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = if (item.isMissed) Theme.colors.callEnd else Theme.colors.text)
-            Secondary((if (isOutgoing) "Исходящий" else "Входящий") + ", " + details)
+        Column(Modifier.weight(1f), Arrangement.spacedBy(3.dp)) {
+            Name(model.name(item.peer), color = if (item.isMissed) Danger else Theme.colors.text)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                val isOutgoing = item.direction == CallMachine.Direction.outgoing
+                Icon(if (isOutgoing) Glyphs.Outgoing else Glyphs.Incoming, if (isOutgoing) "Исходящий" else "Входящий", Modifier.size(16.dp), tint = Theme.colors.secondary)
+                Secondary(item.duration?.let(::duration) ?: if (item.isMissed) "Пропущенный" else item.reason.title)
+            }
         }
-        Column(horizontalAlignment = Alignment.End) { Secondary(day(item.startedAt)); Secondary(time(item.startedAt)) }
+        Small(brief(item.startedAt))
+        Icon(Glyphs.Phone, null, Modifier.size(22.dp), tint = Theme.colors.link)
+    }
+}
+
+/** Экран звонка всегда тёмный: так спокойнее глазам ночью. */
+@Composable
+fun CallScreen(call: CallCenter.Call, calls: CallCenter, onAnswer: () -> Unit) = Box(Modifier.fillMaxSize().background(Night)) {
+    photoOf(call.peer)?.let { photo ->
+        // Размытия нет на Android 11 и старше, поэтому там фото просто сильнее затемнено.
+        val canBlur = Build.VERSION.SDK_INT >= 31
+        Image(photo.asImageBitmap(), null, Modifier.fillMaxSize().blur(40.dp), contentScale = ContentScale.Crop)
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = if (canBlur) .5f else .75f)))
+    }
+    Column(Modifier.align(Alignment.Center).widthIn(max = 520.dp).fillMaxHeight().systemBarsPadding().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Spacer(Modifier.weight(1f))
+        PulsingAvatar(call.name, call.peer, call.phase == CallMachine.Phase.Ringing)
+        Spacer(Modifier.height(26.dp))
+        Text(call.name, color = Color.White, fontSize = 29.sp, lineHeight = 36.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+        Spacer(Modifier.height(8.dp))
+        val since = call.connectedAt
+        if (since != null && call.phase == CallMachine.Phase.Active) {
+            val now by produceState(System.currentTimeMillis()) { while (true) { delay(500); value = System.currentTimeMillis() } }
+            Text(duration((now - since).coerceAtLeast(0) / 1000), color = Color.White, fontSize = 18.sp, style = TextStyle(fontFeatureSettings = "tnum"))
+        } else Text(call.statusText, color = Color.White, fontSize = 18.sp, lineHeight = 24.sp, textAlign = TextAlign.Center)
+        Spacer(Modifier.height(10.dp))
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Icon(Glyphs.Lock, null, Modifier.size(16.dp), tint = Color.White.copy(alpha = .85f))
+            Text("Сквозное шифрование", color = Color.White.copy(alpha = .85f), fontSize = 13.sp)
+        }
+        Spacer(Modifier.weight(1.6f))
+        Row(Modifier.fillMaxWidth().padding(bottom = 20.dp), Arrangement.spacedBy(if (call.isIncomingRinging) 72.dp else 16.dp, Alignment.CenterHorizontally), Alignment.Top) {
+            if (call.isIncomingRinging) {
+                Labelled("Отклонить", Glyphs.HangUp, "Отклонить", 72.dp, Danger, onClick = calls::hangUp)
+                Labelled("Ответить", Glyphs.Phone, "Ответить", 72.dp, Color(0xFF2FA84F), onClick = onAnswer)
+            } else {
+                Labelled("Микрофон", if (call.isMuted) Glyphs.MicOff else Glyphs.Mic, if (call.isMuted) "Включить микрофон" else "Выключить микрофон", isOn = call.isMuted, onClick = calls::toggleMute)
+                Labelled("Громко", Glyphs.Speaker, if (call.isSpeaker) "Выключить громкую связь" else "Громкая связь", isOn = call.isSpeaker, onClick = calls::toggleSpeaker)
+                Labelled("Завершить", Glyphs.HangUp, "Завершить звонок", fill = Danger, onClick = calls::hangUp)
+            }
+        }
     }
 }
 
 @Composable
-fun CallScreen(call: CallCenter.Call, calls: CallCenter, onAnswer: () -> Unit) {
-    val glass = rememberLayerBackdrop()
-    val p = Theme.colors
-    Box(Modifier.fillMaxSize()) {
-        Backdrop(Modifier.layerBackdrop(glass))
-        Column(Modifier.fillMaxSize().systemBarsPadding().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Spacer(Modifier.weight(1f))
-            PulsingAvatar(call.name, call.peer, call.phase == CallMachine.Phase.Ringing)
-            Spacer(Modifier.height(24.dp))
-            Text(call.name, fontSize = 36.sp, lineHeight = 42.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
-            Spacer(Modifier.height(8.dp))
-            val since = call.connectedAt
-            if (since != null && call.phase == CallMachine.Phase.Active) {
-                val now by produceState(System.currentTimeMillis()) { while (true) { delay(500); value = System.currentTimeMillis() } }
-                Text(duration((now - since).coerceAtLeast(0) / 1000), style = TextStyle(fontSize = 24.sp, fontFeatureSettings = "tnum"))
-            } else Text(call.statusText, fontSize = 22.sp, color = p.secondary, textAlign = TextAlign.Center)
-            Spacer(Modifier.height(14.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Filled.Lock, null, Modifier.size(16.dp), tint = p.secondary)
-                Spacer(Modifier.width(6.dp))
-                Secondary("Сквозное шифрование")
-            }
-            Spacer(Modifier.weight(1.3f))
-            CompositionLocalProvider(LocalGlass provides glass) {
-                Row(Modifier.fillMaxWidth().widthIn(max = 420.dp).padding(bottom = 24.dp), Arrangement.SpaceEvenly, Alignment.Bottom) {
-                    if (call.isIncomingRinging) {
-                        Labelled("Отклонить", Glyphs.HangUp, "Отклонить", 88.dp, p.callEnd, Color.White, calls::hangUp)
-                        Labelled("Ответить", Glyphs.Phone, "Ответить", 88.dp, Color(0xFF1F9D55), Color.White, onAnswer)
-                    } else {
-                        val muted = call.isMuted
-                        Labelled(if (muted) "Микрофон выключен" else "Микрофон", if (muted) Glyphs.MicOff else Glyphs.Mic, if (muted) "Включить микрофон" else "Выключить микрофон", 72.dp,
-                            if (muted) p.accent else null, if (muted) p.onAccent else p.text, calls::toggleMute)
-                        Labelled("Завершить", Glyphs.HangUp, "Завершить звонок", 88.dp, p.callEnd, Color.White, calls::hangUp)
-                        Labelled("Громко", Glyphs.Speaker, if (call.isSpeaker) "Выключить громкую связь" else "Громкая связь", 72.dp,
-                            if (call.isSpeaker) p.accent else null, if (call.isSpeaker) p.onAccent else p.text, calls::toggleSpeaker)
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun Labelled(text: String, icon: ImageVector, action: String, size: Dp, tint: Color?, foreground: Color, onClick: () -> Unit) =
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        RoundButton(icon, action, size = size, tint = tint, foreground = foreground, onClick = onClick)
-        Text(text, Modifier.width(110.dp).heightIn(min = 44.dp).padding(top = 10.dp).clearAndSetSemantics {}, fontSize = 15.sp, lineHeight = 18.sp, textAlign = TextAlign.Center)
+private fun Labelled(text: String, icon: ImageVector, action: String, size: Dp = 64.dp, fill: Color? = null, isOn: Boolean = false, onClick: () -> Unit) =
+    Column(Modifier.width(88.dp), Arrangement.spacedBy(8.dp), Alignment.CenterHorizontally) {
+        IconAction(icon, action, size = size, glyph = 28.dp, shape = RoundedCornerShape(22.dp), fill = fill ?: if (isOn) Color.White else Color.White.copy(alpha = .18f), tint = if (isOn) Color(0xFF111827) else Color.White, onClick = onClick)
+        Text(text, Modifier.clearAndSetSemantics {}, color = Color.White, fontSize = 13.sp, lineHeight = 18.sp, maxLines = 1, softWrap = false)
     }
 
 @Composable
 private fun PulsingAvatar(name: String, id: String, isPulsing: Boolean) = Box(contentAlignment = Alignment.Center) {
     if (isPulsing && !LocalStill.current) {
         val phase by rememberInfiniteTransition(label = "вызов").animateFloat(0f, 1f, infiniteRepeatable(tween(1800, easing = LinearOutSlowInEasing)), label = "круг")
-        Box(Modifier.size(180.dp).graphicsLayer { scaleX = 1 + phase * .5f; scaleY = scaleX; alpha = (1 - phase) * .7f }.border(3.dp, Theme.colors.accent, CircleShape))
+        Box(Modifier.size(150.dp).graphicsLayer { scaleX = 1 + phase * .45f; scaleY = scaleX; alpha = (1 - phase) * .8f }.border(2.dp, Accent, CircleShape))
     }
-    Avatar(name, id, 180.dp)
+    Avatar(name, id, 150.dp)
 }

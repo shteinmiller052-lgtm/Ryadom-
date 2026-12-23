@@ -2,6 +2,7 @@ package app.ryadom
 
 import android.app.Application
 import android.content.Intent
+import android.content.SharedPreferences
 import android.os.Build
 import android.util.Log
 import androidx.compose.runtime.getValue
@@ -61,6 +62,7 @@ class AppModel(val app: RyadomApplication) {
     val vault = Vault(app)
     val notices = Notices(app)
     val calls = CallCenter(this)
+    val photos = Photos(vault) { connect().matrix }
 
     var stage by mutableStateOf(Stage.Launching)
         private set
@@ -86,10 +88,11 @@ class AppModel(val app: RyadomApplication) {
     var alert by mutableStateOf<String?>(null)
     var tab by mutableStateOf(Tab.Chats)
     var openRoom by mutableStateOf<String?>(null)
-    /** Экраны поверх вкладки «Настройки». */
-    val settingsPath = mutableStateListOf<SettingsPage>()
+    /** Экраны поверх вкладок и чата: профиль, настройки. На планшете они открываются справа. */
+    val pages = mutableStateListOf<Page>()
 
     private val settings = app.getSharedPreferences("settings", 0)
+    val look = Look(settings)
     private var lockSetting by mutableStateOf(settings.getBoolean("lock", false))
     var lockEnabled: Boolean
         get() = lockSetting
@@ -136,12 +139,14 @@ class AppModel(val app: RyadomApplication) {
     fun open(intent: Intent?) {
         intent?.getStringExtra(Notices.ROOM)?.let { room ->
             intent.removeExtra(Notices.ROOM)
+            pages.clear()
             tab = Tab.Chats
             openRoom = room
         }
         intent?.getStringExtra(Notices.TAB)?.let { name ->
             intent.removeExtra(Notices.TAB)
             openRoom = null
+            pages.clear()
             tab = Tab.valueOf(name)
         }
         val link = intent?.data?.toString()?.let(InviteLink::parse) ?: return
@@ -331,8 +336,11 @@ class AppModel(val app: RyadomApplication) {
 
     fun decide(claim: PendingClaim, approve: Boolean) = act { it.gate.decide(claim.id, approve); refresh() }
 
+    fun setPinned(chat: ChatSummary, on: Boolean) = act { it.matrix.setPinned(chat.id, on) }
+
     fun openChat(member: Member) = act {
         val room = it.matrix.directRoom(member.userId)
+        pages.clear()
         tab = Tab.Chats
         openRoom = room
     }
@@ -381,7 +389,8 @@ class AppModel(val app: RyadomApplication) {
         me = null
         recoveryKey = null
         openRoom = null
-        settingsPath.clear()
+        pages.clear()
+        photos.clear()
         isLocked = false
         lockEnabled = false
     }
@@ -397,8 +406,31 @@ class AppModel(val app: RyadomApplication) {
     }
 }
 
-sealed interface SettingsPage {
-    data object Notifications : SettingsPage
-    data object Recovery : SettingsPage
-    data class Devices(val member: Member?) : SettingsPage
+sealed interface Page {
+    data class Profile(val user: String) : Page
+    data class Safety(val user: String) : Page
+    /** `null`: свои устройства. */
+    data class Devices(val member: Member?) : Page
+    data object MyProfile : Page
+    data object Notifications : Page
+    data object Appearance : Page
+    data object Recovery : Page
+}
+
+/** Оформление. Остаётся на телефоне и после выхода. */
+class Look(private val settings: SharedPreferences) {
+    enum class Theme(val title: String) { Light("Светлая"), Dark("Тёмная"), System("Системная") }
+
+    private var themeSetting by mutableStateOf(Theme.entries.firstOrNull { it.name == settings.getString("theme", null) } ?: Theme.Light)
+    private var sizeSetting by mutableStateOf(settings.getInt("textSize", 16))
+    private var patternSetting by mutableStateOf(settings.getBoolean("pattern", true))
+    var theme: Theme
+        get() = themeSetting
+        set(value) { themeSetting = value; settings.edit().putString("theme", value.name).apply() }
+    var textSize: Int
+        get() = sizeSetting
+        set(value) { sizeSetting = value; settings.edit().putInt("textSize", value).apply() }
+    var pattern: Boolean
+        get() = patternSetting
+        set(value) { patternSetting = value; settings.edit().putBoolean("pattern", value).apply() }
 }
