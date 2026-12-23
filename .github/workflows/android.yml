@@ -14,22 +14,18 @@ jobs:
       - uses: actions/setup-java@v5
         with: { distribution: temurin, java-version: 21, cache: gradle }
       - name: Тесты и сборка
-        env:
-          RYADOM_BUILD: ${{ github.run_number }}
+        env: { RYADOM_EMULATOR: 1 }
         run: |
           (yes || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
-          # Без ключа release-APK выходит неподписанным: ключ семьи в GitHub не хранится (docs/android.md).
-          ./gradlew --console=plain :core:test :app:assembleRelease > build.log 2>&1 || {
+          # Это сборка для эмулятора. Файл для людей собирается и подписывается отдельно (docs/android.md).
+          ./gradlew --console=plain :core:test :app:assembleRelease :app:assembleReleaseAndroidTest > build.log 2>&1 || {
             # Ошибки компилятора видны прямо на странице сборки.
             grep -E '^e: |FAILED|error:|requires' build.log | sort -u | head -40 | sed 's/^/::error::/'
             tail -40 build.log; exit 1; }
           ls -la app/build/outputs/apk/*/
-      - uses: actions/upload-artifact@v5
-        with: { name: Ryadom-android-unsigned, path: android/app/build/outputs/apk/release/*.apk, retention-days: 30 }
       - name: Проверка в эмуляторе
-        env: { RYADOM_EMULATOR: 1, RYADOM_SITES: "https://matrix-client.matrix.org,https://chat.doskamess.ru" }
+        env: { RYADOM_SITES: "https://matrix-client.matrix.org,https://chat.doskamess.ru" }
         run: |
-          ./gradlew --console=plain -q :app:assembleRelease :app:assembleReleaseAndroidTest 2>&1 | grep -v '^w:' || true
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
           sudo apt-get install -qq dnsmasq-base > /dev/null

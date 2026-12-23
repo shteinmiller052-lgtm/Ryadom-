@@ -29,6 +29,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.matrix.rustcomponents.sdk.ClientBuilder
+import org.matrix.rustcomponents.sdk.LogLevel
+import org.matrix.rustcomponents.sdk.TracingConfiguration
+import org.matrix.rustcomponents.sdk.initPlatform
 
 /**
  * Настоящее приложение против настоящего сервера (server/tests/up.sh). Экраном пользуется «Миша»,
@@ -115,13 +118,17 @@ class FamilyTest {
 
     /** Стенд работает без HTTPS, поэтому сертификаты проверяются на настоящем сайте. */
     @Test fun trustsRealCertificates() = runBlocking {
-        fun client(site: String) = ClientBuilder().homeserverUrl(site)
+        initPlatform(TracingConfiguration(LogLevel.INFO, emptyList(), emptyList(), writeToStdoutOrSystem = true, writeToFiles = null, sentryConfig = null), false)
+        suspend fun login(site: String) = runCatching { ClientBuilder().homeserverUrl(site).build().login("@nobody:example.org", "нет", null, null) }.exceptionOrNull().toString()
         for (site in arguments.getString("sites")!!.split(",")) {
-            val details = client(site).build().homeserverLoginDetails()
-            assertTrue("Нет ответа по HTTPS: $site", details.supportsPasswordLogin() || details.supportsOauthLogin() || details.supportsSsoLogin())
+            val network = runCatching { java.net.URL("$site/_matrix/client/versions").readText() }
+            assertTrue("В эмуляторе нет интернета: $network", network.isSuccess)
+            // Сервер обязан ответить отказом: значит, соединение и сертификат в порядке.
+            val reply = login(site)
+            assertTrue("$site: $reply", "M_" in reply)
         }
-        val error = runCatching { client("https://self-signed.badssl.com").build().login("a", "b", null, null) }.exceptionOrNull()
-        assertTrue("Поддельный сертификат: $error", "certificate" in error.toString().lowercase())
+        val fake = login("https://self-signed.badssl.com")
+        assertTrue("Поддельный сертификат: $fake", "certificate" in fake.lowercase())
     }
 
     @Test fun joinChatAndCall() {

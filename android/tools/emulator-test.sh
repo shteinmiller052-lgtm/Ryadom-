@@ -11,7 +11,7 @@ image="system-images;android-$api;default;x86_64" # образ без серви
 
 # Телефон ищет chat.ryadom.test у нашего DNS; 10.0.2.2 внутри эмулятора означает этот компьютер.
 host=$(hostname -I | awk '{print $1}')
-sudo dnsmasq --no-resolv --server=1.1.1.1 --address=/ryadom.test/10.0.2.2 --listen-address="$host" --bind-interfaces
+sudo dnsmasq --no-resolv --server=127.0.0.53 --address=/ryadom.test/10.0.2.2 --listen-address="$host" --bind-interfaces
 
 (yes || true) | "$tools/sdkmanager" --install emulator platform-tools "$image" > "$work/sdk.log" 2>&1 || { tail -20 "$work/sdk.log"; exit 1; }
 echo no | "$tools/avdmanager" create avd --force -n ryadom -k "$image" -d pixel_6 > /dev/null
@@ -39,9 +39,9 @@ run() { # метод, приставка к снимкам
 }
 "$adb" logcat -c
 run trustsRealCertificates 0-
-run joinChatAndCall 1-
+[[ $failed = 1 ]] || run joinChatAndCall 1-
 [[ $failed = 1 ]] || run opensAfterRestart 2-
 "$adb" logcat -d -b crash -b main > "$shots/logcat.txt"
-grep -E ' [EWF] (Ryadom|AndroidRuntime|DEBUG)' "$shots/logcat.txt" | tail -60 || true
+grep -E ' [EWF] (Ryadom|AndroidRuntime|DEBUG|matrix|rustls)' "$shots/logcat.txt" | tail -60 || true
 for f in $("$adb" shell 'ls /data/local/tmp/ryadom-*.png'); do "$adb" pull -q "${f%$'\r'}" "$shots/" || true; done
 exit $failed
