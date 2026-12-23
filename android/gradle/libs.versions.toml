@@ -10,7 +10,6 @@ okhttp = "5.5.1"
 
 [libraries]
 matrix = { module = "org.matrix.rustcomponents:sdk-android", version.ref = "matrix" }
-rustls = { module = "org.rustls:rustls-platform-verifier", version = "0.2.0" } # как rustls-platform-verifier-android в Cargo.lock Matrix SDK
 webrtc = { module = "io.github.webrtc-sdk:android", version.ref = "webrtc" }
 coroutines = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }
 coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "coroutines" }

@@ -53,7 +53,6 @@ android {
 dependencies {
     implementation(project(":core"))
     implementation(libs.matrix)
-    implementation(libs.rustls)
     implementation(libs.webrtc)
     implementation(libs.coroutines.android)
     implementation(platform(libs.compose.bom))

@@ -127,8 +127,10 @@ class FamilyTest {
             val reply = login(site)
             assertTrue("$site: $reply", "M_" in reply)
         }
-        val fake = login("https://self-signed.badssl.com")
-        assertTrue("Поддельный сертификат: $fake", "certificate" in fake.lowercase())
+        for (site in listOf("self-signed", "wrong.host", "expired", "untrusted-root")) {
+            val fake = login("https://$site.badssl.com")
+            assertTrue("Негодный сертификат $site: $fake", "InvalidCertificate" in fake)
+        }
     }
 
     @Test fun joinChatAndCall() {
