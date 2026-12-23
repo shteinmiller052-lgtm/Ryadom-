@@ -94,6 +94,8 @@ public final class MatrixSession: @unchecked Sendable {
     private var joining: Set<String> = []
     private var generation = 0
     private var sendFailures = 0
+    /// У кого при прошлой проверке ещё не было ключа. Меняется только в `queue`.
+    private var newcomers: Set<String> = []
     private let queue = DispatchQueue(label: "ryadom.rooms")
     private let pins: PinStore
     /// Подпись телефона и резервная копия ключей настраиваются по сети и при плохой связи занимают минуты.
@@ -224,7 +226,18 @@ public final class MatrixSession: @unchecked Sendable {
     /// Сервер ответил, что ключей у человека ещё нет. Если ответа нет из-за связи, это не повод останавливать отправку.
     func lacksKeys(_ user: String) async -> Bool {
         guard user != userID else { return false }
-        do { return try await client.encryption().userIdentity(userId: user, fallbackToServer: true) == nil } catch { return false }
+        do {
+            guard try await client.encryption().userIdentity(userId: user, fallbackToServer: true) != nil else {
+                queue.sync { _ = newcomers.insert(user) }
+                return true
+            }
+            // Ключ человека появляется чуть раньше, чем подпись его телефона, а без неё сообщение он не прочтёт.
+            if queue.sync(execute: { newcomers.contains(user) }) {
+                try? await Task.sleep(for: .seconds(5))
+                queue.sync { _ = newcomers.remove(user) }
+            }
+            return false
+        } catch { return false }
     }
 
     public func acceptIdentity(of user: String) async throws {

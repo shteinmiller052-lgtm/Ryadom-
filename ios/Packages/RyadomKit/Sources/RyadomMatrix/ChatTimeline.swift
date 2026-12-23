@@ -185,10 +185,13 @@ public final class ChatTimeline: @unchecked Sendable {
         for user in await others() where await session.lacksKeys(user) { throw MatrixError.peerNotReady }
     }
 
-    /// Остальные участники. У только что созданного чата список появляется не сразу.
+    /// Остальные участники. Список сначала сверяется с сервером: у нового чата сохранённый ещё пуст,
+    /// и тогда проверка ключей молча никого бы не проверила. Без связи берётся сохранённый.
     private func others() async -> [String] {
         for _ in 0 ..< 15 {
-            let people = ((try? await room.activeHumanMemberIdsNoSync()) ?? []).filter { $0 != session.userID }
+            var people = (try? await room.activeHumanMemberIds()) ?? []
+            if people.isEmpty { people = (try? await room.activeHumanMemberIdsNoSync()) ?? [] }
+            people.removeAll { $0 == session.userID }
             if !people.isEmpty { return people }
             try? await Task.sleep(for: .milliseconds(200))
         }
