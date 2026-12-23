@@ -110,7 +110,7 @@ class MatrixSession private constructor(internal val client: Client, folder: Fil
     val userId: String = client.userId()
     val deviceId: String = client.deviceId()
     private val pins = PinStore(File(folder, "pins.json"))
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    internal val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val starting = Mutex()
     private val opening = Mutex()
     private var sync: SyncService? = null

@@ -1,7 +1,9 @@
 package app.ryadom.matrix
 
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 import org.matrix.rustcomponents.sdk.EditedContent
 import org.matrix.rustcomponents.sdk.EmbeddedEventDetails
 import org.matrix.rustcomponents.sdk.EventOrTransactionId
@@ -70,6 +72,7 @@ class ChatTimeline internal constructor(private val room: Room, private val time
     val roomId: String = room.id()
     private var items = listOf<TimelineItem>()
     private var handle: TaskHandle? = null
+    private var history: Job? = null
     private val _messages = MutableStateFlow<List<ChatMessage>>(emptyList())
     val messages: StateFlow<List<ChatMessage>> = _messages
 
@@ -77,13 +80,14 @@ class ChatTimeline internal constructor(private val room: Room, private val time
         handle = timeline.addListener(object : TimelineListener {
             override fun onUpdate(diff: List<TimelineDiff>) = apply(diff)
         })
-        runCatching { loadOlder() }
+        // Прошлое догружается отдельно: на плохой связи это долго, а писать можно сразу.
+        history = session.scope.launch { runCatching { loadOlder() } }
     }
 
     /** `true`, если начало переписки уже загружено. */
     suspend fun loadOlder(): Boolean = timeline.paginateBackwards(40u)
 
-    fun close() { handle?.cancel() }
+    fun close() { history?.cancel(); handle?.cancel() }
 
     @Synchronized
     private fun apply(diffs: List<TimelineDiff>) {
