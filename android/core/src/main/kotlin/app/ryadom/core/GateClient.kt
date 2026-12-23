@@ -38,14 +38,20 @@ class GateError(val code: String, @SerialName("message") val text: String) : Exc
 ) {
     val isAdmin get() = role == "admin"
 }
-@Serializable data class Me(val userId: String, val displayName: String, val role: String, val deviceId: String, val familyName: String) {
+@Serializable data class Me(val userId: String, val displayName: String, val role: String, val deviceId: String, val familyName: String,
+    /** Сервер умеет менять имя. У прежних версий сервера этого поля нет. */
+    val canRename: Boolean = false,
+) {
     val isAdmin get() = role == "admin"
 }
 @Serializable data class NewInvite(val id: String, val link: String, val code: String, val expiresAt: Long)
 @Serializable data class PendingClaim(
     val id: String, val displayName: String, val publicKey: String, val deviceModel: String, val ip: String,
     val createdAt: Long, val newDevice: Boolean,
+    /** Как человек назвал себя сам и что администратор написал в приглашении. Прежний сервер этого не присылает. */
+    val chosenName: String? = null, val note: String? = null,
 ) {
+    val name get() = chosenName?.ifEmpty { null } ?: displayName
     val pairingCode get() = PairingCode.make(id, runCatching { Base64.getDecoder().decode(publicKey) }.getOrDefault(ByteArray(0)))
 }
 @Serializable data class FamilyDevice(
@@ -69,10 +75,11 @@ class GateClient(private val server: String, private val token: (() -> String)? 
 
     // Регистрация
 
-    suspend fun claim(invite: InviteLink, code: String, key: DeviceKey, deviceModel: String, birthday: Birthday?): ClaimResult =
+    /** Сервер отвечает `name_required` и `birthday_required`, пока чего-то не хватает. Прежний сервер об имени не спросит. */
+    suspend fun claim(invite: InviteLink, code: String, key: DeviceKey, deviceModel: String, name: String?, birthday: Birthday?, asksName: Boolean = true): ClaimResult =
         send("POST", "invites/claim", ClaimResult.serializer(), buildJsonObject {
             put("token", invite.token); put("code", code); put("publicKey", DeviceKey.base64(key.publicKey))
-            put("deviceModel", deviceModel); put("birthday", birthday?.text ?: "")
+            put("deviceModel", deviceModel); put("birthday", birthday?.text ?: ""); put("displayName", name ?: ""); put("asksName", asksName)
         })
     suspend fun claimStatus(id: String, key: DeviceKey): String = send("POST", "claims/$id/status", Status.serializer(), signed(id, "status", key)).status
     suspend fun redeem(id: String, key: DeviceKey): Credentials = send("POST", "claims/$id/redeem", Credentials.serializer(), signed(id, "redeem", key))
@@ -86,6 +93,7 @@ class GateClient(private val server: String, private val token: (() -> String)? 
     // Семья
 
     suspend fun me(): Me = send("GET", "me", Me.serializer())
+    suspend fun rename(name: String): Me = send("PUT", "me/name", Me.serializer(), buildJsonObject { put("displayName", name) })
     suspend fun members(): List<Member> = send("GET", "members", ListSerializer(Member.serializer()))
     suspend fun devices(): List<FamilyDevice> = send("GET", "devices", ListSerializer(FamilyDevice.serializer()))
     suspend fun revokeDevice(id: String) = run("DELETE", "devices/${escape(id)}")
@@ -104,7 +112,8 @@ class GateClient(private val server: String, private val token: (() -> String)? 
 
     // Администратор
 
-    suspend fun createInvite(name: String): NewInvite = send("POST", "admin/invites", NewInvite.serializer(), buildJsonObject { put("displayName", name); put("role", "member") })
+    /** Пометку видит администратор, имя человек выбирает сам. */
+    suspend fun createInvite(note: String): NewInvite = send("POST", "admin/invites", NewInvite.serializer(), buildJsonObject { put("displayName", note.trim().ifEmpty { "Новый участник" }); put("role", "member") })
     /** Приглашение для нового телефона человека, который уже есть в семье. */
     suspend fun createDeviceInvite(userId: String): NewInvite = send("POST", "admin/invites", NewInvite.serializer(), buildJsonObject { put("userId", userId) })
     suspend fun pendingClaims(): List<PendingClaim> = send("GET", "admin/claims", ListSerializer(PendingClaim.serializer()))

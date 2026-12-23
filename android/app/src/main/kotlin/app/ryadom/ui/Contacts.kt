@@ -116,7 +116,8 @@ private fun ClaimCard(model: AppModel, claim: PendingClaim) {
     var isBusy by remember { mutableStateOf(false) }
     fun decide(approve: Boolean) { isBusy = true; model.decide(claim, approve).invokeOnCompletion { isBusy = false } }
     Column(Modifier.padding(horizontal = 8.dp, vertical = 6.dp).fillMaxWidth().card().border(1.5.dp, Accent, CardShape).padding(16.dp), Arrangement.spacedBy(12.dp)) {
-        Text(if (claim.newDevice) "${claim.displayName} входит с нового телефона" else "${claim.displayName} просит разрешения войти", fontSize = 18.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold)
+        Text(if (claim.newDevice) "${claim.name} входит с нового телефона" else "${claim.name} просит разрешения войти", fontSize = 18.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold)
+        claim.note?.ifEmpty { null }?.let { Text("Приглашение для: $it") }
         Text("Позвоните этому человеку. На его экране должны быть те же цифры:")
         Text(claim.pairingCode, Modifier.fillMaxWidth(), style = bigCode())
         Small("${claim.deviceModel}, ${time(claim.createdAt * 1000)}, адрес ${claim.ip}")
@@ -130,7 +131,8 @@ private fun ClaimCard(model: AppModel, claim: PendingClaim) {
 /** `member` заполнен, если приглашается новый телефон того, кто уже есть в контактах. */
 @Composable
 fun InviteDialog(model: AppModel, member: Member?, onClose: () -> Unit) {
-    var name by remember { mutableStateOf("") }
+    var note by remember { mutableStateOf("") }
+    val isMe = member != null && member.userId == model.me?.userId
     var invite by remember { mutableStateOf<NewInvite?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var isBusy by remember { mutableStateOf(false) }
@@ -146,20 +148,22 @@ fun InviteDialog(model: AppModel, member: Member?, onClose: () -> Unit) {
             Column(Modifier.align(Alignment.TopCenter).widthIn(max = 560.dp).verticalScroll(rememberScrollState()).systemBarsPadding().imePadding().padding(24.dp), Arrangement.spacedBy(18.dp)) {
                 val ready = invite
                 Title(if (member == null) "Приглашение" else "Новый телефон")
-                if (ready != null) Ready(ready) else {
+                if (ready != null) Ready(ready, member != null, isMe) else {
                     if (member != null) {
-                        Text("${member.displayName} сможет войти с нового телефона. Старый продолжит работать, пока вы его не отключите.")
+                        Text(if (isMe) "Вы сможете войти ещё с одного телефона. Этот продолжит работать, переписка и звонки будут на обоих."
+                            else "${member.displayName} сможет войти с нового телефона. Старый продолжит работать, пока вы его не отключите.")
                     } else {
-                        Text("Каждое приглашение только для одного человека. Под каким именем его увидят остальные?")
-                        BigField(name, { name = it }, "Например, Нина Петровна", singleLine = true)
+                        Text("Для кого приглашение?", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                        Text("Пометка поможет вам узнать человека, когда он попросится войти. Имя он выберет сам.")
+                        BigField(note, { note = it.take(NAME_LIMIT) }, "Например, сосед Коля", singleLine = true)
                     }
                     error?.let { Problem(it) }
-                    BigButton(if (isBusy) "Создаём…" else "Создать приглашение", enabled = !isBusy && (member != null || name.isNotBlank())) {
+                    BigButton(if (isBusy) "Создаём…" else "Создать приглашение", enabled = !isBusy) {
                         isBusy = true
                         scope.launch {
                             try {
                                 val gate = model.connect().gate
-                                invite = if (member != null) gate.createDeviceInvite(member.userId) else gate.createInvite(name.trim())
+                                invite = if (member != null) gate.createDeviceInvite(member.userId) else gate.createInvite(note)
                             } catch (e: CancellationException) { throw e } catch (e: Exception) { error = e.message }
                             isBusy = false
                         }
@@ -172,7 +176,7 @@ fun InviteDialog(model: AppModel, member: Member?, onClose: () -> Unit) {
 }
 
 @Composable
-private fun Ready(invite: NewInvite) {
+private fun Ready(invite: NewInvite, isDevice: Boolean, isMe: Boolean) {
     val context = LocalContext.current
     val qr = remember(invite.link) { qr(invite.link) }
     Text("1. Отправьте ссылку", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
@@ -185,6 +189,10 @@ private fun Ready(invite: NewInvite) {
     Text("2. Код назовите голосом", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
     Text(invite.code, Modifier.fillMaxWidth(), style = bigCode())
     Secondary("Не пишите код рядом со ссылкой: по отдельности они бесполезны для посторонних. Приглашение сработает один раз и действует 48 часов. Потом вы увидите заявку и решите, впустить ли человека.")
+    if (isDevice) {
+        Text("3. Ключ восстановления", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+        Text("Новый телефон спросит его, чтобы открыть старую переписку. Ключ показан на ${if (isMe) "этом" else "прежнем"} телефоне: Настройки, «Ключ восстановления».")
+    }
 }
 
 private fun qr(text: String): Bitmap {

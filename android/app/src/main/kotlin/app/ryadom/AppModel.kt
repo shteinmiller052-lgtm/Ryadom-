@@ -290,9 +290,9 @@ class AppModel(val app: RyadomApplication, val crashes: Crashes) {
 
     // Регистрация
 
-    suspend fun submit(link: InviteLink, code: String, birthday: Birthday?) {
+    suspend fun submit(link: InviteLink, code: String, name: String, birthday: Birthday?) {
         val key = DeviceKey.generate()
-        val result = GateClient(link.server).claim(link, code, key, deviceModel, birthday)
+        val result = GateClient(link.server).claim(link, code, key, deviceModel, name.trim(), birthday)
         val join = JoinRequest(link.server, result.claimId, result.displayName, result.familyName, key.export())
         withContext(Dispatchers.IO) { vault.write("join", JoinRequest.serializer(), join) }
         request = join
@@ -411,7 +411,7 @@ class AppModel(val app: RyadomApplication, val crashes: Crashes) {
             if (me?.isAdmin == true) {
                 val known = pendingClaims.map { it.id }.toSet()
                 pendingClaims = gate.pendingClaims().distinctBy { it.id }
-                if (!isVisible) pendingClaims.filter { it.id !in known }.forEach { notices.claim(it.displayName) }
+                if (!isVisible) pendingClaims.filter { it.id !in known }.forEach { notices.claim(it.name) }
                 if (pendingClaims.isEmpty()) notices.clearClaims()
             }
             if (stage == Stage.Main && request == null) scope.launch { firstRecoveryKey() } // если при входе не хватило связи
@@ -429,6 +429,12 @@ class AppModel(val app: RyadomApplication, val crashes: Crashes) {
         try { work(connect()) } catch (e: CancellationException) { throw e } catch (e: Exception) { Log.w(TAG, "действие", e); alert = e.message ?: "Не получилось. Попробуйте ещё раз." }
     }
 
+    /** Новое имя сразу видно здесь, а у остальных после следующего обновления контактов. */
+    suspend fun rename(name: String) {
+        val self = connect().gate.rename(name.trim())
+        me = self; save("me", Me.serializer(), self)
+        refresh()
+    }
     fun decide(claim: PendingClaim, approve: Boolean) = act { it.gate.decide(claim.id, approve); refresh() }
 
     fun setPinned(chat: ChatSummary, on: Boolean) = act { it.matrix.setPinned(chat, on) }

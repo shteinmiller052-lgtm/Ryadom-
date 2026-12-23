@@ -81,25 +81,32 @@ private fun EnterCode(model: AppModel, invite: InviteLink) {
     var code by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
     var isBusy by remember { mutableStateOf(false) }
-    var asksBirthday by remember { mutableStateOf(false) }
+    var step by remember { mutableStateOf(Step.Code) }
+    var name by remember { mutableStateOf("") }
 
     fun submit(birthday: Birthday? = null) {
         if (isBusy || code.length != 6) return
         isBusy = true
         error = null
         model.scope.launch { // не зависит от экрана: ответ сервера нельзя потерять при повороте телефона
-            try { model.submit(invite, code, birthday) } catch (e: CancellationException) { throw e } catch (e: Exception) {
-                if (e is GateError && e.code == "birthday_required") asksBirthday = true // код подошёл, приглашение ещё не израсходовано
-                else {
-                    error = e.message
-                    if (!asksBirthday) code = ""
+            try { model.submit(invite, code, name, birthday) } catch (e: CancellationException) { throw e } catch (e: Exception) {
+                // Пока сервер о чём-то спрашивает, код подошёл, а приглашение ещё не израсходовано.
+                when ((e as? GateError)?.code) {
+                    "name_required" -> step = Step.Name
+                    "birthday_required" -> step = Step.Birthday
+                    "name_taken" -> { step = Step.Name; error = e.message }
+                    else -> { error = e.message; if (step == Step.Code) code = "" }
                 }
             }
             isBusy = false
         }
     }
 
-    if (asksBirthday) return EnterBirthday(isBusy, error, ::submit)
+    when (step) {
+        Step.Name -> return EnterName(name, { name = it; error = null }, isBusy, error) { submit() }
+        Step.Birthday -> return EnterBirthday(isBusy, error, ::submit)
+        Step.Code -> Unit
+    }
     val focus = remember { FocusRequester() }
     Title("Код из шести цифр")
     Text("Его называет тот, кто вас пригласил. Лучше всего по телефону.")
@@ -110,6 +117,22 @@ private fun EnterCode(model: AppModel, invite: InviteLink) {
     BigButton("Другое приглашение", quiet = true) { model.invite = null }
     LaunchedEffect(Unit) { focus.requestFocus() }
 }
+
+private enum class Step { Code, Name, Birthday }
+
+@Composable
+private fun EnterName(name: String, onChange: (String) -> Unit, isBusy: Boolean, error: String?, submit: () -> Unit) {
+    val focus = remember { FocusRequester() }
+    Title("Как вас называть?")
+    Text("Имя или прозвище, под которым вас увидят остальные. Потом его можно сменить.")
+    BigField(name, { onChange(it.take(NAME_LIMIT)) }, "Например, Нина", Modifier.focusRequester(focus), KeyboardOptions(KeyboardCapitalization.Words), singleLine = true)
+    error?.let { Problem(it) }
+    BigButton(if (isBusy) "Проверяем…" else "Продолжить", enabled = name.isNotBlank() && !isBusy, onClick = submit)
+    LaunchedEffect(Unit) { focus.requestFocus() }
+}
+
+/** Столько знаков в имени принимает сервер. */
+const val NAME_LIMIT = 40
 
 @Composable
 private fun EnterBirthday(isBusy: Boolean, error: String?, submit: (Birthday) -> Unit) {

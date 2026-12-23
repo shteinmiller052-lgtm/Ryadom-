@@ -52,16 +52,16 @@ suspend fun run(args: Array<String>) {
 
     println("— Регистрация")
     val admin = Phone("Миша", root)
-    val c1 = open.claim(invite, args[1], admin.key, "Google Pixel 9", march8)
+    val c1 = open.claim(invite, args[1], admin.key, "Google Pixel 9", null, march8, asksName = false)
     check("первый администратор входит по приглашению с сервера", c1.status == "approved")
     admin.signIn(c1, server)
     check("роль администратора", admin.gate.me().isAdmin)
     val mama = Phone("Мама", root)
     val new = admin.gate.createInvite("Мама")
     val link = InviteLink.parse(new.link)!!
-    refused("неверный код отклонён", "code_wrong") { open.claim(link, if (new.code == "000000") "1" else "000000", mama.key, "x", march8) }
-    refused("день рождения обязателен", "birthday_required") { open.claim(link, new.code, mama.key, "x", null) }
-    val c2 = open.claim(link, new.code, mama.key, "Samsung SM-S921B", march8)
+    refused("неверный код отклонён", "code_wrong") { open.claim(link, if (new.code == "000000") "1" else "000000", mama.key, "x", null, march8, asksName = false) }
+    refused("день рождения обязателен", "birthday_required") { open.claim(link, new.code, mama.key, "x", null, null, asksName = false) }
+    val c2 = open.claim(link, new.code, mama.key, "Samsung SM-S921B", null, march8, asksName = false)
     refused("до решения администратора входа нет", "state") { open.redeem(c2.claimId, mama.key) }
     check("цифры для сверки совпали", admin.gate.pendingClaims().first().pairingCode == PairingCode.make(c2.claimId, mama.key.publicKey))
     admin.gate.decide(c2.claimId, true)
@@ -171,7 +171,7 @@ suspend fun run(args: Array<String>) {
     println("— Новый телефон мамы")
     val phone2 = Phone("Мама, новый", root)
     val di = admin.gate.createDeviceInvite(mama.matrix.userId)
-    val c3 = open.claim(InviteLink.parse(di.link)!!, di.code, phone2.key, "Xiaomi", null)
+    val c3 = open.claim(InviteLink.parse(di.link)!!, di.code, phone2.key, "Xiaomi", null, null, asksName = false)
     admin.gate.decide(c3.claimId, true)
     phone2.signIn(c3, server)
     check("без ключа восстановления новому телефону не доверяют", phone2.matrix.userId == mama.matrix.userId && !phone2.matrix.isDeviceTrusted())
@@ -228,13 +228,13 @@ suspend fun newcomers(args: Array<String>) {
     val open = GateClient(invite.server)
     val day = Birthday(8, 3)
     val admin = Phone("Миша", root)
-    admin.signIn(open.claim(invite, args[1], admin.key, "iPhone", day), invite.server)
+    admin.signIn(open.claim(invite, args[1], admin.key, "iPhone", null, day, asksName = false), invite.server)
     admin.matrix.start()
 
     suspend fun approve(name: String): Pair<Phone, ClaimResult> {
         val phone = Phone(name, root)
         val new = admin.gate.createInvite(name)
-        val claim = open.claim(InviteLink.parse(new.link)!!, new.code, phone.key, "Android", day)
+        val claim = open.claim(InviteLink.parse(new.link)!!, new.code, phone.key, "Android", null, day, asksName = false)
         admin.gate.decide(claim.claimId, true)
         return phone to claim
     }

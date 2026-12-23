@@ -182,6 +182,10 @@ class FamilyTest {
         tap("Продолжить")
         text("Код из шести цифр")
         field().text = arguments.getString("code")
+        text("Как вас называть?")
+        shot("name")
+        field().text = "Миша"
+        tap("Продолжить")
         text("Когда вас поздравлять?")
         field().text = "8"
         tap("Месяц")
@@ -218,8 +222,8 @@ class FamilyTest {
         val admin = runBlocking { model.connect() }
         val server = InviteLink.parse(arguments.getString("link")!!)!!.server
         val claim = runBlocking {
-            val invite = admin.gate.createInvite("Мама")
-            GateClient(server).claim(InviteLink.parse(invite.link)!!, invite.code, mama.key, "Samsung SM-S921B", Birthday(12, 5))
+            val invite = admin.gate.createInvite("Моя мама")
+            GateClient(server).claim(InviteLink.parse(invite.link)!!, invite.code, mama.key, "Samsung SM-S921B", "Мама", Birthday(12, 5))
         }
         text("Мама просит разрешения войти")
         text(PairingCode.make(claim.claimId, mama.key.publicKey))
@@ -435,7 +439,7 @@ class FamilyTest {
         val katya = Phone(app)
         runBlocking {
             val invite = admin.gate.createInvite("Катя")
-            val request = GateClient(server).claim(InviteLink.parse(invite.link)!!, invite.code, katya.key, "Xiaomi 14", Birthday(3, 9))
+            val request = GateClient(server).claim(InviteLink.parse(invite.link)!!, invite.code, katya.key, "Xiaomi 14", "Катя", Birthday(3, 9))
             admin.gate.decide(request.claimId, true)
             katya.signIn(request, server)
         }

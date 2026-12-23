@@ -243,12 +243,15 @@ fun DevicesScreen(model: AppModel, member: Member?) {
             }
         }
         item { Secondary("Отключённый телефон сразу теряет доступ. Переписка на нём удалится, когда он выйдет в сеть.") }
-        if (member != null) {
+        if (member == null) {
+            if (model.me?.isAdmin == true) item { BigButton("Добавить ещё один телефон") { isInviting = true } }
+            else item { Secondary("Чтобы войти ещё с одного телефона, попросите администратора прислать приглашение для него.") }
+        } else {
             item { BigButton("Пригласить новый телефон") { isInviting = true } }
             item { BigButton("Удалить из контактов", danger = true) { isRemoving = true } }
         }
     }
-    if (isInviting) InviteDialog(model, member) { isInviting = false }
+    if (isInviting) InviteDialog(model, member ?: model.members.firstOrNull { it.userId == model.me?.userId }) { isInviting = false }
     target?.let { device ->
         Confirm("Отключить этот телефон?", device.displayName, "Отключить", { target = null }) {
             model.act { if (member != null) it.gate.revokeDeviceOf(member.userId, device.deviceId) else it.gate.revokeDevice(device.deviceId); load(it) }

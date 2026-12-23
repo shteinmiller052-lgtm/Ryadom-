@@ -12,6 +12,7 @@ import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -36,6 +37,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -134,6 +136,8 @@ fun MyProfileScreen(model: AppModel) {
     fun save(photo: Bitmap?) { isBusy = true; model.act { model.photos.setMine(photo, me.userId) }.invokeOnCompletion { isBusy = false } }
     val pick = photoPicker(::save)
     val hasPhoto = photoOf(me.userId) != null
+    var isRenaming by remember { mutableStateOf(false) }
+    if (isRenaming) Rename(model, me.displayName) { isRenaming = false }
     ScrollPage(model, "Мой профиль") {
         Column(Modifier.fillMaxWidth().padding(vertical = 22.dp), Arrangement.spacedBy(6.dp), Alignment.CenterHorizontally) {
             Box(contentAlignment = Alignment.Center) {
@@ -144,12 +148,37 @@ fun MyProfileScreen(model: AppModel) {
             Secondary(if (me.isAdmin) "Администратор" else me.familyName)
         }
         Column(Modifier.padding(horizontal = 8.dp)) {
+            if (me.canRename) InfoRow(Glyphs.Edit, "Изменить имя", "Его видят все контакты") { isRenaming = true }
             InfoRow(Glyphs.Camera, if (hasPhoto) "Заменить фото" else "Выбрать фото", "Его увидят все контакты") { if (!isBusy) pick() }
             if (hasPhoto) InfoRow(Glyphs.Trash, "Убрать фото", tint = Danger) { if (!isBusy) save(null) }
             model.members.firstOrNull { it.userId == me.userId }?.birthday?.let { InfoRow(Glyphs.Gift, it.shownWithYear, birthdayNote(it)) }
         }
         Small("Сообщения и звонки зашифрованы так, что сервер их не видит. Фото профиля хранится на вашем сервере открыто, иначе новые контакты его бы не увидели.", Modifier.padding(20.dp))
     }
+}
+
+@Composable
+private fun Rename(model: AppModel, current: String, onClose: () -> Unit) {
+    var name by remember { mutableStateOf(current) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var isBusy by remember { mutableStateOf(false) }
+    AlertDialog({ if (!isBusy) onClose() }, title = { Text("Как вас называть?") }, shape = PanelShape,
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                BigField(name, { name = it.take(NAME_LIMIT); error = null }, "Имя или прозвище", keyboard = KeyboardOptions(KeyboardCapitalization.Words), singleLine = true)
+                error?.let { Problem(it) }
+            }
+        },
+        confirmButton = {
+            TextButton({
+                isBusy = true
+                model.scope.launch {
+                    try { model.rename(name); onClose() } catch (e: CancellationException) { throw e } catch (e: Exception) { error = e.message }
+                    isBusy = false
+                }
+            }, enabled = name.isNotBlank() && !isBusy) { Text(if (isBusy) "Сохраняем…" else "Сохранить", color = Theme.colors.link) }
+        },
+        dismissButton = { TextButton(onClose, enabled = !isBusy) { Text("Отмена", color = Theme.colors.link) } })
 }
 
 // Выбор и кадрирование
