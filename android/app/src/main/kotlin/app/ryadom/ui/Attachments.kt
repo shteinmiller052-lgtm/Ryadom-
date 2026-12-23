@@ -52,6 +52,8 @@ import app.ryadom.Pending
 import app.ryadom.Photos
 import app.ryadom.matrix.ChatMessage
 import app.ryadom.matrix.Media
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import java.io.File
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
@@ -64,6 +66,7 @@ import kotlinx.coroutines.withContext
 class Viewing(val media: Media, val sender: String, val date: Long)
 
 private val Shade = Color(0x99000000)
+private val Smoke = Color(0x59202A35)
 
 fun fileSize(bytes: Long): String = when {
     bytes < 1024 -> "$bytes Б"
@@ -115,7 +118,7 @@ fun MediaCover(files: Attachments, message: ChatMessage, media: Media, note: (@C
     var image by remember { mutableStateOf(files.readyCover(media)) }
     LaunchedEffect(media) { files.cover(media)?.let { image = it } }
     val shown = image
-    val ratio = (if (media.width > 0 && media.height > 0) media.width.toFloat() / media.height else shown?.let { it.width.toFloat() / it.height } ?: 1f).coerceIn(.62f, 1.9f)
+    val ratio = (if (media.width > 0 && media.height > 0) media.width.toFloat() / media.height else shown?.let { it.width.toFloat() / it.height } ?: 1f).coerceIn(.72f, 1.9f)
     Box(Modifier.widthIn(max = 300.dp).fillMaxWidth().aspectRatio(ratio).clip(RoundedCornerShape(15.dp)).background(Theme.colors.highlight).semantics { contentDescription = if (media.kind == Media.Kind.Video) "Видео" else "Фотография" }, Alignment.Center) {
         if (shown != null) Image(shown.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, filterQuality = FilterQuality.Medium)
         else if (media.kind == Media.Kind.Image) Icon(Glyphs.Image, null, Modifier.size(36.dp), tint = Theme.colors.secondary)
@@ -159,24 +162,30 @@ fun Viewer(model: AppModel, viewing: Viewing) {
             onDispose { bars.isAppearanceLightStatusBars = before.first; bars.isAppearanceLightNavigationBars = before.second }
         }
     }
+    val glass = rememberLayerBackdrop()
     Box(Modifier.fillMaxSize().background(Color.Black).pointerInput(Unit) { detectTapGestures { hasBars = !hasBars } }, Alignment.Center) {
         val ready = file
-        when {
-            ready == null -> {
-                if (cover != null) Image(cover.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
-                if (error == null) Box(Modifier.size(68.dp).background(Shade, CircleShape), Alignment.Center) { Ring(model.files.loading[media.address] ?: 0f, 48.dp) }
+        Box(Modifier.fillMaxSize().layerBackdrop(glass).background(Color.Black), Alignment.Center) {
+            when {
+                ready == null -> {
+                    if (cover != null) Image(cover.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+                    if (error == null) Box(Modifier.size(68.dp).background(Shade, CircleShape), Alignment.Center) { Ring(model.files.loading[media.address] ?: 0f, 48.dp) }
+                }
+                media.kind == Media.Kind.Video -> Movie(ready, hasBars, onTap = { hasBars = !hasBars }) { error = "Телефон не смог показать это видео. Попробуйте открыть его в другом приложении: «Поделиться»." }
+                else -> Picture(ready, cover, onTap = { hasBars = !hasBars })
             }
-            media.kind == Media.Kind.Video -> Movie(ready, hasBars, onTap = { hasBars = !hasBars }) { error = "Телефон не смог показать это видео. Попробуйте открыть его в другом приложении: «Поделиться»." }
-            else -> Picture(ready, cover, onTap = { hasBars = !hasBars })
         }
-        if (hasBars) Row(Modifier.align(Alignment.TopCenter).fillMaxWidth().background(Shade).statusBarsPadding().height(60.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconAction(Glyphs.Back, "Закрыть", tint = Color.White, onClick = close)
-            Column(Modifier.weight(1f).padding(start = 4.dp)) {
-                Name(viewing.sender, color = Color.White)
-                Text("${brief(viewing.date)}, ${time(viewing.date)}".takeUnless { brief(viewing.date) == time(viewing.date) } ?: time(viewing.date), color = Color.White.copy(alpha = .7f), fontSize = 13.sp, lineHeight = 18.sp)
+        // Кадры видео рисует сам телефон мимо экрана приложения, преломлять под стеклом нечего.
+        if (hasBars) CompositionLocalProvider(LocalGlass provides glass.takeIf { media.kind == Media.Kind.Image }) {
+            Row(Modifier.align(Alignment.TopCenter).fillMaxWidth().statusBarsPadding().padding(horizontal = 10.dp, vertical = 6.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+                GlassAction(Glyphs.Back, "Закрыть", tint = Smoke, ink = Color.White, onClick = close)
+                Column(Modifier.weight(1f).padding(start = 4.dp)) {
+                    Name(viewing.sender, color = Color.White)
+                    Text("${brief(viewing.date)}, ${time(viewing.date)}".takeUnless { brief(viewing.date) == time(viewing.date) } ?: time(viewing.date), color = Color.White.copy(alpha = .7f), fontSize = 13.sp, lineHeight = 18.sp)
+                }
+                if (model.files.canSave) GlassAction(Glyphs.Download, "Сохранить в галерею", tint = Smoke, ink = Color.White, enabled = ready != null) { model.saveFile(media) }
+                GlassAction(Glyphs.Share, "Поделиться", tint = Smoke, ink = Color.White, enabled = ready != null) { model.shareFile(media) }
             }
-            if (model.files.canSave) IconAction(Glyphs.Download, "Сохранить в галерею", tint = Color.White, enabled = ready != null) { model.saveFile(media) }
-            IconAction(Glyphs.Share, "Поделиться", tint = Color.White, enabled = ready != null) { model.shareFile(media) }
         }
     }
     error?.let { Notice(it) { error = null; if (file == null) close() } }

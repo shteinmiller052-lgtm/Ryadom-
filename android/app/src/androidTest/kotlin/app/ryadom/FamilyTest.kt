@@ -238,6 +238,57 @@ class FamilyTest {
         waitFor("уведомление убрано") { notifications().none { "Привет, сынок" in it } }
         shot("chat")
 
+        // Вложения: снимок и видео туда, файл обратно
+        val gallery = File(app.cacheDir, "test").apply { mkdirs() }
+        val picture = File(gallery, "Двор.jpg").apply { writeBytes(portrait()) }
+        val movie = File(gallery, "Каток.mp4").apply { writeBytes(instrumentation.context.assets.open("sample.mp4").readBytes()) }
+        assertTrue("+55.7558" in movie.readText(Charsets.ISO_8859_1)) // в образце записано место съёмки
+        instrumentation.runOnMainSync { model.files.add(room, listOf(model.files.share(picture.copyTo(File(app.cacheDir, "attachments/test/Двор.jpg"))), model.files.share(movie.copyTo(File(app.cacheDir, "attachments/test/Каток.mp4")))), asFile = false) }
+        waitFor("снимок и видео готовы", 180) { model.files.pending(room).let { list -> list.size == 2 && list.all { it.ready != null } } }
+        field().text = "Наш двор"
+        shot("attach")
+        label("Отправить").click()
+        fun received(kind: Media.Kind) = chat.messages.value.firstOrNull { it.media?.kind == kind && it.isOwn == (kind == Media.Kind.File) }
+        waitFor("снимок и видео у мамы") { received(Media.Kind.Image) != null && received(Media.Kind.Video) != null }
+        runBlocking {
+            val photo = received(Media.Kind.Image)!!
+            assertEquals("Наш двор", photo.text)
+            assertEquals("Двор.jpg", photo.media!!.name)
+            val video = received(Media.Kind.Video)!!.media!!
+            assertEquals(listOf("Каток.mp4", "video/mp4", 1280, 720), listOf(video.name, video.mime, video.width, video.height))
+            assertTrue("длительность ${video.duration}", video.duration in 2500..3500)
+            val opened = File(gallery, "in/video.mp4").also { mama.matrix.open(video, it) {} }
+            assertEquals(video.size, opened.length())
+            assertTrue("место съёмки ушло вместе с видео", "+55.7558" !in opened.readText(Charsets.ISO_8859_1))
+            val source = File(gallery, "Билеты.txt").apply { writeText("Рейс в 10:40") }
+            chat.send(Outgoing(Media.Kind.File, source, "text/plain"), "Не забудьте")
+        }
+        text("Билеты.txt")
+        text("Не забудьте")
+        shot("media")
+        label("Видео").click()
+        label("Пауза")
+        shot("video")
+        waitFor("видео досмотрено") { device.findObject(By.desc("Смотреть")) != null }
+        label("Сохранить в галерею").click()
+        waitFor("видео в галерее") {
+            app.contentResolver.query(android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI, arrayOf("_display_name"), null, null, null)!!.use { it.moveToFirst() && it.getString(0) == "Каток.mp4" }
+        }
+        label("Закрыть").click()
+        label("Прикрепить фото, видео или файл").click()
+        text("Снять фото")
+        shot("attach-sheet")
+        device.pressBack()
+
+        // «Поделиться» из другого приложения
+        app.startActivity(Intent(Intent.ACTION_SEND).setClass(app, MainActivity::class.java).setType("text/plain").putExtra(Intent.EXTRA_TEXT, "Рецепт пирога").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        text("Кому отправить")
+        shot("share")
+        tap("Мама")
+        text("Рецепт пирога")
+        label("Отправить").click()
+        waitFor("рецепт у мамы") { chat.messages.value.any { it.text == "Рецепт пирога" } }
+
         // Входящий звонок при закрытом приложении
         device.pressHome()
         val incoming = mama.Talk(UUID.randomUUID().toString(), admin.matrix.userId)

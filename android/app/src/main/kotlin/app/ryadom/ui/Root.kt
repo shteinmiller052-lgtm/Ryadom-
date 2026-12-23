@@ -128,28 +128,14 @@ private fun Tabs(model: AppModel, activity: MainActivity) {
                 Tab.Settings -> SettingsScreen(model, activity, space)
             }
         }
+        val bars = WindowInsets.systemBars.asPaddingValues()
+        EdgeFade(Theme.colors.canvas, bars.calculateTopPadding() + 6.dp, isTop = true)
+        EdgeFade(Theme.colors.canvas, bars.calculateBottomPadding() + 74.dp, isTop = false)
         CompositionLocalProvider(LocalGlass provides glass) {
-            Row(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(horizontal = 12.dp, vertical = 10.dp).widthIn(max = 560.dp).glass(PanelShape).padding(5.dp)) {
-                TabItem(model, Tab.Chats, "Чаты", Glyphs.Chat, model.unread)
-                TabItem(model, Tab.Contacts, "Контакты", Glyphs.People, model.pendingClaims.size)
-                TabItem(model, Tab.Calls, "Звонки", Glyphs.Phone, 0)
-                TabItem(model, Tab.Settings, "Настройки", Glyphs.Settings, 0)
-            }
+            val tabs = listOf(GlassTab("Чаты", Glyphs.Chat, model.unread), GlassTab("Контакты", Glyphs.People, model.pendingClaims.size), GlassTab("Звонки", Glyphs.Phone, 0), GlassTab("Настройки", Glyphs.Settings, 0))
+            val order = listOf(Tab.Chats, Tab.Contacts, Tab.Calls, Tab.Settings)
+            GlassTabs(tabs, order.indexOf(model.tab), Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(horizontal = 16.dp, vertical = 10.dp).widthIn(max = 480.dp)) { model.tab = order[it] }
         }
-    }
-}
-
-@Composable
-private fun RowScope.TabItem(model: AppModel, tab: Tab, title: String, icon: ImageVector, badge: Int) {
-    val isSelected = model.tab == tab
-    val color = if (isSelected) Theme.colors.link else Theme.colors.secondary
-    Column(
-        Modifier.weight(1f).clip(CardShape).background(if (isSelected) Theme.colors.highlight else Color.Transparent).clickable(role = Role.Tab) { model.tab = tab }
-            .semantics { selected = isSelected }.heightIn(min = 54.dp).padding(vertical = 6.dp),
-        Arrangement.Center, Alignment.CenterHorizontally,
-    ) {
-        BadgedBox({ if (badge > 0) Badge(containerColor = Deep, contentColor = Color.White) { Text(if (badge > 99) "99+" else "$badge", fontSize = 11.sp) } }) { Icon(icon, null, Modifier.size(24.dp), tint = color) }
-        Text(title, color = color, fontSize = 12.sp, lineHeight = 16.sp, maxLines = 1, softWrap = false, fontWeight = FontWeight.Medium)
     }
 }
 

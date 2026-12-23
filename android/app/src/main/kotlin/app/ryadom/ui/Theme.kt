@@ -56,11 +56,6 @@ import app.ryadom.AppModel
 import app.ryadom.Look
 import app.ryadom.Photos
 import app.ryadom.R
-import com.kyant.backdrop.Backdrop
-import com.kyant.backdrop.drawBackdrop
-import com.kyant.backdrop.effects.blur
-import com.kyant.backdrop.effects.vibrancy
-import com.kyant.backdrop.shadow.Shadow
 
 // Внешний вид «Рядом», общий с iPhone: светлые плоские экраны, синий только у действий.
 // Стекло у плавающих элементов управления; под текстом сообщений всегда плотная подложка.
@@ -85,8 +80,6 @@ private val Dark = Palette(true, Color(0xFF6CB4F5), Night, Color(0xFF101922), Co
 
 private val LocalPalette = staticCompositionLocalOf { Light }
 private val LocalPhotos = staticCompositionLocalOf<Photos?> { null }
-/** Содержимое под стеклом. `null`: стекло рисуется плотным. */
-val LocalGlass = staticCompositionLocalOf<Backdrop?> { null }
 /** Человек отключил анимации в настройках телефона. */
 val LocalStill = staticCompositionLocalOf { false }
 
@@ -115,7 +108,7 @@ fun RyadomTheme(model: AppModel, isNight: Boolean = false, content: @Composable 
     )
     val base = TextStyle(fontFamily = Inter, fontSize = 16.sp, lineHeight = 22.sp)
     val type = Typography().run { copy(headlineSmall = headlineSmall.copy(fontFamily = Inter, fontSize = 20.sp, fontWeight = FontWeight.SemiBold), bodyMedium = base, bodyLarge = base, labelLarge = base.copy(fontWeight = FontWeight.Medium)) }
-    CompositionLocalProvider(LocalPalette provides p, LocalStill provides still, LocalPhotos provides model.photos) {
+    CompositionLocalProvider(LocalPalette provides p, LocalStill provides still, LocalGlassLevel provides rememberGlassLevel(), LocalPhotos provides model.photos) {
         MaterialTheme(scheme, typography = type) { CompositionLocalProvider(LocalContentColor provides p.text, LocalTextStyle provides base, content = content) }
     }
 }
@@ -146,16 +139,6 @@ fun Modifier.chatWall(hasPattern: Boolean): Modifier {
         val brush = ShaderBrush(ImageShader(tile, TileMode.Repeated, TileMode.Repeated))
         onDrawBehind { drawRect(p.wall); drawRect(brush, alpha = .05f) }
     }
-}
-
-/** Размытие на Android 12 и новее, плотная подложка на более старых. */
-@Composable
-fun Modifier.glass(shape: CornerBasedShape, outline: Boolean = true): Modifier {
-    val p = Theme.colors
-    val source = LocalGlass.current
-    val framed = if (outline) border(1.dp, p.line, shape) else this
-    if (source == null || android.os.Build.VERSION.SDK_INT < 31) return framed.background(p.panel, shape).clip(shape)
-    return framed.drawBackdrop(source, { shape }, effects = { vibrancy(); blur(14.dp.toPx()) }, highlight = null, shadow = if (outline) { { Shadow(radius = 12.dp, color = Color.Black.copy(alpha = .08f)) } } else null, onDrawSurface = { drawRect(p.panel.copy(alpha = .8f)) }).clip(shape)
 }
 
 val CardShape = RoundedCornerShape(16.dp)

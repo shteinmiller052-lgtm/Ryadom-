@@ -8,6 +8,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -92,8 +93,10 @@ fun ChatsScreen(model: AppModel, space: PaddingValues) {
     var isWriting by remember { mutableStateOf(false) }
     val chats = model.chats.sortedWith(compareByDescending<ChatSummary> { it.isFavourite }.thenByDescending { it.date ?: 0 })
         .filter { search.isBlank() || model.title(it).contains(search.trim(), ignoreCase = true) }
+    val glass = rememberLayerBackdrop()
+    val canvas = Theme.colors.canvas
     Box(Modifier.fillMaxSize()) {
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(space.start(), space.calculateTopPadding(), space.start(), space.calculateBottomPadding() + 72.dp)) {
+        LazyColumn(Modifier.fillMaxSize().layerBackdrop(glass).background(canvas), contentPadding = PaddingValues(space.start(), space.calculateTopPadding(), space.start(), space.calculateBottomPadding() + 72.dp)) {
             item { Header("Чаты", model) }
             if (model.chats.isNotEmpty()) item { SearchField(search, { search = it }, "Поиск", Modifier.padding(horizontal = 8.dp).padding(bottom = 8.dp)) }
             item { SetupCard(model) }
@@ -105,8 +108,9 @@ fun ChatsScreen(model: AppModel, space: PaddingValues) {
                 }
             } else if (chats.isEmpty()) item { Empty(Glyphs.Search, "Ничего не нашлось", null) }
         }
-        if (model.contacts.isNotEmpty() && model.chats.isNotEmpty() && search.isEmpty()) IconAction(Glyphs.Edit, "Новый чат",
-            Modifier.align(Alignment.BottomEnd).padding(end = 18.dp, bottom = space.calculateBottomPadding() - 8.dp).shadow(8.dp, PanelShape, ambientColor = Deep, spotColor = Deep), 56.dp, shape = PanelShape, fill = Deep, tint = Color.White) { isWriting = true }
+        if (model.contacts.isNotEmpty() && model.chats.isNotEmpty() && search.isEmpty()) CompositionLocalProvider(LocalGlass provides glass) {
+            GlassAction(Glyphs.Edit, "Новый чат", Modifier.align(Alignment.BottomEnd).padding(end = 18.dp, bottom = space.calculateBottomPadding() - 8.dp), 58.dp, 25.dp, tint = Deep.copy(alpha = .78f), ink = Color.White) { isWriting = true }
+        }
     }
     if (isWriting) NewChat(model) { isWriting = false }
 }
@@ -254,20 +258,22 @@ fun ChatScreen(model: AppModel, activity: MainActivity, roomId: String) {
         }
 
         CompositionLocalProvider(LocalGlass provides glass) {
-            Column(Modifier.align(Alignment.TopCenter).onSizeChanged { topHeight = with(density) { it.height.toDp() } }.glass(RoundedCornerShape(0.dp), outline = false)) {
-                Row(Modifier.fillMaxWidth().statusBarsPadding().height(60.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (LocalWide.current) Spacer(Modifier.width(8.dp)) else IconAction(Glyphs.Back, "Назад", tint = Theme.colors.text) { model.openRoom = null }
-                    val title = summary?.let(model::title) ?: "Чат"
-                    Row(Modifier.weight(1f).clip(CardShape).clickable(peer != null, "Открыть профиль") { peer?.let { model.pages += Page.Profile(it.userId) } }.padding(vertical = 4.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
-                        Avatar(title, peer?.userId ?: roomId, 42.dp)
+            EdgeFade(Theme.colors.wall, topHeight + 14.dp, isTop = true)
+            Row(Modifier.align(Alignment.TopCenter).onSizeChanged { topHeight = with(density) { it.height.toDp() } }.statusBarsPadding().fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+                if (!LocalWide.current) GlassAction(Glyphs.Back, "Назад", ink = Theme.colors.text) { model.openRoom = null }
+                val title = summary?.let(model::title) ?: "Чат"
+                val source = remember { MutableInteractionSource() }
+                val depth = pressDepth(source)
+                Box(Modifier.weight(1f), Alignment.Center) {
+                    Row(Modifier.glass(CircleShape, pressed = { depth.value * .5f }).clickable(source, null, peer != null, "Открыть профиль") { peer?.let { model.pages += Page.Profile(it.userId) } }.heightIn(min = 48.dp).padding(start = 5.dp, end = 18.dp, top = 4.dp, bottom = 4.dp), Arrangement.spacedBy(9.dp), Alignment.CenterVertically) {
+                        Avatar(title, peer?.userId ?: roomId, 38.dp)
                         Column {
                             Name(title)
                             if (model.link != LinkState.Online) Small(if (model.link == LinkState.Offline) "нет сети" else "соединяемся…")
                         }
                     }
-                    if (peer != null) IconAction(Glyphs.Phone, "Позвонить") { activity.call(peer) }
                 }
-                HorizontalDivider(color = Theme.colors.line)
+                if (peer != null) GlassAction(Glyphs.Phone, "Позвонить") { activity.call(peer) }
             }
 
             Column(
@@ -281,25 +287,27 @@ fun ChatScreen(model: AppModel, activity: MainActivity, roomId: String) {
                         BigButton("Да, это точно он", quiet = true) { model.act { for (u in changed) it.matrix.acceptIdentity(u); changed = emptyList() } }
                     }
                 }
-                Column(Modifier.fillMaxWidth().glass(PanelShape)) {
-                    (editing ?: replyTo)?.let { context ->
-                        Row(Modifier.fillMaxWidth().padding(start = 14.dp, top = 2.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
-                            Icon(if (editing != null) Glyphs.Edit else Glyphs.Reply, null, Modifier.size(20.dp), tint = Theme.colors.link)
-                            Column(Modifier.weight(1f)) {
-                                Text(if (editing != null) "Изменить сообщение" else model.name(context.sender), fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold, color = Theme.colors.link)
-                                Text(context.summary(), color = Theme.colors.secondary, fontSize = 13.sp, lineHeight = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
+                    if (editing == null) GlassAction(Glyphs.Attach, "Прикрепить фото, видео или файл", Modifier.padding(bottom = 4.dp), ink = Theme.colors.text, enabled = pending.size < Attachments.LIMIT) { isAttaching = true }
+                    Column(Modifier.weight(1f).glass(InputShape)) {
+                        (editing ?: replyTo)?.let { context ->
+                            Row(Modifier.fillMaxWidth().padding(start = 14.dp, top = 2.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+                                Icon(if (editing != null) Glyphs.Edit else Glyphs.Reply, null, Modifier.size(20.dp), tint = Theme.colors.link)
+                                Column(Modifier.weight(1f)) {
+                                    Text(if (editing != null) "Изменить сообщение" else model.name(context.sender), fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold, color = Theme.colors.link)
+                                    Text(context.summary(), color = Theme.colors.secondary, fontSize = 13.sp, lineHeight = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                                IconAction(Glyphs.Close, "Отменить", glyph = 18.dp, tint = Theme.colors.secondary) { if (editing != null) draft = ""; editing = null; replyTo = null }
                             }
-                            IconAction(Glyphs.Close, "Отменить", glyph = 18.dp, tint = Theme.colors.secondary) { if (editing != null) draft = ""; editing = null; replyTo = null }
                         }
-                    }
-                    if (pending.isNotEmpty() && editing == null) PendingRow(pending) { model.files.remove(roomId, it) }
-                    Row(Modifier.padding(4.dp), Arrangement.spacedBy(4.dp), Alignment.Bottom) {
-                        if (editing == null) IconAction(Glyphs.Attach, "Прикрепить фото, видео или файл", tint = Theme.colors.secondary, enabled = pending.size < Attachments.LIMIT) { isAttaching = true }
-                        val style = LocalTextStyle.current.copy(color = Theme.colors.text, fontSize = maxOf(16, model.look.textSize).sp, lineHeight = 1.35.em)
-                        BasicTextField(draft, { draft = it }, Modifier.weight(1f).heightIn(min = 48.dp).padding(start = if (editing == null) 2.dp else 14.dp, end = 14.dp, top = 12.dp, bottom = 12.dp), textStyle = style, maxLines = 6,
-                            cursorBrush = SolidColor(Accent), keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences),
-                            decorationBox = { field -> Box { if (draft.isEmpty()) Text(if (pending.isNotEmpty()) "Подпись" else "Сообщение", style = style, color = Theme.colors.secondary); field() } })
-                        IconAction(if (editing == null) Glyphs.Send else Glyphs.Check, "Отправить", fill = Deep, tint = Color.White, enabled = timeline != null && if (pending.isNotEmpty() && editing == null) pending.all { it.ready != null } else draft.isNotBlank(), onClick = ::send)
+                        if (pending.isNotEmpty() && editing == null) PendingRow(pending) { model.files.remove(roomId, it) }
+                        Row(Modifier.padding(4.dp), Arrangement.spacedBy(4.dp), Alignment.Bottom) {
+                            val style = LocalTextStyle.current.copy(color = Theme.colors.text, fontSize = maxOf(16, model.look.textSize).sp, lineHeight = 1.35.em)
+                            BasicTextField(draft, { draft = it }, Modifier.weight(1f).heightIn(min = 48.dp).padding(horizontal = 14.dp, vertical = 12.dp), textStyle = style, maxLines = 6,
+                                cursorBrush = SolidColor(Accent), keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences),
+                                decorationBox = { field -> Box { if (draft.isEmpty()) Text(if (pending.isNotEmpty()) "Подпись" else "Сообщение", style = style, color = Theme.colors.secondary); field() } })
+                            IconAction(if (editing == null) Glyphs.Send else Glyphs.Check, "Отправить", shape = CircleShape, fill = Deep, tint = Color.White, enabled = timeline != null && if (pending.isNotEmpty() && editing == null) pending.all { it.ready != null } else draft.isNotBlank(), onClick = ::send)
+                        }
                     }
                 }
             }
@@ -415,6 +423,8 @@ private fun Mark(message: ChatMessage, onPhoto: Boolean = false) {
         }
     }
 }
+
+private val InputShape = RoundedCornerShape(28.dp)
 
 /** Пузырь для экрана «Оформление». */
 @Composable
