@@ -176,7 +176,7 @@ public final class MatrixSession: @unchecked Sendable {
 
     // MARK: Ключи
 
-    /// Подписан ли этот телефон ключом владельца. Пока нет, семья его сообщениям не доверяет.
+    /// Подписан ли этот телефон ключом владельца. Пока нет, собеседники его сообщениям не доверяют.
     public func isDeviceTrusted() async -> Bool {
         await encryptionReady.value
         return client.encryption().verificationState() == .verified
@@ -224,6 +224,29 @@ public final class MatrixSession: @unchecked Sendable {
 
     public func fingerprint(of user: String) async throws -> String? {
         try await client.encryption().userIdentity(userId: user, fallbackToServer: true)?.masterKey()
+    }
+
+    /// Код, который двое сравнивают при встрече. `nil`, пока у собеседника нет ключа.
+    public func safetyCode(with user: String) async throws -> [String]? {
+        guard let mine = try await fingerprint(of: userID), let theirs = try await fingerprint(of: user) else { return nil }
+        return SafetyCode.make((userID, mine), (user, theirs))
+    }
+
+    // MARK: Фото профиля
+
+    /// Фото профиля не переписка: оно лежит на сервере без сквозного шифрования, и его видят все контакты.
+    public func setPhoto(_ jpeg: Data?) async throws {
+        if let jpeg { try await client.uploadAvatar(mimeType: "image/jpeg", data: jpeg) } else { try await client.removeAvatar() }
+    }
+
+    /// Адрес фото. По нему видно, что человек поставил новое.
+    public func photoAddress(of user: String) async throws -> String? {
+        let address = try await client.getProfile(userId: user).avatarUrl
+        return address?.isEmpty == false ? address : nil
+    }
+
+    public func photo(at address: String) async throws -> Data {
+        try await client.getMediaContent(mediaSource: MediaSource.fromUrl(url: address), progressWatcher: nil)
     }
 
     // MARK: Синхронизация
@@ -296,7 +319,7 @@ public final class MatrixSession: @unchecked Sendable {
             generation += 1
             let current = generation
             for room in snapshot where room.membership() == .invited && joining.insert(room.id()).inserted {
-                // Чужих на сервере нет, поэтому приглашения внутри семьи принимаются сами.
+                // Чужих на сервере нет, поэтому приглашения принимаются сами.
                 Task {
                     do { try await room.join() } catch { self.forgetJoin(room.id()) }
                 }
@@ -342,6 +365,11 @@ public final class MatrixSession: @unchecked Sendable {
         guard let room = try client.getRoom(roomId: roomID) else { throw MatrixError.notReady }
         guard try await room.latestEncryptionState() == .encrypted else { throw MatrixError.notEncrypted }
         return try await ChatTimeline(room: room, session: self)
+    }
+
+    public func setFavourite(_ roomID: String, _ on: Bool) async throws {
+        guard let room = try client.getRoom(roomId: roomID) else { throw MatrixError.notReady }
+        try await room.setIsFavourite(isFavourite: on, tagOrder: nil)
     }
 
     // MARK: Push

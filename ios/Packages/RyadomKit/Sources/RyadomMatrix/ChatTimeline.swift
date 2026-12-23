@@ -206,5 +206,4 @@ public final class ChatTimeline: @unchecked Sendable {
     }
 
     public func markRead() async { try? await timeline.markAsRead(receiptType: .read) }
-    public func setFavourite(_ on: Bool) async throws { try await room.setIsFavourite(isFavourite: on, tagOrder: nil) }
 }

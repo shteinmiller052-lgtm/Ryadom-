@@ -102,6 +102,9 @@ final class CallCenter: NSObject {
 
     func start(to member: Member) {
         guard current == nil else { return }
+        #if DEBUG
+        if Demo.isOn { return startDemo(to: member) }
+        #endif
         Task {
             guard await AVAudioApplication.requestRecordPermission() else {
                 notice = "Разрешите микрофон в Настройках iPhone, чтобы вас было слышно."
@@ -400,6 +403,15 @@ final class CallCenter: NSObject {
         try? audio.overrideOutputAudioPort(call.isSpeaker ? .speaker : .none)
         audio.unlockForConfiguration()
     }
+
+    #if DEBUG
+    func showDemo(_ items: [CallHistoryItem]) { history = items }
+
+    func startDemo(to member: Member) {
+        let call = Call(id: "demo", uuid: UUID(), peer: member.userId, name: member.displayName, ownDevice: "demo", direction: .outgoing)
+        current = call
+    }
+    #endif
 
     func clearHistory() {
         history = []

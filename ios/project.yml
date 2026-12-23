@@ -9,7 +9,7 @@ configFiles:
   Release: Config/Base.xcconfig
 settings:
   SWIFT_VERSION: "5.0"
-  TARGETED_DEVICE_FAMILY: "1"
+  TARGETED_DEVICE_FAMILY: "1,2"
   ENABLE_USER_SCRIPT_SANDBOXING: YES
   DEAD_CODE_STRIPPING: YES
 packages:
@@ -38,6 +38,7 @@ targetTemplates:
         CFBundleURLTypes: [{ CFBundleURLName: ryadom, CFBundleURLSchemes: [ryadom] }]
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         UIBackgroundModes: [audio, voip, remote-notification]
         NSMicrophoneUsageDescription: Чтобы собеседник слышал вас во время звонка.
         NSFaceIDUsageDescription: Чтобы переписку на этом телефоне открывали только вы.

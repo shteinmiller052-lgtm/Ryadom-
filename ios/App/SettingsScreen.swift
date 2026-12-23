@@ -5,42 +5,92 @@ import UserNotifications
 
 struct SettingsScreen: View {
     @Environment(AppModel.self) private var model
+    @AppStorage(LookKey.theme) private var theme = Theme.light
     @State private var isLeaving = false
 
     var body: some View {
         @Bindable var model = model
         NavigationStack {
-            List {
-                if let me = model.me {
-                    HStack(spacing: 16) {
-                        Avatar(name: me.displayName, id: me.userId, size: 76)
-                        VStack(alignment: .leading) {
-                            Text(me.displayName).font(.title2.bold())
-                            Text(me.isAdmin ? "Администратор" : me.familyName).foregroundStyle(.secondary)
+            ScrollView {
+                VStack(spacing: 0) {
+                    if let me = model.me {
+                        NavigationLink { MyProfileScreen() } label: {
+                            HStack(spacing: 12) {
+                                Avatar(name: me.displayName, id: me.userId)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(me.displayName).font(.callout.weight(.semibold)).foregroundStyle(Color.ink)
+                                    Text("Фото и день рождения").font(.subheadline).foregroundStyle(Color.dim)
+                                }
+                                Spacer(minLength: 0)
+                            }
+                            .padding(.vertical, 10)
                         }
                     }
+                    NavigationLink { NotificationCheckScreen() } label: { InfoRow(icon: "bell", title: "Уведомления") }
+                    NavigationLink { AppearanceScreen() } label: { InfoRow(icon: "paintpalette", title: "Оформление", value: theme.title) }
+                    NavigationLink { DevicesScreen(member: nil) } label: { InfoRow(icon: "iphone", title: "Мои устройства") }
+                    NavigationLink { RecoveryKeyScreen() } label: { InfoRow(icon: "key", title: "Ключ восстановления") }
+                    Toggle(isOn: $model.lockEnabled) { InfoRow(icon: "faceid", title: "Вход по Face ID") }.tint(Color.accent).padding(.horizontal, 8)
                 }
-                Section {
-                    NavigationLink { NotificationCheckScreen() } label: { Label("Проверка уведомлений", systemImage: "bell.badge") }
-                    NavigationLink { DevicesScreen(member: nil) } label: { Label("Мои устройства", systemImage: "iphone") }
-                    NavigationLink { RecoveryKeyScreen() } label: { Label("Ключ восстановления", systemImage: "key") }
-                    Toggle(isOn: $model.lockEnabled) { Label("Вход по Face ID", systemImage: "faceid") }
+                .buttonStyle(RowButton())
+                .padding(.horizontal, 12)
+                Rectangle().fill(Color.wall).frame(height: 8).padding(.vertical, 8)
+                VStack(spacing: 0) {
+                    Button { isLeaving = true } label: { InfoRow(icon: "rectangle.portrait.and.arrow.right", title: "Выйти на этом телефоне", tint: .danger) }
                 }
-                if model.me?.isAdmin == true {
-                    Section("Участники") {
-                        ForEach(model.contacts) { member in NavigationLink(member.displayName) { DevicesScreen(member: member) } }
-                    }
-                }
-                Section { Button("Выйти на этом телефоне", role: .destructive) { isLeaving = true } } footer: {
-                    Text("Рядом \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "") (\(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? ""))")
-                }
+                .buttonStyle(RowButton())
+                .padding(.horizontal, 12)
+                Text("Рядом \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "") (\(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? ""))")
+                    .font(.footnote).foregroundStyle(Color.dim).padding(16)
             }
-            .font(.title3).clearList()
+            .background(Backdrop())
             .navigationTitle("Настройки")
             .confirmationDialog("Выйти?", isPresented: $isLeaving, titleVisibility: .visible) {
                 Button("Выйти и удалить переписку с телефона", role: .destructive) { Task { await model.signOut() } }
             } message: { Text("Чтобы вернуться, понадобятся новое приглашение и ключ восстановления.") }
         }
+    }
+}
+
+struct AppearanceScreen: View {
+    @AppStorage(LookKey.theme) private var theme = Theme.light
+    @AppStorage(LookKey.textSize) private var textSize = 16.0
+    @AppStorage(LookKey.pattern) private var pattern = true
+    @ScaledMetric(relativeTo: .callout) private var systemScale = 1.0
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                SectionTitle("Тема")
+                Picker("Тема", selection: $theme) { ForEach(Theme.allCases) { Text($0.title).tag($0) } }
+                    .pickerStyle(.segmented).labelsHidden()
+                SectionTitle("Размер текста в чате").padding(.top, 10)
+                HStack(spacing: 14) {
+                    Text("А").font(.system(size: 14))
+                    Slider(value: $textSize, in: 14 ... 24, step: 1) { Text("Размер текста") }.tint(Color.accent)
+                    Text("А").font(.system(size: 24))
+                }
+                .foregroundStyle(Color.ink)
+                VStack(spacing: 6) {
+                    sample("Так будут выглядеть сообщения", isOwn: false)
+                    sample("Отлично, всё видно", isOwn: true)
+                }
+                .padding(14)
+                .background { ChatWall().clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous)) }
+                .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                Toggle("Рисунок на фоне чата", isOn: $pattern).font(.callout).foregroundStyle(Color.ink).tint(Color.accent).frame(minHeight: 44)
+            }
+            .padding(20)
+        }
+        .background(Backdrop())
+        .navigationTitle("Оформление").navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func sample(_ text: String, isOwn: Bool) -> some View {
+        Text(text).font(.system(size: textSize * systemScale)).foregroundStyle(Color.ink)
+            .padding(.horizontal, 12).padding(.vertical, 8)
+            .background(isOwn ? Color.bubbleOwn : .bubbleOther, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .frame(maxWidth: .infinity, alignment: isOwn ? .trailing : .leading)
     }
 }
 
@@ -58,46 +108,49 @@ struct NotificationCheckScreen: View {
 
     var body: some View {
         List {
-            Section {
-                ForEach(checks) { check in
-                    HStack(alignment: .top, spacing: 14) {
-                        Image(systemName: check.isOK ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                            .foregroundStyle(check.isOK ? Color.accent : .orange).font(.title2)
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(check.id).font(.headline)
-                            Text(check.detail).font(.subheadline).foregroundStyle(.secondary)
-                        }
-                    }
-                    .accessibilityElement(children: .combine)
-                }
-            }
-            if AppInfo.supportsPush {
+            Group {
                 Section {
-                    Button("Прислать пробное уведомление") {
-                        isBusy = true
-                        Task {
-                            do {
-                                let (_, gate) = try await model.connect()
-                                try await gate.sendTestPush()
-                                testResult = "Отправлено. Уведомление должно появиться в течение нескольких секунд. Заблокируйте телефон и повторите, чтобы проверить звук."
-                            } catch { testResult = error.userText }
-                            isBusy = false
+                    ForEach(checks) { check in
+                        HStack(alignment: .top, spacing: 14) {
+                            Image(systemName: check.isOK ? "checkmark.circle" : "exclamationmark.triangle")
+                                .foregroundStyle(check.isOK ? Color.accent : .orange).font(.title2)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(check.id).font(.headline)
+                                Text(check.detail).font(.subheadline).foregroundStyle(Color.dim)
+                            }
                         }
+                        .accessibilityElement(children: .combine)
                     }
-                    .disabled(isBusy)
-                    if let testResult { Text(testResult).font(.subheadline) }
                 }
-            }
-            if let last = ErrorLog.last {
-                Section("Последняя ошибка") {
-                    Text(last.date.formatted(date: .abbreviated, time: .standard)).font(.subheadline)
-                    Text(last.text).font(.footnote.monospaced()).textSelection(.enabled)
+                if AppInfo.supportsPush {
+                    Section {
+                        Button("Прислать пробное уведомление") {
+                            isBusy = true
+                            Task {
+                                do {
+                                    let (_, gate) = try await model.connect()
+                                    try await gate.sendTestPush()
+                                    testResult = "Отправлено. Уведомление должно появиться в течение нескольких секунд. Заблокируйте телефон и повторите, чтобы проверить звук."
+                                } catch { testResult = error.userText }
+                                isBusy = false
+                            }
+                        }
+                        .disabled(isBusy)
+                        if let testResult { Text(testResult).font(.subheadline) }
+                    }
                 }
+                if let last = ErrorLog.last {
+                    Section("Последняя ошибка") {
+                        Text(last.date.formatted(date: .abbreviated, time: .standard)).font(.subheadline)
+                        Text(last.text).font(.footnote.monospaced()).textSelection(.enabled)
+                    }
+                }
+                Section { Button("Открыть настройки iPhone") { if let url = URL(string: UIApplication.openNotificationSettingsURLString) { UIApplication.shared.open(url) } } }
             }
-            Section { Button("Открыть настройки iPhone") { if let url = URL(string: UIApplication.openNotificationSettingsURLString) { UIApplication.shared.open(url) } } }
+            .listRowBackground(Color.field)
         }
         .clearList()
-        .navigationTitle("Проверка уведомлений")
+        .navigationTitle("Уведомления").navigationBarTitleDisplayMode(.inline)
         .refreshable { await run() }
         .task { await run() }
     }
@@ -136,29 +189,32 @@ struct DevicesScreen: View {
 
     var body: some View {
         List {
-            Section {
-                ForEach(devices) { device in
-                    HStack {
-                        VStack(alignment: .leading) {
-                            Text(device.displayName ?? "Телефон").font(.headline)
-                            if let seen = device.lastSeen { Text("Был в сети \(Date(timeIntervalSince1970: Double(seen) / 1000).formatted(date: .abbreviated, time: .shortened))").font(.subheadline).foregroundStyle(.secondary) }
-                        }
-                        Spacer()
-                        if member == nil, device.id == model.me?.deviceId { Text("Этот телефон").font(.subheadline) } else {
-                            Button("Отключить", role: .destructive) { target = device }.buttonStyle(.borderless)
+            Group {
+                Section {
+                    ForEach(devices) { device in
+                        HStack {
+                            VStack(alignment: .leading) {
+                                Text(device.displayName ?? "Телефон").font(.headline)
+                                if let seen = device.lastSeen { Text("Был в сети \(Date(timeIntervalSince1970: Double(seen) / 1000).formatted(date: .abbreviated, time: .shortened))").font(.subheadline).foregroundStyle(Color.dim) }
+                            }
+                            Spacer()
+                            if member == nil, device.id == model.me?.deviceId { Text("Этот телефон").font(.subheadline) } else {
+                                Button("Отключить", role: .destructive) { target = device }.buttonStyle(.borderless)
+                            }
                         }
                     }
-                }
-            } footer: { Text("Отключённый телефон сразу теряет доступ. Переписка на нём удалится, когда он выйдет в сеть.") }
-            if member != nil {
-                Section {
-                    Button("Пригласить новый телефон") { isInviting = true }
-                    Button("Удалить из круга", role: .destructive) { isRemoving = true }
+                } footer: { Text("Отключённый телефон сразу теряет доступ. Переписка на нём удалится, когда он выйдет в сеть.") }
+                if member != nil {
+                    Section {
+                        Button("Пригласить новый телефон") { isInviting = true }
+                        Button("Удалить из круга", role: .destructive) { isRemoving = true }
+                    }
                 }
             }
+            .listRowBackground(Color.field)
         }
         .clearList()
-        .navigationTitle(member?.displayName ?? "Мои устройства")
+        .navigationTitle(member?.displayName ?? "Мои устройства").navigationBarTitleDisplayMode(.inline)
         .task { await load() }
         .sheet(isPresented: $isInviting) { InviteSheet(member: member) }
         .confirmationDialog("Отключить этот телефон?", isPresented: Binding(get: { target != nil }, set: { if !$0 { target = nil } }), titleVisibility: .visible) {
@@ -196,12 +252,12 @@ struct RecoveryKeyScreen: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                Text("С этим ключом новый телефон откроет старую переписку. Он хранится в Связке ключей, а если включён iCloud, перейдёт на новый iPhone сам.").font(.title3)
+                Text("С этим ключом новый телефон откроет старую переписку. Он хранится в Связке ключей, а если включён iCloud, перейдёт на новый iPhone сам.").font(.body)
                 if let key = model.recoveryKey {
-                    Text(isShown ? key : String(repeating: "•", count: 24)).font(.title3.monospaced()).textSelection(.enabled)
+                    Text(isShown ? key : String(repeating: "•", count: 24)).font(.body.monospaced()).textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading).padding(18).card().privacySensitive()
                     Button(isShown ? "Скрыть" : "Показать") { isShown.toggle() }.buttonStyle(BigButton())
-                    Text("Запишите ключ на бумаге и храните с документами. Никому его не пересылайте: ни администратору, ни «поддержке».").foregroundStyle(.secondary)
+                    Text("Запишите ключ на бумаге и храните с документами. Никому его не пересылайте: ни администратору, ни «поддержке».").foregroundStyle(Color.dim)
                 } else {
                     Button(isBusy ? "Создаём…" : "Создать ключ") {
                         isBusy = true
@@ -211,12 +267,12 @@ struct RecoveryKeyScreen: View {
                         }
                     }
                     .buttonStyle(BigButton()).disabled(isBusy)
-                    if isBusy { Text("При слабой связи это занимает до пары минут. Экран можно закрыть.").foregroundStyle(.secondary) }
+                    if isBusy { Text("При слабой связи это занимает до пары минут. Экран можно закрыть.").foregroundStyle(Color.dim) }
                 }
             }
             .padding(24)
         }
         .background(Backdrop())
-        .navigationTitle("Ключ восстановления")
+        .navigationTitle("Ключ восстановления").navigationBarTitleDisplayMode(.inline)
     }
 }

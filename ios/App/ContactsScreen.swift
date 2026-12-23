@@ -2,34 +2,64 @@ import CoreImage.CIFilterBuiltins
 import RyadomCore
 import SwiftUI
 
-/// Главный экран для старших: крупный портрет, имя и две большие кнопки.
 struct ContactsScreen: View {
     @Environment(AppModel.self) private var model
     @State private var isInviting = false
+    @State private var search = ""
+    @State private var path: [Member] = []
+
+    private var isAdmin: Bool { model.me?.isAdmin == true }
+    private var people: [Member] {
+        model.contacts.filter { search.isEmpty || $0.displayName.localizedCaseInsensitiveContains(search) }
+            .sorted { $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending }
+    }
+    private var letters: [(letter: String, people: [Member])] {
+        Dictionary(grouping: people) { $0.displayName.first.map { $0.isLetter ? $0.uppercased() : "#" } ?? "#" }
+            .map { (letter: $0.key, people: $0.value) }
+            .sorted { $0.letter.localizedStandardCompare($1.letter) == .orderedAscending }
+    }
+    private var soon: [(member: Member, days: Int)] {
+        model.contacts.compactMap { member in member.birthday.map { (member: member, days: $0.daysLeft()) } }
+            .filter { $0.days <= 30 }.sorted { $0.days < $1.days }
+    }
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(spacing: 16) {
-                    ForEach(model.pendingClaims) { ClaimCard(claim: $0) }
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 300), spacing: 16)], spacing: 16) {
-                        ForEach(model.contacts) { MemberCard(member: $0) }
-                    }
-                    if model.contacts.isEmpty {
-                        ContentUnavailableView("Пока здесь только вы", systemImage: "person.2",
-                                               description: Text(model.me?.isAdmin == true ? "Пригласите первого человека." : "Администратор скоро пригласит остальных."))
-                    }
-                    if model.me?.isAdmin == true {
-                        Button("Пригласить человека") { isInviting = true }.buttonStyle(BigButton())
-                    }
+        NavigationStack(path: $path) {
+            List {
+                ForEach(model.pendingClaims) { ClaimCard(claim: $0).padding(.horizontal, 8).padding(.vertical, 6).plainRow() }
+                if isAdmin, search.isEmpty {
+                    Button { isInviting = true } label: { InfoRow(icon: "qrcode", title: "Пригласить человека", detail: "Личная ссылка или QR-код") }
+                        .buttonStyle(RowButton()).plainRow()
                 }
-                .padding(16)
+                if search.isEmpty, !soon.isEmpty {
+                    header("Скоро день рождения")
+                    ForEach(soon, id: \.member.id) { item in ContactRow(member: item.member, note: Birthday.left(item.days)) { path = [item.member] } }
+                }
+                ForEach(letters, id: \.letter) { group in
+                    header(group.letter)
+                    ForEach(group.people) { member in ContactRow(member: member) { path = [member] } }
+                }
             }
-            .background(Backdrop())
+            .listStyle(.plain).clearList()
+            .environment(\.defaultMinListRowHeight, 0)
+            .overlay {
+                if model.contacts.isEmpty, model.pendingClaims.isEmpty {
+                    ContentUnavailableView {
+                        Label("Пока здесь только вы", systemImage: "person.2").symbolVariant(.none)
+                    } description: { Text(isAdmin ? "Пригласите первого человека." : "Администратор скоро пригласит остальных.") }
+                } else if !search.isEmpty, people.isEmpty { ContentUnavailableView.search(text: search) }
+            }
             .navigationTitle("Контакты")
+            .toolbar {
+                if isAdmin {
+                    ToolbarItem(placement: .topBarTrailing) { Button { isInviting = true } label: { Label("Пригласить человека", systemImage: "plus") } }
+                }
+            }
+            .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: "Найти контакт")
             .refreshable { await model.refresh() }
-            .task(id: model.me?.isAdmin) {
-                guard model.me?.isAdmin == true else { return }
+            .navigationDestination(for: Member.self) { ProfileScreen(member: $0) }
+            .task(id: isAdmin) {
+                guard isAdmin else { return }
                 while !Task.isCancelled { // пока экран открыт, новые заявки появляются сами
                     try? await Task.sleep(for: .seconds(8))
                     if !Task.isCancelled { await model.refresh() }
@@ -38,28 +68,40 @@ struct ContactsScreen: View {
             .sheet(isPresented: $isInviting) { InviteSheet() }
         }
     }
+
+    private func header(_ text: String) -> some View { SectionTitle(text).padding(.horizontal, 10).padding(.top, 16).padding(.bottom, 4).plainRow() }
 }
 
-private struct MemberCard: View {
+private struct ContactRow: View {
     @Environment(AppModel.self) private var model
     let member: Member
+    var note: String?
+    let open: () -> Void
 
     var body: some View {
-        VStack(spacing: 18) {
-            HStack(spacing: 18) {
-                Avatar(name: member.displayName, id: member.userId, size: 92)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(member.displayName).font(.title.weight(.semibold)).lineLimit(2).minimumScaleFactor(0.7)
-                    if let birthday = member.birthday { Label(birthday.shown, systemImage: "gift").foregroundStyle(.secondary) }
+        HStack(spacing: 0) {
+            Button(action: open) {
+                HStack(spacing: 12) {
+                    Avatar(name: member.displayName, id: member.userId, size: 42)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(member.displayName).font(.callout.weight(.semibold)).foregroundStyle(Color.ink).lineLimit(1)
+                        if let birthday = member.birthday { Text(birthday.shown).font(.subheadline).foregroundStyle(Color.dim) }
+                    }
+                    Spacer(minLength: 6)
+                    if let note { Text(note).font(.footnote).foregroundStyle(Color.dim) }
                 }
-                Spacer(minLength: 0)
+                .padding(.vertical, 8)
             }
-            HStack(spacing: 12) {
-                Button { model.calls.start(to: member) } label: { Label("Позвонить", systemImage: "phone.fill").lineLimit(1).minimumScaleFactor(0.7) }.buttonStyle(BigButton())
-                Button { Task { await model.openChat(with: member) } } label: { Label("Написать", systemImage: "bubble.left.fill").lineLimit(1).minimumScaleFactor(0.7) }.buttonStyle(BigButton(quiet: true))
+            .buttonStyle(RowButton())
+            if note == nil {
+                Button { model.calls.start(to: member) } label: {
+                    Image(systemName: "phone").font(.system(size: 19)).foregroundStyle(Color.link).frame(width: 48, height: 48).contentShape(Rectangle())
+                }
+                .buttonStyle(PressButton())
+                .accessibilityLabel("Позвонить: \(member.displayName)")
             }
         }
-        .padding(18).card()
+        .plainRow()
     }
 }
 
@@ -69,18 +111,19 @@ private struct ClaimCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(claim.newDevice ? "\(claim.displayName) входит с нового телефона" : "\(claim.displayName) просит разрешения войти").font(.title2.bold())
-            Text("Позвоните этому человеку. На его экране должны быть те же цифры:")
-            Text(claim.pairingCode).font(.system(size: 44, weight: .bold, design: .rounded).monospacedDigit()).frame(maxWidth: .infinity)
+            Text(claim.newDevice ? "\(claim.displayName) входит с нового телефона" : "\(claim.displayName) просит разрешения войти").font(.headline)
+            Text("Позвоните этому человеку. На его экране должны быть те же цифры:").font(.subheadline)
+            Text(claim.pairingCode).font(.system(size: 40, weight: .bold).monospacedDigit()).frame(maxWidth: .infinity)
             Text("\(claim.deviceModel), \(Date(timeIntervalSince1970: Double(claim.createdAt)).formatted(date: .omitted, time: .shortened)), адрес \(claim.ip)")
-                .font(.footnote).foregroundStyle(.secondary)
+                .font(.footnote).foregroundStyle(Color.dim)
             HStack(spacing: 12) {
                 Button("Впустить") { Task { await model.decide(claim, approve: true) } }.buttonStyle(BigButton())
                 Button("Отклонить") { Task { await model.decide(claim, approve: false) } }.buttonStyle(BigButton(quiet: true))
             }
         }
-        .padding(18).card()
-        .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).stroke(.accent, lineWidth: 2))
+        .foregroundStyle(Color.ink)
+        .padding(16).card()
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.accent, lineWidth: 1.5))
     }
 }
 
@@ -112,12 +155,12 @@ struct InviteSheet: View {
 
     @ViewBuilder private var form: some View {
         if let member {
-            Text("\(member.displayName) сможет войти с нового телефона. Старый продолжит работать, пока вы его не отключите.").font(.title3)
+            Text("\(member.displayName) сможет войти с нового телефона. Старый продолжит работать, пока вы его не отключите.").font(.body)
         } else {
-            Text("Каждое приглашение только для одного человека. Как его назвать в контактах?").font(.title3)
-            TextField("Например, бабушка Нина", text: $name).font(.title2).padding(18).card()
+            Text("Каждое приглашение только для одного человека. Как его назвать в контактах?").font(.body)
+            TextField("Например, бабушка Нина", text: $name).font(.body).padding(16).card()
         }
-        if let error { Text(error).foregroundStyle(Color.callEnd) }
+        if let error { Text(error).foregroundStyle(Color.danger) }
         Button(isBusy ? "Создаём…" : "Создать приглашение") {
             isBusy = true
             Task {
@@ -132,15 +175,15 @@ struct InviteSheet: View {
     }
 
     @ViewBuilder private func ready(_ invite: NewInvite) -> some View {
-        Text("1. Отправьте ссылку").font(.title2.bold())
+        Text("1. Отправьте ссылку").font(.title3.bold())
         if let qr = Self.qr(invite.link) {
             Image(uiImage: qr).interpolation(.none).resizable().scaledToFit().frame(maxWidth: 220).padding(14).background(.white, in: RoundedRectangle(cornerRadius: 20))
                 .frame(maxWidth: .infinity).accessibilityLabel("QR-код приглашения")
         }
         ShareLink(item: invite.link) { Text("Отправить ссылку") }.buttonStyle(BigButton())
-        Text("2. Код назовите голосом").font(.title2.bold())
-        Text(invite.code).font(.system(size: 52, weight: .bold, design: .rounded).monospacedDigit()).frame(maxWidth: .infinity)
-        Text("Не пишите код рядом со ссылкой: по отдельности они бесполезны для посторонних. Приглашение сработает один раз и действует 48 часов. Потом вы увидите заявку и решите, впустить ли человека.").foregroundStyle(.secondary)
+        Text("2. Код назовите голосом").font(.title3.bold())
+        Text(invite.code).font(.system(size: 52, weight: .bold, design: .default).monospacedDigit()).frame(maxWidth: .infinity)
+        Text("Не пишите код рядом со ссылкой: по отдельности они бесполезны для посторонних. Приглашение сработает один раз и действует 48 часов. Потом вы увидите заявку и решите, впустить ли человека.").foregroundStyle(Color.dim)
     }
 
     static func qr(_ text: String) -> UIImage? {
@@ -154,6 +197,18 @@ struct InviteSheet: View {
 extension Birthday {
     var shown: String {
         let date = DateComponents(calendar: .current, year: 2000, month: month, day: day).date ?? .now
-        return date.formatted(.dateTime.day().month(.wide).locale(Locale(identifier: "ru_RU")))
+        return date.formatted(.dateTime.day().month(.wide).locale(.russian))
+    }
+
+    var withYear: String { year.map { "\(shown) \($0) г." } ?? shown }
+
+    static func left(_ days: Int) -> String {
+        switch days {
+        case 0: return "сегодня"
+        case 1: return "завтра"
+        default:
+            let word = (11 ... 14).contains(days % 100) ? "дней" : days % 10 == 1 ? "день" : (2 ... 4).contains(days % 10) ? "дня" : "дней"
+            return "через \(days) \(word)"
+        }
     }
 }

@@ -74,14 +74,17 @@ jobs:
         run: |
           set -o pipefail
           mkdir -p build
-          id=$(xcrun simctl list devices available -j | jq -r '[.devices | to_entries | sort_by(.key) | reverse[] | select(.key | contains("iOS")) | .value[] | select(.name | startswith("iPhone"))][0].udid')
-          xcrun simctl list devices available | grep "$id"
-          xcodebuild test -project Ryadom.xcodeproj -scheme RyadomTrial -configuration Debug -destination "id=$id" \
-            -derivedDataPath build/sim -clonedSourcePackagesDirPath build/packages -resultBundlePath build/ui.xcresult \
-            CODE_SIGN_IDENTITY=- ONLY_ACTIVE_ARCH=YES > build/sim.log 2>&1 || {
-              grep -E "error:|fatal|crash" build/sim.log | sort -u | head -40; tail -30 build/sim.log; failed=1; }
-          grep -E "Test Case|Executed" build/sim.log || true
-          xcrun xcresulttool export attachments --path build/ui.xcresult --output-path build/screens || true
+          for kind in iPhone iPad; do
+            id=$(xcrun simctl list devices available -j | jq -r --arg kind "$kind" '[.devices | to_entries | sort_by(.key) | reverse[] | select(.key | contains("iOS")) | .value[] | select(.name | startswith($kind))][0].udid')
+            xcrun simctl list devices available | grep "$id"
+            only=(); [[ $kind == iPad ]] && only=(-only-testing:LaunchTests/LaunchTests/testWide)
+            xcodebuild test -project Ryadom.xcodeproj -scheme RyadomTrial -configuration Debug -destination "id=$id" ${only[@]+"${only[@]}"} \
+              -derivedDataPath build/sim -clonedSourcePackagesDirPath build/packages -resultBundlePath build/$kind.xcresult \
+              CODE_SIGN_IDENTITY=- ONLY_ACTIVE_ARCH=YES > build/sim.log 2>&1 || {
+                grep -E "error:|fatal|crash" build/sim.log | sort -u | head -40; tail -30 build/sim.log; failed=1; }
+            grep -E "Test Case|Executed" build/sim.log || true
+            xcrun xcresulttool export attachments --path build/$kind.xcresult --output-path build/screens/$kind || true
+          done
           [[ -z ${failed:-} ]]
       - uses: actions/upload-artifact@v5
         if: always()

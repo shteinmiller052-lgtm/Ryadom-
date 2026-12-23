@@ -24,6 +24,17 @@ public struct Birthday: Codable, Hashable, Sendable {
 
     public var text: String { (year.map { String(format: "%04d-", $0) } ?? "") + String(format: "%02d-%02d", month, day) }
 
+    /// Сколько дней осталось: 0 сегодня, 1 завтра. 29 февраля в обычный год празднуют 1 марта.
+    public func daysLeft(from now: Date = .now, calendar: Calendar = .current) -> Int {
+        let today = calendar.startOfDay(for: now), year = calendar.component(.year, from: today)
+        for y in year ... year + 1 {
+            if let next = calendar.date(from: DateComponents(year: y, month: month, day: day)), next >= today {
+                return calendar.dateComponents([.day], from: today, to: next).day ?? 0
+            }
+        }
+        return 0
+    }
+
     public init(from decoder: Decoder) throws {
         let text = try decoder.singleValueContainer().decode(String.self)
         guard let value = Birthday(text) else { throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "дата")) }

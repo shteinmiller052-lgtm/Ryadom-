@@ -16,6 +16,23 @@ final class CoreTests: XCTestCase {
         }
     }
 
+    func testSafetyCodeIsSameForBoth() {
+        let a = (user: "@a:x", key: "AAA"), b = (user: "@b:x", key: "BBB")
+        let code = SafetyCode.make(a, b)
+        XCTAssertEqual(code, SafetyCode.make(b, a))
+        XCTAssertNotEqual(code, SafetyCode.make(a, (user: "@b:x", key: "BBC")))
+        XCTAssertEqual(code, ["90936", "03124", "58499", "39340", "90546", "48280", "79807", "17760"]) // образец для Android
+    }
+
+    func testDaysToBirthday() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Europe/Moscow")!
+        let now = calendar.date(from: DateComponents(year: 2026, month: 12, day: 23, hour: 21))!
+        for (day, month, left) in [(23, 12, 0), (24, 12, 1), (22, 12, 364), (1, 1, 9), (29, 2, 68)] {
+            XCTAssertEqual(Birthday(day: day, month: month)?.daysLeft(from: now, calendar: calendar), left, "\(day).\(month)")
+        }
+    }
+
     func testPairingCodeDependsOnKeyAndClaim() {
         let a = DeviceKey().publicKey, b = DeviceKey().publicKey
         XCTAssertEqual(PairingCode.make(claimID: "x", publicKey: a), PairingCode.make(claimID: "x", publicKey: a))

@@ -1,0 +1,20 @@
+#if DEBUG
+import Foundation
+
+// Образцы для снимков экранов в проверке. В сборку для людей не попадают.
+extension ChatSummary {
+    public init(sample id: String, peer: String, preview: String, date: Date, unread: Int = 0, isFavourite: Bool = false) {
+        self.init(id: id, title: "", peerID: peer, preview: preview, date: date, unread: unread, isFavourite: isFavourite)
+    }
+}
+
+extension ChatMessage {
+    public init(sample id: String, from sender: String, isOwn: Bool, _ text: String, date: Date, quote: Quote? = nil, reactions: [Reaction] = [], isEdited: Bool = false, status: Status = .read) {
+        self.init(id: id, eventID: "$" + id, sender: sender, isOwn: isOwn, text: text, date: date, isEdited: isEdited, isContent: true,
+                  quote: quote, reactions: reactions, status: status)
+    }
+}
+
+extension ChatMessage.Quote { public init(sampleFrom sender: String, _ text: String) { self.init(sender: sender, text: text) } }
+extension ChatMessage.Reaction { public init(sample emoji: String, count: Int = 1, isMine: Bool = false) { self.init(emoji: emoji, count: count, isMine: isMine) } }
+#endif

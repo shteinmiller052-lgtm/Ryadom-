@@ -1,0 +1,78 @@
+#if DEBUG
+import RyadomCore
+import RyadomMatrix
+import UIKit
+
+/// Выдуманный круг для снимков экранов: `-demo YES` при запуске. Только в отладочной сборке.
+enum Demo {
+    static let isOn = UserDefaults.standard.bool(forKey: "demo")
+
+    private static func decode<T: Decodable>(_ json: String) -> T { try! JSONDecoder().decode(T.self, from: Data(json.utf8)) }
+    private static func ago(_ minutes: Double) -> Date { Date(timeIntervalSinceNow: -minutes * 60) }
+    private static func birthday(in days: Int) -> String {
+        let date = Calendar.current.dateComponents([.month, .day], from: .now + Double(days) * 86400)
+        return String(format: "%02d-%02d", date.month ?? 1, date.day ?? 1)
+    }
+
+    static let me: Me = decode(#"{"userId":"@misha","displayName":"Миша","role":"admin","deviceId":"D","familyName":"рядом"}"#)
+    static let members: [Member] = decode("""
+    [{"userId":"@misha","displayName":"Миша","role":"admin","birthday":"1990-05-02"},
+     {"userId":"@anna","displayName":"Анна Соколова","role":"member","birthday":"1988-03-14"},
+     {"userId":"@liza","displayName":"Лиза Орлова","role":"member","birthday":"\(birthday(in: 12))"},
+     {"userId":"@viktor","displayName":"Виктор Ильич","role":"member","birthday":"08-19"},
+     {"userId":"@nina","displayName":"Нина Белова","role":"member","birthday":"1951-\(birthday(in: 7))"},
+     {"userId":"@oleg","displayName":"Олег Крылов","role":"member","birthday":"11-03"}]
+    """)
+    static let claims: [PendingClaim] = UserDefaults.standard.bool(forKey: "demoClaim") ? decode("""
+    [{"id":"c1","displayName":"Марк Левин","publicKey":"AAAA","deviceModel":"iPhone16,1","ip":"203.0.113.7","createdAt":\(Int(Date.now.timeIntervalSince1970)),"newDevice":false}]
+    """) : []
+
+    static let chats: [ChatSummary] = [
+        .init(sample: "!anna", peer: "@anna", preview: "Вы: Конечно! Уже считаем дни", date: ago(4), isFavourite: true),
+        .init(sample: "!liza", peer: "@liza", preview: "Ключи у соседки, если что", date: ago(31), unread: 3),
+        .init(sample: "!viktor", peer: "@viktor", preview: "Вы: Завтра наберу после обеда, расскажу всё по порядку", date: ago(96)),
+        .init(sample: "!oleg", peer: "@oleg", preview: "Кофе спасает", date: ago(60 * 26), unread: 1),
+        .init(sample: "!nina", peer: "@nina", preview: "Спасибо, дорогие мои", date: ago(60 * 24 * 5)),
+    ]
+
+    static let messages: [ChatMessage] = [
+        .init(sample: "1", from: "@anna", isOwn: false, "Как вы там? У нас минус двадцать", date: ago(60 * 25)),
+        .init(sample: "2", from: "@misha", isOwn: true, "Замело по самые окна. Чистим!", date: ago(60 * 24.5), reactions: [.init(sample: "😮")]),
+        .init(sample: "3", from: "@anna", isOwn: false, "Ничего себе! А у нас только дождь", date: ago(40)),
+        .init(sample: "4", from: "@anna", isOwn: false, "Мы взяли билеты: вылетаем из Бостона первого вечером, с пересадкой, и второго утром уже будем в Казани.", date: ago(39), reactions: [.init(sample: "❤️", isMine: true), .init(sample: "👍", count: 2)]),
+        .init(sample: "5", from: "@anna", isOwn: false, "Встретите нас?", date: ago(38), isEdited: true),
+        .init(sample: "6", from: "@misha", isOwn: true, "Конечно! Уже считаем дни", date: ago(5), quote: .init(sampleFrom: "@anna", "Встретите нас?"), reactions: [.init(sample: "❤️")]),
+        .init(sample: "7", from: "@misha", isOwn: true, "Папа греет машину", date: ago(4), status: .sent),
+    ]
+
+    static let calls: [CallHistoryItem] = [
+        .init(id: "1", peer: "@anna", direction: .outgoing, startedAt: ago(50), duration: 754, reason: .local),
+        .init(id: "2", peer: "@viktor", direction: .incoming, startedAt: ago(60 * 7), duration: nil, reason: .missed),
+        .init(id: "3", peer: "@nina", direction: .incoming, startedAt: ago(60 * 27), duration: 92, reason: .remote),
+    ]
+
+    /// Нарисованный пейзаж вместо чьего-либо портрета.
+    static var photo: UIImage {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        return UIGraphicsImageRenderer(size: CGSize(width: 960, height: 960), format: format).image { context in
+            let cg = context.cgContext
+            UIColor(red: 0.98, green: 0.80, blue: 0.62, alpha: 1).setFill()
+            cg.fill(CGRect(x: 0, y: 0, width: 960, height: 960))
+            UIColor(red: 1, green: 0.95, blue: 0.80, alpha: 1).setFill()
+            cg.fillEllipse(in: CGRect(x: 560, y: 180, width: 190, height: 190))
+            for (y, color) in [(480.0, UIColor(red: 0.55, green: 0.62, blue: 0.75, alpha: 1)), (640.0, UIColor(red: 0.29, green: 0.40, blue: 0.55, alpha: 1))] {
+                color.setFill()
+                cg.move(to: CGPoint(x: 0, y: y + 120))
+                cg.addLine(to: CGPoint(x: 300, y: y - 90))
+                cg.addLine(to: CGPoint(x: 520, y: y + 80))
+                cg.addLine(to: CGPoint(x: 760, y: y - 40))
+                cg.addLine(to: CGPoint(x: 960, y: y + 110))
+                cg.addLine(to: CGPoint(x: 960, y: 960))
+                cg.addLine(to: CGPoint(x: 0, y: 960))
+                cg.fillPath()
+            }
+        }
+    }
+}
+#endif

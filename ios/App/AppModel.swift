@@ -63,7 +63,7 @@ final class AppModel {
     var tab = Tab.chats
     var chatPath: [String] = []
 
-    enum Tab: Hashable { case chats, calls, contacts, settings }
+    enum Tab: Hashable { case chats, contacts, calls, settings }
 
     let calls = CallCenter()
     @ObservationIgnored private var matrix: MatrixSession?
@@ -79,6 +79,14 @@ final class AppModel {
     func title(of chat: ChatSummary) -> String { chat.peerID.map(name(of:)) ?? chat.title }
 
     init() {
+        PhotoStore.shared.address = { [weak self] user in
+            guard let self else { throw MatrixError.notReady }
+            return try await self.connect().0.photoAddress(of: user)
+        }
+        PhotoStore.shared.download = { [weak self] address in
+            guard let self else { throw MatrixError.notReady }
+            return try await self.connect().0.photo(at: address)
+        }
         calls.services = { [weak self] in
             guard let self else { throw MatrixError.notReady }
             return try await self.connect()
@@ -92,6 +100,9 @@ final class AppModel {
 
     func launch() async {
         guard stage == .launching else { return }
+        #if DEBUG
+        if Demo.isOn { return showDemo() }
+        #endif
         // Keychain переживает удаление приложения, а база с ключами нет: такой вход уже не восстановить.
         if let old = try? SharedStore.loadSession(), !FileManager.default.fileExists(atPath: SharedStore.root.appendingPathComponent(old.storeID).path) {
             for key in ["session", "join", "recovery-needed"] { Keychain.delete(key) }
@@ -286,6 +297,9 @@ final class AppModel {
     // MARK: Данные
 
     func refresh() async {
+        #if DEBUG
+        if Demo.isOn { return }
+        #endif
         do {
             let (_, gate) = try await connect()
             async let me = gate.me()
@@ -324,6 +338,19 @@ final class AppModel {
             let room = try await matrix.directRoom(with: member.userId)
             tab = .chats
             chatPath = [room]
+        } catch { alert = error.userText }
+    }
+
+    func setPinned(_ chat: ChatSummary) async {
+        do { try await connect().0.setFavourite(chat.id, !chat.isFavourite) } catch { alert = error.userText }
+    }
+
+    /// Своё фото профиля. Его видят все контакты.
+    func setMyPhoto(_ photo: UIImage?) async {
+        guard let me else { return }
+        do {
+            try await connect().0.setPhoto(photo?.jpegData(compressionQuality: 0.85))
+            PhotoStore.shared.setOwn(photo, for: me.userId)
         } catch { alert = error.userText }
     }
 
@@ -392,6 +419,7 @@ final class AppModel {
         connecting = nil
         if let folder { try? FileManager.default.removeItem(at: SharedStore.root.appendingPathComponent(folder)) }
         for file in ["me.json", "members.json", "names.json", "calls.json"] { try? FileManager.default.removeItem(at: SharedStore.root.appendingPathComponent(file)) }
+        PhotoStore.shared.wipe()
         chats = []
         members = []
         me = nil
@@ -402,4 +430,20 @@ final class AppModel {
     }
 
     func restart() { stage = .welcome }
+
+    #if DEBUG
+    /// Выдуманные люди и сообщения для снимков экранов в проверке. Сети нет.
+    private func showDemo() {
+        me = Demo.me
+        members = Demo.members
+        chats = Demo.chats
+        pendingClaims = Demo.claims
+        link = .online
+        recoveryKey = "ОБРАЗЕЦ"
+        calls.showDemo(Demo.calls)
+        PhotoStore.shared.address = nil
+        PhotoStore.shared.choose(Demo.photo, for: Demo.members[1].userId)
+        stage = .main
+    }
+    #endif
 }

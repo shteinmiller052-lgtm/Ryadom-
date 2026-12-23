@@ -9,33 +9,51 @@ struct CallsScreen: View {
 
     var body: some View {
         NavigationStack {
-            List(items) { item in
-                Button {
-                    if let member = model.members.first(where: { $0.userId == item.peer }) { model.calls.start(to: member) }
-                } label: {
-                    HStack(spacing: 14) {
-                        Avatar(name: model.name(of: item.peer), id: item.peer)
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(model.name(of: item.peer)).font(.title3.weight(.semibold)).foregroundStyle(item.isMissed ? Color.callEnd : .primary)
-                            Label(details(item), systemImage: item.direction == .outgoing ? "arrow.up.right" : "arrow.down.left").font(.subheadline).foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        Text(item.startedAt, format: .dateTime.day().month(.abbreviated).hour().minute()).font(.subheadline).foregroundStyle(.secondary)
+            List {
+                if !model.calls.history.isEmpty {
+                    Picker("Какие звонки показать", selection: $onlyMissed) {
+                        Text("Все").tag(false)
+                        Text("Пропущенные").tag(true)
                     }
-                    .contentShape(Rectangle())
+                    .pickerStyle(.segmented).labelsHidden()
+                    .padding(.horizontal, 8).padding(.bottom, 8).plainRow()
                 }
-                .buttonStyle(.plain).accessibilityHint("Позвонить")
-                .listRowBackground(Color.clear).listRowSeparator(.hidden)
+                ForEach(items) { item in
+                    Button {
+                        if let member = model.members.first(where: { $0.userId == item.peer }) { model.calls.start(to: member) }
+                    } label: { row(item) }
+                        .buttonStyle(RowButton()).accessibilityHint("Позвонить").plainRow()
+                }
             }
             .listStyle(.plain).clearList()
-            .overlay { if items.isEmpty { ContentUnavailableView(onlyMissed ? "Пропущенных нет" : "Звонков пока не было", systemImage: "phone", description: Text("Позвонить можно из вкладки «Контакты».")) } }
-            .navigationTitle("Звонки")
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Toggle("Пропущенные", isOn: $onlyMissed.animation()).toggleStyle(.button)
+            .overlay {
+                if items.isEmpty {
+                    ContentUnavailableView {
+                        Label(onlyMissed ? "Пропущенных нет" : "Звонков пока не было", systemImage: "phone").symbolVariant(.none)
+                    } description: { Text("Позвонить можно из вкладки «Контакты» или из чата.") }
                 }
             }
+            .navigationTitle("Звонки")
         }
+    }
+
+    private func row(_ item: CallHistoryItem) -> some View {
+        HStack(spacing: 12) {
+            Avatar(name: model.name(of: item.peer), id: item.peer)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(model.name(of: item.peer)).font(.callout.weight(.semibold)).foregroundStyle(item.isMissed ? Color.danger : .ink).lineLimit(1)
+                HStack(spacing: 5) {
+                    Image(systemName: item.direction == .outgoing ? "arrow.up.right" : "arrow.down.left").font(.caption)
+                    Text(details(item)).font(.subheadline)
+                }
+                .foregroundStyle(Color.dim)
+            }
+            Spacer(minLength: 6)
+            Text(item.startedAt.brief).font(.footnote.monospacedDigit()).foregroundStyle(Color.dim)
+            Image(systemName: "phone").font(.system(size: 18)).foregroundStyle(Color.link).accessibilityHidden(true)
+        }
+        .padding(.vertical, 9)
+        .accessibilityElement(children: .combine)
     }
 
     private func details(_ item: CallHistoryItem) -> String {
@@ -44,54 +62,68 @@ struct CallsScreen: View {
     }
 }
 
+/// Экран звонка всегда тёмный: так спокойнее глазам ночью и ухо не подсвечивается.
 struct CallScreen: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var still
+    @Environment(\.accessibilityReduceTransparency) private var plain
+    let call: CallCenter.Call
 
     var body: some View {
-        if let call = model.calls.current {
-            ZStack {
-                Backdrop()
-                VStack(spacing: 18) {
-                    Spacer()
-                    PulsingAvatar(name: call.name, id: call.peer, isPulsing: call.machine.phase == .ringing)
-                    Text(call.name).font(.system(.largeTitle, design: .rounded).bold()).multilineTextAlignment(.center)
-                    if let start = call.connectedAt, call.machine.phase == .active {
-                        Text(start, style: .timer).font(.title2.monospacedDigit()).contentTransition(.numericText())
-                    } else {
-                        Text(call.statusText).font(.title2).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                    }
-                    Label("Сквозное шифрование", systemImage: "lock.fill").font(.subheadline).foregroundStyle(.secondary)
-                    Spacer()
-                    GlassGroup(spacing: 24) {
-                        HStack(spacing: 28) {
-                            labelled(call.isMuted ? "Включить микрофон" : "Микрофон") {
-                                RoundButton(icon: call.isMuted ? "mic.slash.fill" : "mic.fill", title: call.isMuted ? "Включить микрофон" : "Выключить микрофон",
-                                            tint: call.isMuted ? .accent : nil, foreground: call.isMuted ? .onAccent : .primary) { model.calls.toggleMute() }
-                            }
-                            labelled("Завершить") {
-                                RoundButton(icon: "phone.down.fill", title: "Завершить звонок", size: 88, tint: .callEnd, foreground: .white) { model.calls.hangUp() }
-                            }
-                            labelled("Громко") {
-                                RoundButton(icon: "speaker.wave.3.fill", title: "Громкая связь", tint: call.isSpeaker ? .accent : nil,
-                                            foreground: call.isSpeaker ? .onAccent : .primary) { model.calls.toggleSpeaker() }
-                            }
-                        }
-                    }
-                    .padding(.bottom, 36)
+        ZStack {
+            background
+            VStack(spacing: 10) {
+                Spacer()
+                PulsingAvatar(name: call.name, id: call.peer, isPulsing: call.machine.phase == .ringing).padding(.bottom, 16)
+                Text(call.name).font(.system(size: 29, weight: .bold)).multilineTextAlignment(.center).minimumScaleFactor(0.7).lineLimit(2)
+                if let start = call.connectedAt, call.machine.phase == .active {
+                    Text(start, style: .timer).font(.body.monospacedDigit())
+                } else {
+                    Text(call.statusText).font(.body).multilineTextAlignment(.center)
                 }
-                .padding(24)
+                Label("Сквозное шифрование", systemImage: "lock").symbolVariant(.none).font(.footnote).opacity(0.85)
+                Spacer()
+                Spacer()
+                HStack(alignment: .top, spacing: 20) {
+                    button("Микрофон", call.isMuted ? "mic.slash" : "mic", isOn: call.isMuted, hint: call.isMuted ? "Включить микрофон" : "Выключить микрофон") { model.calls.toggleMute() }
+                    button("Громко", "speaker.wave.2", isOn: call.isSpeaker, hint: call.isSpeaker ? "Выключить громкую связь" : "Включить громкую связь") { model.calls.toggleSpeaker() }
+                    button("Завершить", "phone.down", fill: .danger, hint: "Завершить звонок") { model.calls.hangUp() }
+                }
+                .padding(.bottom, 28)
             }
-            .animation(.smooth, value: call.statusText)
-            .onAppear { UIDevice.current.isProximityMonitoringEnabled = true }
-            .onDisappear { UIDevice.current.isProximityMonitoringEnabled = false }
+            .foregroundStyle(.white)
+            .padding(24)
         }
+        .animation(still ? nil : .smooth(duration: 0.22), value: call.statusText)
+        .onAppear { UIDevice.current.isProximityMonitoringEnabled = true }
+        .onDisappear { UIDevice.current.isProximityMonitoringEnabled = false }
     }
 
-    private func labelled(_ text: String, @ViewBuilder _ button: () -> some View) -> some View {
-        VStack(spacing: 10) {
-            button()
-            Text(text).font(.footnote).multilineTextAlignment(.center).frame(width: 88).fixedSize(horizontal: false, vertical: true).accessibilityHidden(true)
+    private var background: some View {
+        Color.hex(0x17212B)
+            .overlay {
+                if !plain, let photo = PhotoStore.shared.image(of: call.peer) {
+                    Image(uiImage: photo).resizable().scaledToFill().blur(radius: 40, opaque: true).overlay(Color.black.opacity(0.5))
+                }
+            }
+            .clipped()
+            .ignoresSafeArea()
+            .accessibilityHidden(true)
+    }
+
+    private func button(_ title: String, _ icon: String, isOn: Bool = false, fill: Color? = nil, hint: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 8) {
+                Image(systemName: icon).font(.system(size: 24)).foregroundStyle(isOn ? Color.hex(0x111827) : .white)
+                    .contentTransition(.symbolEffect(.replace))
+                    .frame(width: 62, height: 62)
+                    .background(fill ?? (isOn ? .white : .white.opacity(0.18)), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                Text(title).font(.footnote).lineLimit(1).minimumScaleFactor(0.7)
+            }
+            .frame(width: 84)
         }
+        .buttonStyle(PressButton())
+        .accessibilityLabel(hint)
     }
 }
 
@@ -103,10 +135,10 @@ private struct PulsingAvatar: View {
     @State private var phase = false
 
     var body: some View {
-        Avatar(name: name, id: id, size: 180)
+        Avatar(name: name, id: id, size: 150)
             .background {
                 if isPulsing, !reduceMotion {
-                    Circle().stroke(.accent, lineWidth: 3).scaleEffect(phase ? 1.5 : 1).opacity(phase ? 0 : 0.7)
+                    Circle().stroke(Color.accent, lineWidth: 2).scaleEffect(phase ? 1.45 : 1).opacity(phase ? 0 : 0.8)
                         .animation(.easeOut(duration: 1.8).repeatForever(autoreverses: false), value: phase)
                         .onAppear { phase = true }
                 }

@@ -96,8 +96,8 @@ func run() async throws {
     try check("заявка одобрена", status == "approved")
     try await mama.signIn(claim: c2, server: server)
     let family = try await mama.gate.members()
-    try check("оба видят друг друга в составе семьи", Set(family.map(\.userId)).isSuperset(of: [admin.matrix.userID, mama.matrix.userID]))
-    try check("день рождения виден семье", family.first { $0.userId == mama.matrix.userID }?.birthday?.text == "03-08")
+    try check("оба видят друг друга в списке участников", Set(family.map(\.userId)).isSuperset(of: [admin.matrix.userID, mama.matrix.userID]))
+    try check("день рождения виден участникам", family.first { $0.userId == mama.matrix.userID }?.birthday?.text == "03-08")
 
     print("— Ключи")
     try await admin.matrix.start()
@@ -155,6 +155,22 @@ func run() async throws {
     }
     try await a.edit(event, text: "Исправлено")
     try await wait("правка дошла") { mList.get.contains { $0.text == "Исправлено" && $0.isEdited } }
+
+    print("— Фото профиля и код безопасности")
+    let picture = Data([0xFF, 0xD8, 0xFF, 0xE0]) + Data(repeating: 7, count: 60000)
+    try await admin.matrix.setPhoto(picture)
+    let address = try await mama.matrix.photoAddress(of: admin.matrix.userID)
+    try check("контакт видит новое фото", address?.hasPrefix("mxc://") == true)
+    let received = try await mama.matrix.photo(at: address!)
+    try check("фото дошло целиком", received == picture)
+    try await admin.matrix.setPhoto(nil)
+    let gone = try await mama.matrix.photoAddress(of: admin.matrix.userID)
+    try check("фото убрано", (gone ?? "").isEmpty)
+    let codeA = try await admin.matrix.safetyCode(with: mama.matrix.userID), codeM = try await mama.matrix.safetyCode(with: admin.matrix.userID)
+    try check("код безопасности у двоих одинаковый", codeA?.count == 8 && codeA == codeM)
+    try await admin.matrix.setFavourite(room, true)
+    try await wait("чат закрепился") { admin.chats.get.first { $0.id == room }?.isFavourite == true }
+
     await mama.matrix.stop()
     try await a.send("Второе СЕКРЕТ-7319")
     try await wait("push о сообщении ушёл") { payload("message", after: before) != nil }
