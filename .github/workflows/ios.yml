@@ -53,13 +53,14 @@ jobs:
   # Библиотека Matrix для симулятора есть только под Apple Silicon, поэтому отдельная машина.
   # Очередь на неё бывает долгой; файл для установки этой проверки не ждёт.
   launch:
-    runs-on: macos-26
+    runs-on: macos-15 # на macos-26 машин Apple Silicon не хватает: задание снималось, не начавшись
     timeout-minutes: 45
     defaults: { run: { working-directory: ios } }
     steps:
       - uses: actions/checkout@v5
       - name: Проект Xcode
         run: |
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
           xcodebuild -version
           # Готовый файл с проверкой суммы: brew на Intel собирает XcodeGen из исходников 10 минут.
           curl -fsSLo "$RUNNER_TEMP/xcodegen.zip" https://github.com/yonaskolb/XcodeGen/releases/download/2.45.4/xcodegen.zip
