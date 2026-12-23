@@ -76,11 +76,14 @@ class FamilyTest {
     }
 
     private fun text(text: String, seconds: Int = 90) = find(By.textContains(text), text, seconds)
-    /** Экран мог смениться между поиском и нажатием, тогда кнопку ищем заново. */
-    private fun tap(text: String, seconds: Int = 90) {
-        repeat(3) { try { return find(By.text(text), text, seconds).click() } catch (_: StaleObjectException) { Thread.sleep(500) } }
-        find(By.text(text), text, seconds).click()
+    /** Экран мог смениться между поиском и нажатием, тогда элемент ищем заново. */
+    private fun <T> steady(action: () -> T): T {
+        repeat(4) { try { return action() } catch (_: StaleObjectException) { Thread.sleep(500) } }
+        return action()
     }
+    private fun press(what: () -> UiObject2) = steady { what().click() }
+    private fun type(text: String?) = steady { field().text = text }
+    private fun tap(text: String, seconds: Int = 90) = press { find(By.text(text), text, seconds) }
     private fun label(text: String, seconds: Int = 90) = find(By.desc(text), text, seconds)
     private fun field() = find(By.clazz("android.widget.EditText"), "поле ввода")
 
@@ -178,16 +181,16 @@ class FamilyTest {
         // Вход
         text("Чат только для своих")
         shot("welcome")
-        field().text = arguments.getString("link")
+        type(arguments.getString("link"))
         tap("Продолжить")
         text("Код из шести цифр")
-        field().text = arguments.getString("code")
+        type(arguments.getString("code"))
         text("Как вас называть?")
         shot("name")
-        field().text = "Миша"
+        type("Миша")
         tap("Продолжить")
         text("Когда вас поздравлять?")
-        field().text = "8"
+        type("8")
         tap("Месяц")
         tap("марта")
         shot("birthday")
@@ -213,7 +216,7 @@ class FamilyTest {
         // Приглашение и заявка мамы
         val model = app.model
         tap("Пригласить человека")
-        field().text = "Мама"
+        type("Мама")
         tap("Создать приглашение")
         text("2. Код назовите голосом")
         shot("invite")
@@ -233,7 +236,7 @@ class FamilyTest {
 
         // Профиль: фото мамы приходит с сервера, код безопасности одинаков на двух телефонах
         runBlocking { mama.matrix.setPhoto(portrait()) }
-        text("12 мая").click()
+        press { text("12 мая") }
         text("Приглашение для: Моя мама")
         text("Сквозное шифрование")
         waitFor("фото контакта") { model.photos.ready(mama.matrix.userId, large = true) != null }
@@ -242,9 +245,9 @@ class FamilyTest {
         val code = runBlocking { checkNotNull(mama.matrix.safetyCode(admin.matrix.userId)) }
         for (part in code) text(part)
         shot("safety")
-        label("Назад").click()
+        press { label("Назад") }
         text("Сквозное шифрование")
-        label("Назад").click()
+        press { label("Назад") }
         text("12 мая")
 
         // Новый телефон уже существующего человека по-прежнему ждёт решения
@@ -267,13 +270,13 @@ class FamilyTest {
         waitFor("уведомление с текстом") { notifications().any { "Привет, сынок" in it } }
         openShade("Привет, сынок")
         shot("notification")
-        text("Привет, сынок").click()
+        press { text("Привет, сынок") }
 
         // Переписка
         label("Отправить")
         text("Привет, сынок")
-        field().text = "Всё хорошо, мама!"
-        label("Отправить").click()
+        type("Всё хорошо, мама!")
+        press { label("Отправить") }
         waitFor("ответ у мамы") { chat.messages.value.any { it.text == "Всё хорошо, мама!" && it.isContent } }
         runBlocking {
             val event = chat.messages.value.last { it.text == "Всё хорошо, мама!" }.eventId!!
@@ -292,9 +295,9 @@ class FamilyTest {
         assertTrue("+55.7558" in movie.readText(Charsets.ISO_8859_1)) // в образце записано место съёмки
         instrumentation.runOnMainSync { model.files.add(room, listOf(model.files.share(picture.copyTo(File(app.cacheDir, "attachments/test/Двор.jpg"))), model.files.share(movie.copyTo(File(app.cacheDir, "attachments/test/Каток.mp4")))), asFile = false) }
         waitFor("снимок и видео готовы", 180) { model.files.pending(room).let { list -> list.size == 2 && list.all { it.ready != null } } }
-        field().text = "Наш двор"
+        type("Наш двор")
         shot("attach")
-        label("Отправить").click()
+        press { label("Отправить") }
         fun received(kind: Media.Kind) = chat.messages.value.firstOrNull { it.media?.kind == kind && it.isOwn == (kind == Media.Kind.File) }
         waitFor("снимок и видео у мамы") { received(Media.Kind.Image) != null && received(Media.Kind.Video) != null }
         runBlocking {
@@ -313,19 +316,19 @@ class FamilyTest {
         text("Билеты.txt")
         text("Не забудьте")
         shot("media")
-        label("Видео").click()
+        press { label("Видео") }
         label("Пауза")
         shot("video")
         waitFor("видео досмотрено") {
             instrumentation.uiAutomation.clearCache() // иначе проверка видит экран таким, каким он был на первой секунде
             device.findObject(By.desc("Смотреть")) != null
         }
-        label("Сохранить в галерею").click()
+        press { label("Сохранить в галерею") }
         waitFor("видео в галерее") {
             app.contentResolver.query(android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI, arrayOf("_display_name"), null, null, null)!!.use { it.moveToFirst() && it.getString(0) == "Каток.mp4" }
         }
-        label("Закрыть").click()
-        label("Прикрепить фото, видео или файл").click()
+        press { label("Закрыть") }
+        press { label("Прикрепить фото, видео или файл") }
         text("Снять фото")
         shot("attach-sheet")
         device.pressBack()
@@ -338,7 +341,7 @@ class FamilyTest {
         text("Рецепт пирога")
         text("Билеты.txt") // чат загрузился, теперь кнопка отправки включена
         waitFor("отправка доступна") { instrumentation.uiAutomation.clearCache(); device.findObject(By.desc("Отправить").enabled(true)) != null }
-        label("Отправить").click()
+        press { label("Отправить") }
         waitFor("рецепт у мамы") { chat.messages.value.any { it.text == "Рецепт пирога" } }
 
         // Входящий звонок при закрытом приложении
@@ -353,7 +356,7 @@ class FamilyTest {
         openShade("Мама").click()
         label("Ответить")
         shot("incoming")
-        label("Ответить").click()
+        press { label("Ответить") }
         waitFor("ответ пришёл") { mama.has(incoming.call, CallSignal.Body.Answer::class.java) }
         runBlocking { incoming.media.acceptAnswer(mama.signals.firstNotNullOf { s -> (s.body as? CallSignal.Body.Answer)?.takeIf { s.callId == incoming.call } }.sdp) }
         waitFor("звук соединён с обеих сторон") {
@@ -361,7 +364,7 @@ class FamilyTest {
             incoming.state == CallMedia.State.Connected && model.calls.current?.phase == CallMachine.Phase.Active
         }
         shot("call")
-        label("Выключить микрофон").click()
+        press { label("Выключить микрофон") }
         waitFor("микрофон выключен") { model.calls.current?.isMuted == true }
         // У эмулятора нет разговорного динамика, поэтому громкая связь там включена сразу.
         find(By.desc(Pattern.compile("(Громкая связь|Выключить громкую связь)")), "кнопка динамика").click()
@@ -369,15 +372,15 @@ class FamilyTest {
         // Камера включается посреди разговора, без нового согласования
         incoming.media.run { assertTrue("видео согласовано", canVideo) }
         incoming.watch()
-        label("Включить камеру").click()
+        press { label("Включить камеру") }
         waitFor("камера включена", 60) { model.calls.current?.isCameraOn == true }
         waitFor("мама знает о камере") { mama.signals.any { it.callId == incoming.call && it.body == CallSignal.Body.Camera(true) } }
         waitFor("мама видит картинку") { incoming.hasNewFrames() }
         shot("own-camera")
-        label("Ваша камера").click()
+        press { label("Ваша камера") }
         waitFor("камера переключилась") { model.calls.current?.isFront == false }
         waitFor("картинка с другой камеры") { incoming.hasNewFrames() }
-        label("Выключить камеру").click()
+        press { label("Выключить камеру") }
         waitFor("камера выключена") { mama.signals.last { it.callId == incoming.call }.body == CallSignal.Body.Camera(false) }
         // Теперь камеру включает мама
         runBlocking { incoming.media.setCamera(true, front = false); incoming.say(CallSignal.Body.Camera(true)) }
@@ -385,14 +388,14 @@ class FamilyTest {
         Thread.sleep(3000)
         shot("video-call")
         runBlocking { incoming.media.setCamera(false); incoming.say(CallSignal.Body.Camera(false)) }
-        label("Завершить звонок").click()
+        press { label("Завершить звонок") }
         waitFor("отбой дошёл") { mama.has(incoming.call, CallSignal.Body.Hangup::class.java) }
         incoming.media.close()
         waitFor("звонок убран") { model.calls.current == null }
 
         // Исходящий видеозвонок
         app.startActivity(Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        label("Видеозвонок").click()
+        press { label("Видеозвонок") }
         waitFor("предложение дошло") { mama.signals.any { it.callId != incoming.call && it.body is CallSignal.Body.Offer } }
         val offer = mama.signals.last { it.body is CallSignal.Body.Offer }
         assertTrue("звонок начат с камерой", (offer.body as CallSignal.Body.Offer).video)
@@ -436,7 +439,7 @@ class FamilyTest {
 
         // Остальные экраны
         app.startActivity(Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        label("Назад").click()
+        press { label("Назад") }
         text("Сообщение во сне")
         shot("chats")
         val row = text("Сообщение во сне")
@@ -460,11 +463,11 @@ class FamilyTest {
         text("Я тоже здесь")
         text("Катя")
         shot("newcomer")
-        text("Я тоже здесь").click()
-        field().text = "Добро пожаловать"
-        label("Отправить").click()
+        press { text("Я тоже здесь") }
+        type("Добро пожаловать")
+        press { label("Отправить") }
         waitFor("ответ у Кати") { hers.messages.value.any { it.text == "Добро пожаловать" && it.isContent } }
-        label("Назад").click()
+        press { label("Назад") }
         runBlocking { katya.matrix.close() }
         tap("Звонки")
         text("Пропущенный")
@@ -475,42 +478,42 @@ class FamilyTest {
         shot("settings")
         tap("Ключ восстановления")
         text("Скопировать")
-        label("Назад").click()
+        press { label("Назад") }
         tap("Уведомления")
         text("Звук звонка")
         shot("health")
-        label("Назад").click()
-        text("Фото и день рождения").click()
+        press { label("Назад") }
+        press { text("Фото и день рождения") }
         text("Его увидят все контакты")
         runBlocking { model.photos.setMine(Photos.decode(portrait(), 960), admin.matrix.userId) }
         waitFor("новое фото видит мама") { mama.matrix.photoAddress(admin.matrix.userId) != null }
         text("Убрать фото")
         shot("my-profile")
         tap("Изменить имя")
-        field().text = "Михаил"
+        type("Михаил")
         shot("rename")
         tap("Сохранить")
         text("Михаил")
         waitFor("новое имя видит мама") { mama.gate.members().any { it.userId == admin.matrix.userId && it.displayName == "Михаил" } }
-        label("Назад").click()
+        press { label("Назад") }
         tap("Оформление")
         tap("Тёмная")
         text("Отлично, всё видно")
         shot("appearance")
-        label("Назад").click()
+        press { label("Назад") }
         tap("Чаты")
         text("Сообщение во сне")
         shot("dark-chats")
-        text("Сообщение во сне").click()
+        press { text("Сообщение во сне") }
         text("Всё хорошо, мама!")
         shot("dark-chat")
-        label("Назад").click()
+        press { label("Назад") }
 
         // Планшет: список и чат рядом
         instrumentation.runOnMainSync { model.look.theme = Look.Theme.Light }
         shell("wm size 1600x2560")
         shell("wm density 280")
-        text("Сообщение во сне").click()
+        press { text("Сообщение во сне") }
         text("Всё хорошо, мама!")
         shot("tablet")
         shell("wm size reset")
@@ -525,7 +528,7 @@ class FamilyTest {
         text("Вышла новая версия")
         shot("update")
         tap("Обновить")
-        text("Allow from this source").click()
+        press { text("Allow from this source") }
         device.pressBack()
         find(By.res("android:id/button1"), "вопрос системы об обновлении", 60).click()
         Thread.sleep(60_000)
@@ -552,7 +555,7 @@ class FamilyTest {
         launch()
         text("Мама")
         shot("restart")
-        text("Сообщение во сне").click()
+        press { text("Сообщение во сне") }
         text("Всё хорошо, мама!")
         shot("restart-chat")
         assertEquals(3, app.model.calls.history.size)

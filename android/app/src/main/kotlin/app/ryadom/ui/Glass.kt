@@ -59,6 +59,7 @@ import com.kyant.backdrop.backdrops.rememberCombinedBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.blur
+import com.kyant.backdrop.effects.colorControls
 import com.kyant.backdrop.effects.lens
 import com.kyant.backdrop.effects.vibrancy
 import com.kyant.backdrop.highlight.Highlight
@@ -127,8 +128,8 @@ fun rememberGlow(isOn: Boolean): State<Float> {
 
 /** Подкраска стекла. Под подписями она плотнее, под одним значком почти прозрачна. */
 object GlassTint {
-    val panel: Color @Composable get() = Theme.colors.panel.copy(alpha = if (LocalContrast.current) .85f else if (Theme.colors.isDark) .54f else .58f)
-    val button: Color @Composable get() = Theme.colors.panel.copy(alpha = if (LocalContrast.current) .85f else if (Theme.colors.isDark) .30f else .28f)
+    val panel: Color @Composable get() = Theme.colors.panel.copy(alpha = if (LocalContrast.current) .85f else if (Theme.colors.isDark) .16f else .18f)
+    val button: Color @Composable get() = Theme.colors.panel.copy(alpha = if (LocalContrast.current) .85f else if (Theme.colors.isDark) .08f else .06f)
 }
 
 /**
@@ -136,27 +137,29 @@ object GlassTint {
  * Подкраска подобрана так, чтобы текст на стекле читался над любым содержимым.
  */
 @Composable
-fun Modifier.glass(shape: CornerBasedShape, tint: Color = GlassTint.panel, pressed: () -> Float = { 0f }, exported: LayerBackdrop? = null, haze: Dp = 7.dp): Modifier {
+fun Modifier.glass(shape: CornerBasedShape, tint: Color = GlassTint.panel, pressed: () -> Float = { 0f }, exported: LayerBackdrop? = null, haze: Dp = 5.dp): Modifier {
     val p = Theme.colors
     val source = LocalGlass.current
     val level = LocalGlassLevel.current
     val glow = LocalGlow.current
-    if (source == null || level == GlassLevel.Solid) return shadow(6.dp, shape, ambientColor = Color.Black.copy(alpha = .3f), spotColor = Color.Black.copy(alpha = .3f)).background(if (tint.alpha > .25f) tint.copy(alpha = 1f) else tint.copy(alpha = .35f), shape).border(1.dp, p.line, shape).clip(shape)
+    val adapts = tint == GlassTint.panel || tint == GlassTint.button
+    if (source == null || level == GlassLevel.Solid) return shadow(6.dp, shape, ambientColor = Color.Black.copy(alpha = .3f), spotColor = Color.Black.copy(alpha = .3f)).background(if (adapts || tint.alpha > .5f) tint.copy(alpha = 1f) else tint.copy(alpha = .35f), shape).border(1.dp, p.line, shape).clip(shape)
     val isLiquid = level == GlassLevel.Liquid
     // Белый блик на белом экране не виден, поэтому край очерчен ещё и тенью самого стекла.
     val rim = remember(p.isDark) {
-        if (p.isDark) Brush.verticalGradient(listOf(Color.White.copy(alpha = .30f), Color.White.copy(alpha = .06f), Color.White.copy(alpha = .16f)))
+        if (p.isDark) Brush.verticalGradient(listOf(Color.White.copy(alpha = .12f), Color.White.copy(alpha = .04f), Color.White.copy(alpha = .07f)))
         else Brush.verticalGradient(listOf(Color.Black.copy(alpha = .05f), Color.Black.copy(alpha = .07f), Color.Black.copy(alpha = .14f)))
     }
     return drawBackdrop(
         source, { shape },
         effects = {
-            vibrancy()
+            // Под тёмными буквами фон светлеет, под белыми темнеет: стекло прозрачно, а подписи читаются над любым фото.
+            if (!adapts) vibrancy() else if (p.isDark) colorControls(-.17f, .62f, 1.6f) else colorControls(.11f, .78f, 1.6f)
             blur((if (isLiquid) haze else 14.dp).toPx())
             if (isLiquid) lens(minOf(24.dp.toPx(), size.minDimension / 2f), minOf(52.dp.toPx(), size.minDimension * .95f) * (1f + .35f * pressed()), true, true)
         },
         highlight = {
-            if (isLiquid) Highlight(width = 1.4.dp, blurRadius = .7.dp, alpha = 1f, style = HighlightStyle.Default(Color.White.copy(alpha = if (p.isDark) .6f else 1f), angle = glow.value, falloff = 1.6f))
+            if (isLiquid) Highlight(width = .7.dp, blurRadius = .5.dp, alpha = if (p.isDark) .26f else .36f, style = HighlightStyle.Default(Color.White, angle = glow.value, falloff = 2.2f))
             else Highlight.Plain
         },
         shadow = { Shadow(radius = 20.dp, offset = DpOffset(0.dp, 6.dp), color = Color.Black.copy(alpha = if (p.isDark) .34f else .16f)) },
@@ -164,8 +167,8 @@ fun Modifier.glass(shape: CornerBasedShape, tint: Color = GlassTint.panel, press
         layerBlock = { val s = 1f + .09f * pressed(); scaleX = s; scaleY = s },
         exportedBackdrop = exported,
         onDrawSurface = {
-            drawRect(if (isLiquid) tint else tint.copy(alpha = maxOf(tint.alpha, .8f)))
-            if (isLiquid) drawRect(Brush.verticalGradient(0f to Color.White.copy(alpha = if (p.isDark) .10f else .38f), .45f to Color.Transparent, 1f to Color.White.copy(alpha = if (p.isDark) .04f else .16f)))
+            drawRect(if (isLiquid || !adapts) tint else tint.copy(alpha = .8f))
+            if (isLiquid) drawRect(Brush.verticalGradient(0f to Color.White.copy(alpha = if (p.isDark) .05f else .16f), .4f to Color.Transparent, 1f to Color.White.copy(alpha = if (p.isDark) .02f else .06f)))
             if (pressed() > 0f) drawRect(Brush.radialGradient(listOf(Color.White.copy(alpha = .5f * pressed()), Color.White.copy(alpha = .08f * pressed())), radius = maxOf(size.maxDimension * .6f, 1f)))
         },
     ).border(.75.dp, rim, shape).clip(shape)
