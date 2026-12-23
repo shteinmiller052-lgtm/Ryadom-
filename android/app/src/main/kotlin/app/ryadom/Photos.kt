@@ -52,7 +52,7 @@ class Photos(private val vault: Vault, private val matrix: suspend () -> MatrixS
     /** Спрашивает сервер о новом фото: в списках не чаще раза в десять минут на человека, в открытом профиле сразу. */
     suspend fun refresh(user: String, isOpen: Boolean = false) {
         val now = System.currentTimeMillis()
-        if (!isOpen && (nextCheck[user] ?: 0) > now) return
+        if (!isOpen && (nextCheck[user] ?: 0L) > now) return
         nextCheck[user] = now + 600_000
         try {
             val session = matrix()

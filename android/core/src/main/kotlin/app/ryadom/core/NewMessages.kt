@@ -27,7 +27,7 @@ class NewMessages(private val seen: MutableMap<String, Long> = mutableMapOf()) {
         for (chat in chats) {
             if (chat.unread == 0) clear += chat.id
             val date = chat.date ?: continue
-            if (date <= (seen[chat.id] ?: 0)) continue
+            if (date <= (seen[chat.id] ?: 0L)) continue
             seen[chat.id] = date
             val sender = chat.lastSender ?: continue
             // Прочитанное на другом телефоне или открытое прямо сейчас не требует внимания.
