@@ -40,7 +40,7 @@ enum Demo {
         return String(format: "%02d-%02d", date.month ?? 1, date.day ?? 1)
     }
 
-    static let me: Me = decode(#"{"userId":"@misha","displayName":"Миша","role":"admin","deviceId":"D","familyName":"рядом"}"#)
+    static let me: Me = decode(#"{"userId":"@misha","displayName":"Миша","role":"admin","deviceId":"D","familyName":"рядом","canRename":true}"#)
     static let members: [Member] = decode("""
     [{"userId":"@misha","displayName":"Миша","role":"admin","birthday":"1990-05-02"},
      {"userId":"@anna","displayName":"Анна Соколова","role":"member","birthday":"1988-03-14"},
@@ -50,7 +50,7 @@ enum Demo {
      {"userId":"@oleg","displayName":"Олег Крылов","role":"member","birthday":"11-03"}]
     """)
     static let claims: [PendingClaim] = screen == "claim" ? decode("""
-    [{"id":"c1","displayName":"Марк Левин","publicKey":"AAAA","deviceModel":"iPhone16,1","ip":"203.0.113.7","createdAt":\(Int(Date.now.timeIntervalSince1970)),"newDevice":false}]
+    [{"id":"c1","displayName":"Марк Левин","publicKey":"AAAA","deviceModel":"iPhone16,1","ip":"203.0.113.7","createdAt":\(Int(Date.now.timeIntervalSince1970)),"newDevice":false,"chosenName":"Марк Левин","note":"коллега Марк"}]
     """) : []
 
     static let chats: [ChatSummary] = [

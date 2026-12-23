@@ -180,9 +180,9 @@ final class AppModel {
 
     // MARK: Регистрация
 
-    func submit(_ link: InviteLink, code: String, birthday: Birthday?) async throws {
+    func submit(_ link: InviteLink, code: String, name: String, birthday: Birthday?) async throws {
         let key = DeviceKey()
-        let result = try await GateClient(server: link.server).claim(link, code: code, key: key, deviceModel: AppInfo.deviceModel, birthday: birthday)
+        let result = try await GateClient(server: link.server).claim(link, code: code, key: key, deviceModel: AppInfo.deviceModel, name: name, birthday: birthday)
         let request = JoinRequest(server: link.server, claimID: result.claimId, displayName: result.displayName,
                                   familyName: result.familyName, key: key.rawRepresentation, isApproved: result.status == "approved")
         Keychain.write(request, "join")
@@ -347,6 +347,15 @@ final class AppModel {
 
     func setPinned(_ chat: ChatSummary) async {
         do { for room in chat.rooms { try await connect().0.setFavourite(room, !chat.isFavourite) } } catch { alert = error.userText }
+    }
+
+    /// Новое имя сразу видно здесь, а у остальных после следующего обновления контактов.
+    func rename(_ name: String) async {
+        do {
+            me = try await connect().1.rename(name)
+            SharedStore.write(me, "me.json")
+            await refresh()
+        } catch { alert = error.userText }
     }
 
     /// Своё фото профиля. Его видят все контакты.

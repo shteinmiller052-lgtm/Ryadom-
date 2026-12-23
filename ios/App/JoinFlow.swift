@@ -65,11 +65,17 @@ private struct EnterCode: View {
     @State private var code = ""
     @State private var error: String?
     @State private var isBusy = false
-    @State private var asksBirthday = false
+    @State private var step = Step.code
+    @State private var name = ""
     @FocusState private var focused: Bool
+    private enum Step { case code, name, birthday }
 
     var body: some View {
-        if asksBirthday { EnterBirthday(isBusy: isBusy, error: error) { submit($0) } } else { codeForm }
+        switch step {
+        case .code: codeForm
+        case .name: EnterName(name: $name, isBusy: isBusy, error: error) { submit() }
+        case .birthday: EnterBirthday(isBusy: isBusy, error: error) { submit($0) }
+        }
     }
 
     @ViewBuilder private var codeForm: some View {
@@ -95,14 +101,46 @@ private struct EnterCode: View {
         isBusy = true
         error = nil
         Task {
-            do { try await model.submit(invite, code: code, birthday: birthday) } catch let error as GateError where error.code == "birthday_required" {
-                withAnimation(.smooth) { asksBirthday = true } // код подошёл, приглашение ещё не израсходовано
+            do { try await model.submit(invite, code: code, name: name, birthday: birthday) } catch let error as GateError {
+                // Пока сервер о чём-то спрашивает, код подошёл, а приглашение ещё не израсходовано.
+                switch error.code {
+                case "name_required": withAnimation(.smooth) { step = .name }
+                case "birthday_required": withAnimation(.smooth) { step = .birthday }
+                case "name_taken":
+                    withAnimation(.smooth) { step = .name }
+                    self.error = error.userText
+                default:
+                    self.error = error.userText
+                    if step == .code { code = "" }
+                }
             } catch {
                 self.error = error.userText
-                if !asksBirthday { code = "" }
+                if step == .code { code = "" }
             }
             isBusy = false
         }
+    }
+}
+
+private struct EnterName: View {
+    @Binding var name: String
+    let isBusy: Bool
+    let error: String?
+    let submit: () -> Void
+    @FocusState private var focused: Bool
+    private var isEmpty: Bool { name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    var body: some View {
+        Text("Как вас называть?").font(.title.bold())
+        Text("Имя или прозвище, под которым вас увидят остальные. Потом его можно сменить.").font(.body)
+        TextField("Например, Нина", text: $name)
+            .textInputAutocapitalization(.words).textContentType(.nickname).submitLabel(.continue).focused($focused)
+            .font(.title3).padding(16).card()
+            .onChange(of: name) { _, new in if new.count > 40 { name = String(new.prefix(40)) } }
+            .onSubmit { if !isEmpty { submit() } }
+            .onAppear { focused = true }
+        if let error { Label(error, systemImage: "exclamationmark.circle").foregroundStyle(Color.danger) }
+        Button(isBusy ? "Проверяем…" : "Продолжить", action: submit).buttonStyle(BigButton()).disabled(isEmpty || isBusy)
     }
 }
 

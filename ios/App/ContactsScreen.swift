@@ -111,7 +111,8 @@ private struct ClaimCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(claim.newDevice ? "\(claim.displayName) входит с нового телефона" : "\(claim.displayName) просит разрешения войти").font(.headline)
+            Text(claim.newDevice ? "\(claim.name) входит с нового телефона" : "\(claim.name) просит разрешения войти").font(.headline)
+            if let note = claim.note, !note.isEmpty { Label("Приглашение для: \(note)", systemImage: "tag").font(.subheadline) }
             Text("Позвоните этому человеку. На его экране должны быть те же цифры:").font(.subheadline)
             Text(claim.pairingCode).font(.system(size: 40, weight: .bold).monospacedDigit()).frame(maxWidth: .infinity)
             Text("\(claim.deviceModel), \(Date(timeIntervalSince1970: Double(claim.createdAt)).formatted(.dateTime.hour().minute().locale(.russian))), адрес \(claim.ip)")
@@ -132,10 +133,11 @@ struct InviteSheet: View {
     @Environment(\.dismiss) private var dismiss
     /// Заполнен, если приглашается новый телефон того, кто уже есть в контактах.
     var member: Member?
-    @State private var name = ""
+    @State private var note = ""
     @State private var invite: NewInvite?
     @State private var error: String?
     @State private var isBusy = false
+    private var isMe: Bool { member != nil && member?.userId == model.me?.userId }
 
     var body: some View {
         NavigationStack {
@@ -155,10 +157,12 @@ struct InviteSheet: View {
 
     @ViewBuilder private var form: some View {
         if let member {
-            Text("\(member.displayName) сможет войти с нового телефона. Старый продолжит работать, пока вы его не отключите.").font(.body)
+            Text(isMe ? "Вы сможете войти ещё с одного телефона. Этот продолжит работать, переписка и звонки будут на обоих."
+                : "\(member.displayName) сможет войти с нового телефона. Старый продолжит работать, пока вы его не отключите.").font(.body)
         } else {
-            Text("Каждое приглашение только для одного человека. Как его назвать в контактах?").font(.body)
-            TextField("Например, бабушка Нина", text: $name).font(.body).padding(16).card()
+            Text("Для кого приглашение?").font(.title3.bold())
+            Text("Пометка поможет вам узнать человека, когда он попросится войти. Имя он выберет сам.").font(.body)
+            TextField("Например, сосед Коля", text: $note).font(.body).padding(16).card()
         }
         if let error { Text(error).foregroundStyle(Color.danger) }
         Button(isBusy ? "Создаём…" : "Создать приглашение") {
@@ -166,12 +170,12 @@ struct InviteSheet: View {
             Task {
                 do {
                     let (_, gate) = try await model.connect()
-                    if let member { invite = try await gate.createDeviceInvite(userID: member.userId) } else { invite = try await gate.createInvite(name: name) }
+                    if let member { invite = try await gate.createDeviceInvite(userID: member.userId) } else { invite = try await gate.createInvite(note: note) }
                 } catch { self.error = error.userText }
                 isBusy = false
             }
         }
-        .buttonStyle(BigButton()).disabled(isBusy || (member == nil && name.trimmingCharacters(in: .whitespaces).isEmpty))
+        .buttonStyle(BigButton()).disabled(isBusy)
     }
 
     @ViewBuilder private func ready(_ invite: NewInvite) -> some View {
@@ -184,6 +188,10 @@ struct InviteSheet: View {
         Text("2. Код назовите голосом").font(.title3.bold())
         Text(invite.code).font(.system(size: 52, weight: .bold, design: .default).monospacedDigit()).frame(maxWidth: .infinity)
         Text("Не пишите код рядом со ссылкой: по отдельности они бесполезны для посторонних. Приглашение сработает один раз и действует 48 часов. Потом вы увидите заявку и решите, впустить ли человека.").foregroundStyle(Color.dim)
+        if member != nil {
+            Text("3. Ключ восстановления").font(.title3.bold())
+            Text("Новый телефон спросит его, чтобы открыть старую переписку. Ключ показан на \(isMe ? "этом" : "прежнем") телефоне: Настройки, «Ключ восстановления».").font(.body)
+        }
     }
 
     static func qr(_ text: String) -> UIImage? {

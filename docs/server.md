@@ -69,6 +69,7 @@ docker compose exec gate gate bootstrap "Ваше имя"
 
 | Задача | Команда в `/opt/ryadom` |
 |---|---|
+| Обновить `gate` | `./backup.sh`, затем `curl -fsSL https://github.com/shteinmiller052-lgtm/Ryadom-/archive/ВЕРСИЯ.tar.gz \| tar -xz --strip-components=2 --wildcards '*/server/gate/*'`, затем `docker compose up -d --build gate`. Файл `.env` и папка `secrets` не меняются |
 | Резервная копия | `./backup.sh`, затем скачайте папку `backups` на компьютер |
 | Копия каждую ночь | `echo '0 4 * * * root cd /opt/ryadom && ./backup.sh' > /etc/cron.d/ryadom` |
 | Обновить программу | загрузить новую папку `server` поверх, затем `docker compose up -d --build` |

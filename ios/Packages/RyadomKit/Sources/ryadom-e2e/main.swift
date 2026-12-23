@@ -56,6 +56,40 @@ final class Phone: @unchecked Sendable {
     }
 }
 
+/// Приглашённый сам выбирает имя. Стенд помнит прошлые прогоны, поэтому имя каждый раз новое.
+func chooseName(_ person: Phone, _ invite: NewInvite, admin: Phone, open: GateClient) async throws -> ClaimResult {
+    let link = InviteLink(invite.link)!, name = "Пётр \(UUID().uuidString.prefix(8))"
+    func apply(_ name: String?, _ birthday: Birthday?) async throws -> ClaimResult {
+        try await open.claim(link, code: invite.code, key: person.key, deviceModel: "iPhone", name: name, birthday: birthday)
+    }
+    func refusal(_ name: String?) async throws -> String {
+        do { _ = try await apply(name, nil) } catch let error as GateError { return error.code }
+        return ""
+    }
+    let first = try await refusal(nil), second = try await refusal("МИША"), third = try await refusal(name)
+    try check("сервер просит выбрать имя", first == "name_required")
+    try check("чужое имя занять нельзя", second == "name_taken")
+    try check("после имени просит день рождения", third == "birthday_required")
+    let claim = try await apply(name, Birthday(day: 1, month: 2))
+    let asked = try await admin.gate.pendingClaims().first { $0.id == claim.claimId }
+    try check("администратор видит имя и свою пометку", asked?.name == name && asked?.note == "Папа")
+    return claim
+}
+
+func twoPhones(_ first: Phone, _ second: Phone, admin: Phone) async throws {
+    print("— Два телефона у одного человека")
+    let user: String = first.matrix.userID, call = UUID().uuidString.lowercased(), name = "Мама \(UUID().uuidString.prefix(8))"
+    let offer = CallSignal(callID: call, device: admin.matrix.deviceID, body: .offer(sdp: "OFFER", video: false, restart: false))
+    try await admin.matrix.send(offer, to: user, device: nil)
+    for phone in [first, second] {
+        try await wait("вызов звонит: \(phone.name)") { phone.signals.get.contains { $0.0.callID == call && $0.1.isTrusted } }
+    }
+    let renamed = try await second.gate.rename(name)
+    try check("имя сменилось", renamed.displayName == name && renamed.canRename == true)
+    let seen = try await admin.gate.members().first { $0.userId == user }
+    try check("новое имя видят остальные", seen?.displayName == name)
+}
+
 /// Дубль, в котором обе комнаты уже с сообщениями: так вышло у первых пользователей.
 func twoChats(_ papa: Phone, _ mama: Phone, first: String, rooms: [String]) async throws {
     print("— Два непустых чата с одним человеком")
@@ -106,7 +140,7 @@ func run() async throws {
 
     print("— Регистрация")
     let admin = Phone("Миша", root)
-    let c1 = try await open.claim(invite, code: code, key: admin.key, deviceModel: "iPhone", birthday: Birthday(day: 8, month: 3))
+    let c1 = try await open.claim(invite, code: code, key: admin.key, deviceModel: "iPhone", name: nil, birthday: Birthday(day: 8, month: 3), asksName: false)
     try check("первый администратор входит по приглашению с сервера", c1.status == "approved")
     try await admin.signIn(claim: c1, server: server)
     let me = try await admin.gate.me()
@@ -114,13 +148,13 @@ func run() async throws {
     try await admin.gate.registerPush(.alert, token: String(repeating: "a1", count: 32), sandbox: false)
 
     let mama = Phone("Мама", root)
-    let new = try await admin.gate.createInvite(name: "Мама")
+    let new = try await admin.gate.createInvite(note: "Мама")
     let link = InviteLink(new.link)!
-    do { _ = try await open.claim(link, code: new.code == "000000" ? "1" : "000000", key: mama.key, deviceModel: "iPhone", birthday: Birthday(day: 8, month: 3)); try check("неверный код отклонён", false) }
+    do { _ = try await open.claim(link, code: new.code == "000000" ? "1" : "000000", key: mama.key, deviceModel: "iPhone", name: nil, birthday: Birthday(day: 8, month: 3), asksName: false); try check("неверный код отклонён", false) }
     catch let e as GateError { try check("неверный код отклонён", e.code == "code_wrong") }
-    do { _ = try await open.claim(link, code: new.code, key: mama.key, deviceModel: "iPhone 13", birthday: nil); try check("день рождения обязателен", false) }
+    do { _ = try await open.claim(link, code: new.code, key: mama.key, deviceModel: "iPhone 13", name: nil, birthday: nil, asksName: false); try check("день рождения обязателен", false) }
     catch let e as GateError { try check("день рождения обязателен", e.code == "birthday_required") }
-    let c2 = try await open.claim(link, code: new.code, key: mama.key, deviceModel: "iPhone 13", birthday: Birthday(day: 8, month: 3))
+    let c2 = try await open.claim(link, code: new.code, key: mama.key, deviceModel: "iPhone 13", name: nil, birthday: Birthday(day: 8, month: 3), asksName: false)
     do { _ = try await open.redeem(c2.claimId, key: mama.key); try check("до решения администратора входа нет", false) }
     catch let e as GateError { try check("до решения администратора входа нет", e.code == "state") }
     try await wait("администратор получил push о заявке") { payload("claim") != nil }
@@ -152,8 +186,8 @@ func run() async throws {
 
     print("— Вход, прерванный на середине")
     let papa = Phone("Папа", root)
-    let pi = try await admin.gate.createInvite(name: "Папа")
-    let c4 = try await open.claim(InviteLink(pi.link)!, code: pi.code, key: papa.key, deviceModel: "iPhone", birthday: Birthday(day: 1, month: 2))
+    let pi = try await admin.gate.createInvite(note: "Папа")
+    let c4 = try await chooseName(papa, pi, admin: admin, open: open)
     try await admin.gate.decide(c4.claimId, approve: true)
     try await papa.signIn(claim: c4, server: server, complete: false)
     papa.matrix = nil // приложение закрыли, пока шифрование настраивалось
@@ -194,9 +228,9 @@ func run() async throws {
     }
 
     print("— Человек ещё входит")
-    let ni = try await admin.gate.createInvite(name: "Новый")
+    let ni = try await admin.gate.createInvite(note: "Новый")
     let newKey = DeviceKey()
-    let cn = try await open.claim(InviteLink(ni.link)!, code: ni.code, key: newKey, deviceModel: "iPhone", birthday: Birthday(day: 2, month: 2))
+    let cn = try await open.claim(InviteLink(ni.link)!, code: ni.code, key: newKey, deviceModel: "iPhone", name: nil, birthday: Birthday(day: 2, month: 2), asksName: false)
     try await admin.gate.decide(cn.claimId, approve: true)
     let newID = try await open.redeem(cn.claimId, key: newKey).userId
     let tooEarly = try await admin.matrix.chat(try await admin.matrix.directRoom(with: newID))
@@ -332,7 +366,7 @@ func run() async throws {
     print("— Новый телефон мамы")
     let phone2 = Phone("Мама, новый", root)
     let di = try await admin.gate.createDeviceInvite(userID: mama.matrix.userID)
-    let c3 = try await open.claim(InviteLink(di.link)!, code: di.code, key: phone2.key, deviceModel: "iPhone 17", birthday: Birthday(day: 8, month: 3))
+    let c3 = try await open.claim(InviteLink(di.link)!, code: di.code, key: phone2.key, deviceModel: "iPhone 17", name: nil, birthday: Birthday(day: 8, month: 3), asksName: false)
     try await admin.gate.decide(c3.claimId, approve: true)
     try await phone2.signIn(claim: c3, server: server)
     let early = await phone2.matrix.isDeviceTrusted()
@@ -358,6 +392,8 @@ func run() async throws {
     try await phone2.matrix.recover(key: recovery)
     try await wait("после ключа восстановления телефон подтверждён") { await phone2.matrix.isDeviceTrusted() }
     try await wait("старая переписка открылась") { pList.get.contains { $0.text == "Исправлено" } }
+
+    try await twoPhones(mama, phone2, admin: admin)
 
     print("— Отзыв потерянного телефона")
     let revoked = Box(false)

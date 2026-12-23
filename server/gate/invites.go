@@ -55,7 +55,7 @@ func hash(parts ...string) string {
 }
 
 type InviteRequest struct {
-	DisplayName string `json:"displayName"`
+	DisplayName string `json:"displayName"` // пометка для администратора, см. names.go
 	Role        string `json:"role"`
 	UserID      string `json:"userId"` // заполнен, если это новый телефон уже известного человека
 }
@@ -76,8 +76,11 @@ func (a *App) createInvite(by string, r InviteRequest, auto bool) (NewInvite, er
 		r.DisplayName, r.Role = m.DisplayName, m.Role
 	}
 	r.DisplayName = strings.TrimSpace(r.DisplayName)
-	if n := len([]rune(r.DisplayName)); n == 0 || n > 60 {
-		return NewInvite{}, badRequest("укажите имя до 60 знаков")
+	if r.DisplayName == "" {
+		r.DisplayName = unnamed
+	}
+	if len([]rune(r.DisplayName)) > 60 {
+		return NewInvite{}, badRequest("пометка должна быть не длиннее 60 знаков")
 	}
 	if r.Role == "" {
 		r.Role = "member"
@@ -112,6 +115,8 @@ type ClaimRequest struct {
 	PublicKey   string `json:"publicKey"`
 	DeviceModel string `json:"deviceModel"`
 	Birthday    string `json:"birthday"`
+	DisplayName string `json:"displayName"`
+	AsksName    bool   `json:"asksName"` // приложение умеет спросить имя; старые версии этого поля не присылают
 }
 
 // validBirthday принимает «MM-DD» и «YYYY-MM-DD». Для даты без года берётся
@@ -146,6 +151,18 @@ func (a *App) claimInvite(r ClaimRequest, ip string) (ClaimResult, error) {
 	}
 	if rs := []rune(r.DeviceModel); len(rs) > 60 {
 		r.DeviceModel = string(rs[:60])
+	}
+	// До транзакции: соединение с базой одно, и второй запрос внутри неё ждал бы вечно.
+	// Ошибку имени показываем только после верного кода, чтобы посторонний не узнавал, кто здесь есть.
+	a.nameMu.Lock()
+	defer a.nameMu.Unlock()
+	var nameErr error
+	if r.DisplayName != "" {
+		if r.DisplayName, nameErr = cleanName(r.DisplayName); nameErr == nil {
+			nameErr = a.nameFree(r.DisplayName, "")
+		}
+	} else if r.AsksName {
+		nameErr = errNameNeeded
 	}
 	tx, err := a.store.db.Begin()
 	if err != nil {
@@ -184,9 +201,14 @@ func (a *App) claimInvite(r ClaimRequest, ip string) (ClaimResult, error) {
 	}
 	// Код верный, приглашение пока не расходуется: телефон спросит дату и пришлёт заявку ещё раз.
 	if known {
-		r.Birthday = ""
+		r.Birthday, r.DisplayName = "", ""
+	} else if nameErr != nil {
+		return ClaimResult{}, nameErr
 	} else if !validBirthday(r.Birthday, a.now()) {
 		return ClaimResult{}, errBirthday
+	}
+	if r.DisplayName != "" {
+		out.DisplayName = r.DisplayName
 	}
 	out.ClaimID, out.FamilyName, out.Status = randomID(20), a.cfg.FamilyName, "pending"
 	var decided any
@@ -196,8 +218,8 @@ func (a *App) claimInvite(r ClaimRequest, ip string) (ClaimResult, error) {
 	if _, err := tx.Exec(`UPDATE invites SET status='claimed' WHERE id=?`, id); err != nil {
 		return ClaimResult{}, err
 	}
-	if _, err := tx.Exec(`INSERT INTO claims(id,invite_id,public_key,device_model,ip,created_at,decided_at,status,birthday) VALUES(?,?,?,?,?,?,?,?,?)`,
-		out.ClaimID, id, r.PublicKey, r.DeviceModel, ip, a.now().Unix(), decided, out.Status, r.Birthday); err != nil {
+	if _, err := tx.Exec(`INSERT INTO claims(id,invite_id,public_key,device_model,ip,created_at,decided_at,status,birthday,display_name) VALUES(?,?,?,?,?,?,?,?,?,?)`,
+		out.ClaimID, id, r.PublicKey, r.DeviceModel, ip, a.now().Unix(), decided, out.Status, r.Birthday, r.DisplayName); err != nil {
 		return ClaimResult{}, err
 	}
 	return out, tx.Commit()
@@ -212,20 +234,36 @@ type Claim struct {
 	CreatedAt   int64  `json:"createdAt"`
 	NewDevice   bool   `json:"newDevice"`
 	Status      string `json:"status"`
+	ChosenName  string `json:"chosenName"` // как человек назвал себя сам
+	Note        string `json:"note"`       // что администратор написал в приглашении
 
+	name                                 string // будущее имя участника
 	role, userID, inviteUserID, birthday string
 	decidedAt                            int64
 }
 
-const claimSelect = `SELECT c.id,i.display_name,c.public_key,c.device_model,c.ip,c.created_at,i.user_id IS NOT NULL,c.status,
-	i.role,COALESCE(c.user_id,''),COALESCE(i.user_id,''),COALESCE(c.decided_at,0),c.birthday FROM claims c JOIN invites i ON i.id=c.invite_id `
+// У известного человека имя берётся нынешнее: после приглашения он мог его сменить.
+const claimSelect = `SELECT c.id,COALESCE(m.display_name,i.display_name),c.display_name,c.public_key,c.device_model,c.ip,c.created_at,i.user_id IS NOT NULL,c.status,
+	i.role,COALESCE(c.user_id,''),COALESCE(i.user_id,''),COALESCE(c.decided_at,0),c.birthday
+	FROM claims c JOIN invites i ON i.id=c.invite_id LEFT JOIN members m ON m.user_id=i.user_id `
 
 func scanClaim(row interface{ Scan(...any) error }) (Claim, error) {
 	var c Claim
-	err := row.Scan(&c.ID, &c.DisplayName, &c.PublicKey, &c.DeviceModel, &c.IP, &c.CreatedAt, &c.NewDevice, &c.Status,
+	err := row.Scan(&c.ID, &c.name, &c.ChosenName, &c.PublicKey, &c.DeviceModel, &c.IP, &c.CreatedAt, &c.NewDevice, &c.Status,
 		&c.role, &c.userID, &c.inviteUserID, &c.decidedAt, &c.birthday)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = errNotFound
+	}
+	c.DisplayName = c.name
+	if c.ChosenName != "" {
+		if c.name != unnamed {
+			c.Note = c.name
+		}
+		c.name, c.DisplayName = c.ChosenName, c.ChosenName
+		if c.Note != "" && c.Note != c.ChosenName {
+			// Старые приложения администратора показывают только displayName, а знать нужно и то и другое.
+			c.DisplayName += " (" + c.Note + ")"
+		}
 	}
 	return c, err
 }
@@ -332,14 +370,14 @@ func (a *App) redeemClaim(ctx context.Context, c Claim) (Credentials, error) {
 		}
 	}
 	password := randomID(40)
-	if err := a.synapse.SetPassword(ctx, userID, c.DisplayName, password); err != nil {
+	if err := a.synapse.SetPassword(ctx, userID, c.name, password); err != nil {
 		return Credentials{}, err
 	}
 	if _, err := a.store.db.Exec(`INSERT INTO members(user_id,display_name,role,created_at,birthday) VALUES(?,?,?,?,?) ON CONFLICT(user_id) DO NOTHING`,
-		userID, c.DisplayName, c.role, time.Now().Unix(), c.birthday); err != nil {
+		userID, c.name, c.role, time.Now().Unix(), c.birthday); err != nil {
 		return Credentials{}, err
 	}
-	return Credentials{a.cfg.PublicURL, userID, password, c.DisplayName, c.role, c.NewDevice}, nil
+	return Credentials{a.cfg.PublicURL, userID, password, c.name, c.role, c.NewDevice}, nil
 }
 
 func (a *App) completeClaim(ctx context.Context, claimID, userID, displayName string) error {

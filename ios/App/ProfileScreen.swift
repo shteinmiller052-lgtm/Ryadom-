@@ -160,6 +160,8 @@ struct MyProfileScreen: View {
     @Environment(AppModel.self) private var model
     @State private var isPicking = false
     @State private var isBusy = false
+    @State private var isRenaming = false
+    @State private var name = ""
 
     var body: some View {
         ScrollView {
@@ -171,6 +173,9 @@ struct MyProfileScreen: View {
                 }
                 .padding(.vertical, 22)
                 VStack(spacing: 0) {
+                    if me.canRename == true {
+                        Button { name = me.displayName; isRenaming = true } label: { InfoRow(icon: "pencil", title: "Изменить имя", detail: "Его видят все контакты") }
+                    }
                     let hasPhoto = PhotoStore.shared.image(of: me.userId) != nil
                     Button { isPicking = true } label: { InfoRow(icon: "camera", title: hasPhoto ? "Заменить фото" : "Выбрать фото", detail: "Его увидят все контакты") }
                     if hasPhoto { Button { save(nil) } label: { InfoRow(icon: "trash", title: "Убрать фото", tint: .danger) } }
@@ -187,6 +192,18 @@ struct MyProfileScreen: View {
         .background(Backdrop())
         .navigationTitle("Мой профиль").navigationBarTitleDisplayMode(.inline)
         .photoPicker(isPresented: $isPicking) { save($0) }
+        .alert("Как вас называть?", isPresented: $isRenaming) {
+            TextField("Имя или прозвище", text: $name).textInputAutocapitalization(.words)
+            Button("Отмена", role: .cancel) {}
+            Button("Сохранить") {
+                isBusy = true
+                Task {
+                    await model.rename(name)
+                    isBusy = false
+                }
+            }
+            .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
     }
 
     private func save(_ photo: UIImage?) {

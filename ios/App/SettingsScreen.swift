@@ -204,7 +204,13 @@ struct DevicesScreen: View {
                         }
                     }
                 } footer: { Text("Отключённый телефон сразу теряет доступ. Переписка на нём удалится, когда он выйдет в сеть.") }
-                if member != nil {
+                if member == nil {
+                    Section {
+                        if model.me?.isAdmin == true { Button("Добавить ещё один телефон") { isInviting = true } }
+                    } footer: {
+                        if model.me?.isAdmin != true { Text("Чтобы войти ещё с одного телефона, попросите администратора прислать приглашение для него.") }
+                    }
+                } else {
                     Section {
                         Button("Пригласить новый телефон") { isInviting = true }
                         Button("Удалить из круга", role: .destructive) { isRemoving = true }
@@ -216,7 +222,7 @@ struct DevicesScreen: View {
         .clearList()
         .navigationTitle(member?.displayName ?? "Мои устройства").navigationBarTitleDisplayMode(.inline)
         .task { await load() }
-        .sheet(isPresented: $isInviting) { InviteSheet(member: member) }
+        .sheet(isPresented: $isInviting) { InviteSheet(member: member ?? model.members.first { $0.userId == model.me?.userId }) }
         .confirmationDialog("Отключить этот телефон?", isPresented: Binding(get: { target != nil }, set: { if !$0 { target = nil } }), titleVisibility: .visible) {
             Button("Отключить", role: .destructive) { if let id = target?.id { act { if let member { try await $0.revokeDevice(id, of: member.userId) } else { try await $0.revokeDevice(id) } } } }
         }

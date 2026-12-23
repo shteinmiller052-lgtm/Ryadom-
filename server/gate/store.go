@@ -25,7 +25,7 @@ CREATE TABLE IF NOT EXISTS invites (
 CREATE TABLE IF NOT EXISTS claims (
   id TEXT PRIMARY KEY, invite_id TEXT NOT NULL UNIQUE REFERENCES invites(id),
   public_key TEXT NOT NULL, device_model TEXT NOT NULL, ip TEXT NOT NULL,
-  created_at INTEGER NOT NULL, decided_at INTEGER, user_id TEXT, birthday TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL, decided_at INTEGER, user_id TEXT, birthday TEXT NOT NULL DEFAULT '', display_name TEXT NOT NULL DEFAULT '',
   status TEXT NOT NULL CHECK (status IN ('pending','approved','rejected','completed')));
 CREATE TABLE IF NOT EXISTS push_tokens (
   user_id TEXT NOT NULL, device_id TEXT NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('voip','alert')),
@@ -47,9 +47,9 @@ func openStore(path string) (*Store, error) {
 	if _, err := db.Exec(schema); err != nil {
 		return nil, err
 	}
-	// Базы, созданные до появления дней рождения. Повторное добавление столбца — ожидаемая ошибка.
-	for _, t := range []string{"members", "claims"} {
-		if _, err := db.Exec(`ALTER TABLE ` + t + ` ADD COLUMN birthday TEXT NOT NULL DEFAULT ''`); err != nil && !strings.Contains(err.Error(), "duplicate column") {
+	// Столбцы, которых не было в первых базах. Повторное добавление — ожидаемая ошибка.
+	for _, c := range []string{"members ADD COLUMN birthday", "claims ADD COLUMN birthday", "claims ADD COLUMN display_name"} {
+		if _, err := db.Exec(`ALTER TABLE ` + c + ` TEXT NOT NULL DEFAULT ''`); err != nil && !strings.Contains(err.Error(), "duplicate column") {
 			return nil, err
 		}
 	}

@@ -1,0 +1,82 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"unicode"
+)
+
+// Имя человек выбирает сам. То, что администратор написал в приглашении, служит ему пометкой,
+// а именем становится, только если приложение приглашённого старое и о выборе имени не знает.
+
+const unnamed = "Новый участник"
+
+var (
+	errNameNeeded = errors.New("выберите, как вас будут называть")
+	errNameTaken  = errors.New("такое имя уже есть, добавьте фамилию или другое отличие")
+)
+
+// cleanName убирает лишние пробелы и не пропускает невидимые знаки: с ними два имени выглядели бы одинаково.
+func cleanName(s string) (string, error) {
+	s = strings.Join(strings.Fields(s), " ")
+	hasLetter := false
+	for _, r := range s {
+		if !unicode.IsGraphic(r) && r != '\u200d' { // U+200D склеивает составные эмодзи
+			return "", badRequest("в имени есть недопустимые знаки")
+		}
+		hasLetter = hasLetter || (unicode.IsGraphic(r) && !unicode.IsSpace(r))
+	}
+	if n := len([]rune(s)); !hasLetter || n > 40 {
+		return "", badRequest("имя должно быть от 1 до 40 знаков")
+	}
+	return s, nil
+}
+
+// Латинские буквы, которые не отличить от русских: «Anna» с русской «а» не должна сойти за другую Анну.
+var lookalikes = strings.NewReplacer("a", "а", "b", "в", "c", "с", "e", "е", "ё", "е", "h", "н", "k", "к", "m", "м", "o", "о", "p", "р", "t", "т", "x", "х", "y", "у", "\u200d", "", " ", "")
+
+func nameKey(s string) string { return lookalikes.Replace(strings.ToLower(s)) }
+
+// nameFree проверяет участников и тех, кто уже выбрал имя и ждёт решения.
+func (a *App) nameFree(name, exceptUser string) error {
+	rows, err := a.store.db.Query(`SELECT display_name FROM members WHERE removed_at IS NULL AND user_id<>?
+		UNION ALL SELECT display_name FROM claims WHERE display_name<>'' AND (status='pending' OR status='approved' AND decided_at>?)
+			AND (user_id IS NULL OR user_id<>?)`, exceptUser, a.now().Add(-a.cfg.ApprovalTTL).Unix(), exceptUser)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	key := nameKey(name)
+	for rows.Next() {
+		var other string
+		if err := rows.Scan(&other); err != nil {
+			return err
+		}
+		if nameKey(other) == key {
+			return errNameTaken
+		}
+	}
+	return rows.Err()
+}
+
+func (a *App) rename(ctx context.Context, userID, name string) (string, error) {
+	a.nameMu.Lock()
+	defer a.nameMu.Unlock()
+	name, err := cleanName(name)
+	if err != nil {
+		return "", err
+	}
+	if err := a.nameFree(name, userID); err != nil {
+		return "", err
+	}
+	// Сначала Synapse: при его сбое имя везде остаётся прежним.
+	if err := a.synapse.SetName(ctx, userID, name); err != nil {
+		return "", err
+	}
+	if _, err := a.store.db.Exec(`UPDATE members SET display_name=? WHERE user_id=?`, name, userID); err != nil {
+		return "", err
+	}
+	a.store.audit(userID, "member.rename", userID)
+	return name, nil
+}
