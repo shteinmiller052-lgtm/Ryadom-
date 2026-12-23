@@ -104,12 +104,19 @@ class AppModel(val app: RyadomApplication, val crashes: Crashes) {
     var permissionsChanged by mutableStateOf(0)
     var invite by mutableStateOf<InviteLink?>(null)
     var alert by mutableStateOf<String?>(null)
+    /** Без этого разрешения не вышло позвонить или снять: предложить настройки. */
+    var refused by mutableStateOf<Permissions.Kind?>(null)
+    /** Телефон сейчас спрашивает об этом разрешении. */
+    var asking: Permissions.Kind? = null
+    /** Об этом разрешении телефон больше не спрашивает: только настройки. */
+    var blocked by mutableStateOf<Permissions.Kind?>(null)
     var tab by mutableStateOf(Tab.Chats)
     var openRoom by mutableStateOf<String?>(null)
     /** Экраны поверх вкладок и чата: профиль, настройки. На планшете они открываются справа. */
     val pages = mutableStateListOf<Page>()
 
     private val settings = app.getSharedPreferences("settings", 0)
+    val permissions = Permissions(app, settings)
     val look = Look(settings, app.packageManager.getPackageInfo(app.packageName, 0).let { @Suppress("DEPRECATION") it.versionCode })
     private var lockSetting by mutableStateOf(settings.getBoolean("lock", false))
     var lockEnabled: Boolean

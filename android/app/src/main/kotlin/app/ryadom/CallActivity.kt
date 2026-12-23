@@ -22,7 +22,7 @@ class CallActivity : ComponentActivity() {
     }
     private val microphone = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         if (model.calls.hasMicrophone) model.calls.answer() else {
-            model.alert = "Без микрофона вас не услышат. Разрешите его в настройках телефона."
+            model.refused = Permissions.Kind.Microphone // «Рядом» под экраном звонка предложит настройки
             model.calls.hangUp()
         }
     }

@@ -47,13 +47,23 @@ fun Root(model: AppModel, activity: MainActivity) = RyadomTheme(model) {
         AnimatedContent(model.stage, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "этап") { stage ->
             when (stage) {
                 Stage.Launching -> Backdrop { Wordmark(44, Modifier.align(Alignment.Center)) }
-                Stage.Main -> Main(model, activity)
+                Stage.Main -> {
+                    val missing = run { model.permissionsChanged; model.permissions.next() }
+                    AnimatedContent(missing, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "разрешения") { kind ->
+                        if (kind == null) Main(model, activity)
+                        else PermissionScreen(kind, model.blocked == kind, onContinue = { activity.ask(kind) }, onSettings = { activity.openSettings(kind) }, onSkip = { model.permissions.answered(kind) })
+                    }
+                }
                 else -> JoinFlow(model)
             }
         }
-        LaunchedEffect(model.stage) { if (model.stage == Stage.Main) activity.askForPermissions() }
     }
     model.alert?.let { Notice(it) { model.alert = null } }
+    model.refused?.let { kind ->
+        AlertDialog({ model.refused = null }, title = { Text("Разрешите: ${kind.title.lowercase()}") }, text = { Text(kind.reason) }, shape = PanelShape,
+            confirmButton = { TextButton({ model.refused = null; activity.openSettings(kind) }) { Text("Открыть настройки", color = Theme.colors.link) } },
+            dismissButton = { TextButton({ model.refused = null }) { Text("Не сейчас", color = Theme.colors.link) } })
+    }
 }
 
 @Composable

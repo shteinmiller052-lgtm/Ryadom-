@@ -1,7 +1,12 @@
 package app.ryadom.ui
 
 import android.app.ActivityManager
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.os.Build
+import android.os.PowerManager
 import android.provider.Settings
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
@@ -46,6 +51,7 @@ import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.LifecycleStartEffect
 import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.backdrops.LayerBackdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
@@ -56,6 +62,7 @@ import com.kyant.backdrop.effects.blur
 import com.kyant.backdrop.effects.lens
 import com.kyant.backdrop.effects.vibrancy
 import com.kyant.backdrop.highlight.Highlight
+import com.kyant.backdrop.highlight.HighlightStyle
 import com.kyant.backdrop.shadow.InnerShadow
 import com.kyant.backdrop.shadow.Shadow
 import kotlin.math.abs
@@ -68,13 +75,21 @@ val LocalGlass = staticCompositionLocalOf<Backdrop?> { null }
 /** Как показывать стекло. Преломление умеют Android 13 и новее, размытие Android 12. */
 enum class GlassLevel { Solid, Frosted, Liquid }
 
+/** Человек включил «Контрастный текст»: стекло остаётся, но подкраска под буквами плотнее. */
+val LocalContrast = staticCompositionLocalOf { false }
+
+@Composable
+fun rememberContrast(): Boolean {
+    val context = LocalContext.current
+    return remember { Settings.Secure.getInt(context.contentResolver, "high_text_contrast_enabled", 0) == 1 }
+}
+
 @Composable
 fun rememberGlassLevel(): GlassLevel {
     val context = LocalContext.current
     return remember {
-        val wantsContrast = Settings.Secure.getInt(context.contentResolver, "high_text_contrast_enabled", 0) == 1
         when {
-            wantsContrast || Build.VERSION.SDK_INT < 31 || context.getSystemService(ActivityManager::class.java).isLowRamDevice -> GlassLevel.Solid
+            Build.VERSION.SDK_INT < 31 || context.getSystemService(ActivityManager::class.java).isLowRamDevice -> GlassLevel.Solid
             Build.VERSION.SDK_INT < 33 -> GlassLevel.Frosted
             else -> GlassLevel.Liquid
         }
@@ -82,34 +97,78 @@ fun rememberGlassLevel(): GlassLevel {
 }
 val LocalGlassLevel = staticCompositionLocalOf { GlassLevel.Solid }
 
+/** Откуда падает свет на кромку, в градусах. Меняется вместе с наклоном телефона. */
+val LocalGlow = staticCompositionLocalOf<State<Float>> { mutableFloatStateOf(REST) }
+private const val REST = 60f
+
+/** Наклон телефона двигает блик. Датчик слушаем, только пока экран виден, и не в режиме энергосбережения. */
+@Composable
+fun rememberGlow(isOn: Boolean): State<Float> {
+    val context = LocalContext.current
+    val angle = remember { mutableFloatStateOf(REST) }
+    LifecycleStartEffect(isOn) {
+        val sensors = context.getSystemService(SensorManager::class.java)
+        val sensor = if (isOn && !context.getSystemService(PowerManager::class.java).isPowerSaveMode) sensors?.getDefaultSensor(Sensor.TYPE_GRAVITY) ?: sensors?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) else null
+        val listener = object : SensorEventListener {
+            var smooth = REST
+            override fun onSensorChanged(event: SensorEvent) {
+                val target = REST - event.values[0] / SensorManager.GRAVITY_EARTH * 110f + (event.values[1] / SensorManager.GRAVITY_EARTH - .6f) * 45f
+                smooth += (target - smooth) * .25f
+                // Дрожь руки не перерисовывает экран.
+                if (abs(smooth - angle.floatValue) > 1.5f) angle.floatValue = smooth
+            }
+            override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+        }
+        if (sensor != null) sensors?.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_UI)
+        onStopOrDispose { sensors?.unregisterListener(listener) }
+    }
+    return angle
+}
+
+/** Подкраска стекла. Под подписями она плотнее, под одним значком почти прозрачна. */
+object GlassTint {
+    val panel: Color @Composable get() = Theme.colors.panel.copy(alpha = if (LocalContrast.current) .85f else if (Theme.colors.isDark) .54f else .58f)
+    val button: Color @Composable get() = Theme.colors.panel.copy(alpha = if (LocalContrast.current) .85f else if (Theme.colors.isDark) .30f else .28f)
+}
+
 /**
- * Жидкое стекло: размывает и преломляет у краёв то, что под ним, с бликом по кромке.
+ * Жидкое стекло: содержимое под ним видно, у краёв оно изгибается, как в толстой линзе, а по кромке бежит блик.
  * Подкраска подобрана так, чтобы текст на стекле читался над любым содержимым.
  */
 @Composable
-fun Modifier.glass(shape: CornerBasedShape, tint: Color = Theme.colors.panel.copy(alpha = if (Theme.colors.isDark) .6f else .66f), pressed: () -> Float = { 0f }, exported: LayerBackdrop? = null): Modifier {
+fun Modifier.glass(shape: CornerBasedShape, tint: Color = GlassTint.panel, pressed: () -> Float = { 0f }, exported: LayerBackdrop? = null, haze: Dp = 7.dp): Modifier {
     val p = Theme.colors
     val source = LocalGlass.current
     val level = LocalGlassLevel.current
-    if (source == null || level == GlassLevel.Solid) return shadow(6.dp, shape, ambientColor = Color.Black.copy(alpha = .3f), spotColor = Color.Black.copy(alpha = .3f)).background(if (tint.alpha > .5f) tint.copy(alpha = 1f) else tint.copy(alpha = maxOf(tint.alpha, .35f)), shape).border(1.dp, p.line, shape).clip(shape)
+    val glow = LocalGlow.current
+    if (source == null || level == GlassLevel.Solid) return shadow(6.dp, shape, ambientColor = Color.Black.copy(alpha = .3f), spotColor = Color.Black.copy(alpha = .3f)).background(if (tint.alpha > .25f) tint.copy(alpha = 1f) else tint.copy(alpha = .35f), shape).border(1.dp, p.line, shape).clip(shape)
     val isLiquid = level == GlassLevel.Liquid
+    // Белый блик на белом экране не виден, поэтому край очерчен ещё и тенью самого стекла.
+    val rim = remember(p.isDark) {
+        if (p.isDark) Brush.verticalGradient(listOf(Color.White.copy(alpha = .30f), Color.White.copy(alpha = .06f), Color.White.copy(alpha = .16f)))
+        else Brush.verticalGradient(listOf(Color.Black.copy(alpha = .05f), Color.Black.copy(alpha = .07f), Color.Black.copy(alpha = .14f)))
+    }
     return drawBackdrop(
         source, { shape },
         effects = {
             vibrancy()
-            blur((if (isLiquid) 8.dp else 14.dp).toPx())
-            if (isLiquid) lens(minOf(18.dp.toPx(), size.minDimension / 2.2f), minOf(36.dp.toPx(), size.minDimension * .8f), true, true)
+            blur((if (isLiquid) haze else 14.dp).toPx())
+            if (isLiquid) lens(minOf(24.dp.toPx(), size.minDimension / 2f), minOf(52.dp.toPx(), size.minDimension * .95f) * (1f + .35f * pressed()), true, true)
         },
-        highlight = { if (isLiquid) Highlight.Default.copy(alpha = if (p.isDark) .7f else 1f) else Highlight.Plain },
-        shadow = { Shadow(radius = 18.dp, offset = DpOffset(0.dp, 5.dp), color = Color.Black.copy(alpha = if (p.isDark) .28f else .13f)) },
-        innerShadow = if (isLiquid) { { InnerShadow(radius = 5.dp, offset = DpOffset(0.dp, 2.dp), color = Color.Black.copy(alpha = if (p.isDark) .25f else .10f)) } } else null,
-        layerBlock = { val s = 1f + .07f * pressed(); scaleX = s; scaleY = s },
+        highlight = {
+            if (isLiquid) Highlight(width = 1.4.dp, blurRadius = .7.dp, alpha = 1f, style = HighlightStyle.Default(Color.White.copy(alpha = if (p.isDark) .6f else 1f), angle = glow.value, falloff = 1.6f))
+            else Highlight.Plain
+        },
+        shadow = { Shadow(radius = 20.dp, offset = DpOffset(0.dp, 6.dp), color = Color.Black.copy(alpha = if (p.isDark) .34f else .16f)) },
+        innerShadow = if (isLiquid) { { InnerShadow(radius = 7.dp, offset = DpOffset(0.dp, 3.dp), color = Color.Black.copy(alpha = if (p.isDark) .30f else .10f)) } } else null,
+        layerBlock = { val s = 1f + .09f * pressed(); scaleX = s; scaleY = s },
         exportedBackdrop = exported,
         onDrawSurface = {
             drawRect(if (isLiquid) tint else tint.copy(alpha = maxOf(tint.alpha, .8f)))
-            if (pressed() > 0f) drawRect(Color.White.copy(alpha = .22f * pressed()))
+            if (isLiquid) drawRect(Brush.verticalGradient(0f to Color.White.copy(alpha = if (p.isDark) .10f else .38f), .45f to Color.Transparent, 1f to Color.White.copy(alpha = if (p.isDark) .04f else .16f)))
+            if (pressed() > 0f) drawRect(Brush.radialGradient(listOf(Color.White.copy(alpha = .5f * pressed()), Color.White.copy(alpha = .08f * pressed())), radius = maxOf(size.maxDimension * .6f, 1f)))
         },
-    ).clip(shape)
+    ).border(.75.dp, rim, shape).clip(shape)
 }
 
 /** Круглая стеклянная кнопка. Под пальцем набухает и светлеет. */
@@ -117,7 +176,7 @@ fun Modifier.glass(shape: CornerBasedShape, tint: Color = Theme.colors.panel.cop
 fun GlassAction(icon: ImageVector, title: String, modifier: Modifier = Modifier, size: Dp = 48.dp, glyph: Dp = 24.dp, shape: CornerBasedShape = CircleShape, tint: Color = Color.Unspecified, ink: Color = Theme.colors.link, enabled: Boolean = true, onClick: () -> Unit) {
     val source = remember { MutableInteractionSource() }
     val depth = pressDepth(source)
-    val glass = if (tint == Color.Unspecified) Modifier.glass(shape, pressed = { depth.value }) else Modifier.glass(shape, tint, { depth.value })
+    val glass = Modifier.glass(shape, if (tint == Color.Unspecified) GlassTint.button else tint, { depth.value }, haze = 3.dp)
     Box(modifier.size(size).then(glass).clickable(source, null, enabled, role = Role.Button, onClick = onClick).semantics { contentDescription = title }, Alignment.Center) {
         Icon(icon, null, Modifier.size(glyph).alpha(if (enabled) 1f else .45f), tint = ink)
     }
@@ -135,7 +194,7 @@ fun pressDepth(source: MutableInteractionSource): State<Float> {
 @Composable
 fun BoxScope.EdgeFade(color: Color, height: Dp, isTop: Boolean) = Box(
     Modifier.align(if (isTop) Alignment.TopCenter else Alignment.BottomCenter).fillMaxWidth().height(height)
-        .background(Brush.verticalGradient(listOf(color.copy(alpha = .94f), color.copy(alpha = .7f), color.copy(alpha = 0f)).let { if (isTop) it else it.reversed() })),
+        .background(Brush.verticalGradient(listOf(color.copy(alpha = .82f), color.copy(alpha = .38f), color.copy(alpha = 0f)).let { if (isTop) it else it.reversed() })),
 )
 
 class GlassTab(val title: String, val icon: ImageVector, val badge: Int)
@@ -149,6 +208,7 @@ fun GlassTabs(tabs: List<GlassTab>, selected: Int, modifier: Modifier = Modifier
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
     val density = LocalDensity.current
+    val glow = LocalGlow.current
     val place = remember { Animatable(selected.toFloat()) }
     var isDragging by remember { mutableStateOf(false) }
     var width by remember { mutableIntStateOf(0) }
@@ -187,8 +247,8 @@ fun GlassTabs(tabs: List<GlassTab>, selected: Int, modifier: Modifier = Modifier
         }
         if (isLiquid && lift > 0f) Box(drop.drawBackdrop(
             under, { CircleShape },
-            effects = { lens(12.dp.toPx() * lift, 18.dp.toPx() * lift, true, true) },
-            highlight = { Highlight.Default.copy(alpha = lift) },
+            effects = { lens(14.dp.toPx() * lift, 26.dp.toPx() * lift, true, true) },
+            highlight = { Highlight(width = 1.4.dp, blurRadius = .7.dp, alpha = lift, style = HighlightStyle.Default(Color.White.copy(alpha = .9f), angle = glow.value)) },
             shadow = { Shadow(radius = 14.dp, offset = DpOffset(0.dp, 4.dp), color = Color.Black.copy(alpha = .22f * lift)) },
             innerShadow = { InnerShadow(radius = 7.dp, offset = DpOffset(0.dp, 3.dp), color = Color.Black.copy(alpha = .16f), alpha = lift) },
             layerBlock = {

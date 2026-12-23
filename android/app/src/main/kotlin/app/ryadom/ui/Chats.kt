@@ -310,7 +310,7 @@ fun ChatScreen(model: AppModel, activity: MainActivity, roomId: String) {
                             val style = LocalTextStyle.current.copy(color = Theme.colors.text, fontSize = maxOf(16, model.look.textSize).sp, lineHeight = 1.35.em)
                             BasicTextField(draft, { draft = it }, Modifier.weight(1f).heightIn(min = 48.dp).padding(horizontal = 14.dp, vertical = 12.dp), textStyle = style, maxLines = 6,
                                 cursorBrush = SolidColor(Accent), keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences),
-                                decorationBox = { field -> Box { if (draft.isEmpty()) Text(if (pending.isNotEmpty()) "Подпись" else "Сообщение", style = style, color = Theme.colors.secondary); field() } })
+                                decorationBox = { field -> Box { if (draft.isEmpty()) Text(if (pending.isNotEmpty()) "Подпись" else "Сообщение", style = style, color = Theme.colors.text.copy(alpha = .62f)); field() } })
                             IconAction(if (editing == null) Glyphs.Send else Glyphs.Check, "Отправить", shape = CircleShape, fill = Deep, tint = Color.White, enabled = timeline != null && if (pending.isNotEmpty() && editing == null) pending.all { it.ready != null } else draft.isNotBlank(), onClick = ::send)
                         }
                     }

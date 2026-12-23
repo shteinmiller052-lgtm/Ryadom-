@@ -108,7 +108,8 @@ fun RyadomTheme(model: AppModel, isNight: Boolean = false, content: @Composable 
     )
     val base = TextStyle(fontFamily = Inter, fontSize = 16.sp, lineHeight = 22.sp)
     val type = Typography().run { copy(headlineSmall = headlineSmall.copy(fontFamily = Inter, fontSize = 20.sp, fontWeight = FontWeight.SemiBold), bodyMedium = base, bodyLarge = base, labelLarge = base.copy(fontWeight = FontWeight.Medium)) }
-    CompositionLocalProvider(LocalPalette provides p, LocalStill provides still, LocalGlassLevel provides if (model.look.isPlain) GlassLevel.Solid else rememberGlassLevel(), LocalPhotos provides model.photos.takeUnless { model.look.isPlain }) {
+    val level = rememberGlassLevel().takeUnless { model.look.isPlain } ?: GlassLevel.Solid
+    CompositionLocalProvider(LocalPalette provides p, LocalStill provides still, LocalGlassLevel provides level, LocalContrast provides rememberContrast(), LocalGlow provides rememberGlow(level == GlassLevel.Liquid && !still), LocalPhotos provides model.photos.takeUnless { model.look.isPlain }) {
         MaterialTheme(scheme, typography = type) { CompositionLocalProvider(LocalContentColor provides p.text, LocalTextStyle provides base, content = content) }
     }
 }

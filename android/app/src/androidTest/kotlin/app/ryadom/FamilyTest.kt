@@ -184,9 +184,14 @@ class FamilyTest {
         shot("birthday")
         tap("Готово")
         // Разрешения выдаёт человек: системные вопросы уже однажды роняли приложение.
-        waitFor("разрешения выданы", 60) {
-            device.findObject(By.res(Pattern.compile(".*:id/permission_allow(_foreground_only)?_button")))?.click()
-            app.model.calls.hasMicrophone && app.model.notices.canPost
+        for (kind in Permissions.Kind.entries) {
+            if (app.model.permissions.isGranted(kind)) continue
+            text(kind.reason, 60)
+            shot("ask-${kind.name.lowercase()}")
+            tap("Продолжить")
+            val allow = if (app.model.permissions.question(kind) != null) By.res(Pattern.compile(".*:id/permission_allow(_foreground_only)?_button")) else By.res("android:id/button1")
+            find(allow, "вопрос системы: ${kind.title}", 60).click()
+            waitFor("разрешено: ${kind.title}") { app.model.permissions.isGranted(kind) }
         }
         text("Пригласить человека", 60)
         shot("family-empty")
@@ -342,10 +347,7 @@ class FamilyTest {
         incoming.media.run { assertTrue("видео согласовано", canVideo) }
         incoming.watch()
         label("Включить камеру").click()
-        waitFor("разрешение на камеру", 60) {
-            device.findObject(By.res(Pattern.compile(".*:id/permission_allow(_foreground_only)?_button")))?.click()
-            model.calls.current?.isCameraOn == true
-        }
+        waitFor("камера включена", 60) { model.calls.current?.isCameraOn == true }
         waitFor("мама знает о камере") { mama.signals.any { it.callId == incoming.call && it.body == CallSignal.Body.Camera(true) } }
         waitFor("мама видит картинку") { incoming.hasNewFrames() }
         shot("own-camera")

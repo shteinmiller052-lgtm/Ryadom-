@@ -5,8 +5,8 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.ActivityResultLauncher
@@ -30,8 +30,8 @@ class MainActivity : FragmentActivity() {
         val next = afterMicrophone
         afterMicrophone = null
         when {
-            answers[Manifest.permission.RECORD_AUDIO] == false -> model.alert = "Разрешите микрофон в настройках телефона, чтобы вас было слышно."
-            answers[Manifest.permission.CAMERA] == false -> model.alert = "Разрешите камеру в настройках телефона, чтобы звонить с видео."
+            answers[Manifest.permission.RECORD_AUDIO] == false -> model.refused = Permissions.Kind.Microphone
+            answers[Manifest.permission.CAMERA] == false -> model.refused = Permissions.Kind.Camera
             else -> next?.invoke()
         }
     }
@@ -39,9 +39,22 @@ class MainActivity : FragmentActivity() {
     private val documents = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { picked(it, asFile = true) }
     private val photo = registerForActivityResult(ActivityResultContracts.TakePicture()) { taken -> model.newPhoto?.let { if (taken) picked(listOf(it), asFile = false) }; model.newPhoto = null }
     private val camera = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) shoot() else model.alert = "Разрешите камеру в настройках телефона, чтобы сделать снимок."
+        if (granted) shoot() else model.refused = Permissions.Kind.Camera
     }
-    private val permissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { model.permissionsChanged++ }
+    private val question = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        val kind = model.asking ?: return@registerForActivityResult
+        model.asking = null
+        // Ответ без вопроса на экране приходит мгновенно: значит, запретили раньше и телефон больше не спрашивает.
+        val isRefused = !granted && SystemClock.elapsedRealtime() - askedAt < 800 && !shouldShowRequestPermissionRationale(model.permissions.question(kind) ?: "")
+        if (isRefused) model.blocked = kind else model.permissions.answered(kind)
+        model.permissionsChanged++
+    }
+    private val page = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        model.asking?.let { model.permissions.answered(it) }
+        model.asking = null
+        model.permissionsChanged++
+    }
+    private var askedAt = 0L
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
@@ -59,9 +72,22 @@ class MainActivity : FragmentActivity() {
     override fun onStart() { super.onStart(); model.becameVisible(); model.permissionsChanged++ }
     override fun onStop() { model.becameHidden(); super.onStop() }
 
-    /** Один раз после входа: без этого не будет ни уведомлений, ни голоса. */
-    fun askForPermissions() = permissions.launch(
-        listOfNotNull(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS.takeIf { Build.VERSION.SDK_INT >= 33 }).toTypedArray())
+    /** Системный вопрос, а если его нет, страница настроек, где разрешение включают руками. */
+    fun ask(kind: Permissions.Kind) {
+        if (model.asking != null) return
+        val permission = model.permissions.question(kind)
+        if (permission == null) {
+            if (kind == Permissions.Kind.Notifications) { model.blocked = kind; return }
+            model.asking = kind
+            try { page.launch(model.permissions.page(kind)) } catch (e: ActivityNotFoundException) { model.asking = null; model.permissions.answered(kind) }
+        } else {
+            model.asking = kind
+            askedAt = SystemClock.elapsedRealtime()
+            question.launch(permission)
+        }
+    }
+    fun openSettings(kind: Permissions.Kind) =
+        try { startActivity(model.permissions.page(kind)) } catch (e: ActivityNotFoundException) { model.alert = "Телефон не открыл эту настройку. Найдите «Рядом» в настройках приложений." }
 
     // Ответ приходит и после поворота экрана, поэтому чат, для которого выбирали, помнит модель.
     private fun picked(uris: List<Uri>, asFile: Boolean) { model.pickingFor?.let { if (uris.isNotEmpty()) model.files.add(it, uris, asFile) } }
