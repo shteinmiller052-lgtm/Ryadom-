@@ -270,7 +270,7 @@ class FamilyTest {
         tap("Проверка уведомлений")
         text("Звук звонка")
         shot("health")
-        mama.matrix.close()
+        runBlocking { mama.matrix.close() }
     }
 
     /** Отдельный запуск: процесс новый, всё должно открыться из зашифрованной базы. */

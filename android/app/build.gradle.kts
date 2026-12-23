@@ -8,7 +8,7 @@ fun secret(name: String): String? = System.getenv(name)?.takeIf { it.isNotBlank(
 
 android {
     namespace = "app.ryadom"
-    compileSdk { version = release(37) }
+    compileSdk { version = release(37) { minorApiLevel = 2 } }
     defaultConfig {
         applicationId = "app.ryadom"
         minSdk = 26

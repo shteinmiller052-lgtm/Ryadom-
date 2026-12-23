@@ -21,7 +21,7 @@ jobs:
           # Без ключа release-APK выходит неподписанным: ключ семьи в GitHub не хранится (docs/android.md).
           ./gradlew --console=plain :core:test :app:assembleRelease :app:assembleDebug :app:assembleDebugAndroidTest > build.log 2>&1 || {
             # Ошибки компилятора видны прямо на странице сборки.
-            grep -E '^(e|w): |FAILED|error:' build.log | sort -u | head -40 | sed 's/^/::error::/'
+            grep -E '^e: |FAILED|error:|requires' build.log | sort -u | head -40 | sed 's/^/::error::/'
             tail -40 build.log; exit 1; }
           ls -la app/build/outputs/apk/*/
       - uses: actions/upload-artifact@v5
