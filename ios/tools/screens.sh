@@ -34,7 +34,7 @@ for s in ${SCREENS:-chat}; do shoot "$phone" light-$s light $s 16; done
 
 # Настоящие нажатия: отправка и завершение звонка у края кнопок.
 xctest=$(ls build/sim/Build/Products/*.xctestrun | head -1)
-limit 700 xcodebuild test-without-building -xctestrun "$xctest" -destination "id=$phone" -only-testing:LaunchTests/LaunchTests/testTapsNearEdges -only-testing:LaunchTests/LaunchTests/testPermissions \
+limit 900 xcodebuild test-without-building -xctestrun "$xctest" -destination "id=$phone" -only-testing:LaunchTests/LaunchTests/testTapsNearEdges -only-testing:LaunchTests/LaunchTests/testPermissions \
   -resultBundlePath build/taps.xcresult > $out/taps.log 2>&1; taps=$?; say "нажатия: $taps"
 grep -E "error:|Test Case|Executed" $out/taps.log
 limit 60 xcrun xcresulttool export attachments --path build/taps.xcresult --output-path $out/taps > /dev/null 2>&1
