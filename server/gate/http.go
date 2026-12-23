@@ -191,8 +191,12 @@ func (a *App) routes() http.Handler {
 			return nil, err
 		}
 		out, err := a.claimInvite(in, clientIP(r))
-		if err == nil && out.Status == "pending" {
-			go a.notifyAdmins()
+		if err == nil {
+			text := "Кто-то ждёт вашего разрешения на вход"
+			if out.Status != "pending" {
+				text = "По приглашению вошёл новый человек"
+			}
+			go a.notifyAdmins(text)
 		}
 		return out, err
 	}))
@@ -238,8 +242,12 @@ func (a *App) routes() http.Handler {
 		}
 		return a.me(s), nil
 	}))
-	m.HandleFunc("GET /gate/v1/members", a.authed(false, func(session, http.ResponseWriter, *http.Request) (any, error) {
-		return a.store.members()
+	m.HandleFunc("GET /gate/v1/members", a.authed(false, func(s session, _ http.ResponseWriter, _ *http.Request) (any, error) {
+		ms, err := a.store.members()
+		if err != nil || s.Role != "admin" {
+			return ms, err
+		}
+		return ms, a.addNotes(ms)
 	}))
 	m.HandleFunc("GET /gate/v1/turn", a.authed(false, func(s session, _ http.ResponseWriter, _ *http.Request) (any, error) {
 		account, _, _ := strings.Cut(strings.TrimPrefix(s.UserID, "@"), ":")
@@ -333,7 +341,9 @@ func (a *App) routes() http.Handler {
 		if err != nil {
 			return nil, err
 		}
-		return a.createInvite(s.UserID, in, false)
+		// Нового человека впускают ссылка и код. Новый телефон уже существующего человека и новый администратор
+		// ждут ещё и решения: иначе перехваченное приглашение открыло бы чужую учётную запись.
+		return a.createInvite(s.UserID, in, in.UserID == "" && in.Role != "admin")
 	}))
 	m.HandleFunc("GET /gate/v1/admin/invites", a.authed(true, func(session, http.ResponseWriter, *http.Request) (any, error) {
 		return a.openInvites()
@@ -420,13 +430,13 @@ func (a *App) openInvites() (any, error) {
 	return out, rows.Err()
 }
 
-func (a *App) notifyAdmins() {
+func (a *App) notifyAdmins(text string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	ms, _ := a.store.members()
 	for _, m := range ms {
 		if m.Role == "admin" {
-			a.pushTo(ctx, m.UserID, "alert", 24*time.Hour, alertPayload("Рядом", "Кто-то ждёт вашего разрешения на вход", nil, map[string]any{"kind": "claim"}))
+			a.pushTo(ctx, m.UserID, "alert", 24*time.Hour, alertPayload("Рядом", text, nil, map[string]any{"kind": "claim"}))
 		}
 	}
 }

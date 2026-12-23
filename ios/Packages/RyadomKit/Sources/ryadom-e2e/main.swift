@@ -71,8 +71,6 @@ func chooseName(_ person: Phone, _ invite: NewInvite, admin: Phone, open: GateCl
     try check("чужое имя занять нельзя", second == "name_taken")
     try check("после имени просит день рождения", third == "birthday_required")
     let claim = try await apply(name, Birthday(day: 1, month: 2))
-    let asked = try await admin.gate.pendingClaims().first { $0.id == claim.claimId }
-    try check("администратор видит имя и свою пометку", asked?.name == name && asked?.note == "Папа")
     return claim
 }
 
@@ -86,7 +84,9 @@ func twoPhones(_ first: Phone, _ second: Phone, admin: Phone) async throws {
     }
     let renamed = try await second.gate.rename(name)
     try check("имя сменилось", renamed.displayName == name && renamed.canRename == true)
-    let seen = try await admin.gate.members().first { $0.userId == user }
+    let everyone = try await admin.gate.members(), plain = try await second.gate.members()
+    try check("пометку видит только администратор", everyone.contains { $0.note == "Папа" } && plain.allSatisfy { $0.note == nil })
+    let seen = everyone.first { $0.userId == user }
     try check("новое имя видят остальные", seen?.displayName == name)
 }
 
@@ -155,15 +155,10 @@ func run() async throws {
     do { _ = try await open.claim(link, code: new.code, key: mama.key, deviceModel: "iPhone 13", name: nil, birthday: nil, asksName: false); try check("день рождения обязателен", false) }
     catch let e as GateError { try check("день рождения обязателен", e.code == "birthday_required") }
     let c2 = try await open.claim(link, code: new.code, key: mama.key, deviceModel: "iPhone 13", name: nil, birthday: Birthday(day: 8, month: 3), asksName: false)
-    do { _ = try await open.redeem(c2.claimId, key: mama.key); try check("до решения администратора входа нет", false) }
-    catch let e as GateError { try check("до решения администратора входа нет", e.code == "state") }
-    try await wait("администратор получил push о заявке") { payload("claim") != nil }
-    let pending = try await admin.gate.pendingClaims()
-    try check("цифры для сверки совпали на двух телефонах",
-              pending.first { $0.id == c2.claimId }?.pairingCode == PairingCode.make(claimID: c2.claimId, publicKey: mama.key.publicKey))
-    try await admin.gate.decide(c2.claimId, approve: true)
+    try check("новый человек входит без ожидания", c2.status == "approved")
     let status = try await open.claimStatus(c2.claimId, key: mama.key)
     try check("заявка одобрена", status == "approved")
+    try await wait("администратор получил push о новом человеке") { payload("claim") != nil }
     try await mama.signIn(claim: c2, server: server)
     let family = try await mama.gate.members()
     try check("оба видят друг друга в списке участников", Set(family.map(\.userId)).isSuperset(of: [admin.matrix.userID, mama.matrix.userID]))
@@ -188,7 +183,6 @@ func run() async throws {
     let papa = Phone("Папа", root)
     let pi = try await admin.gate.createInvite(note: "Папа")
     let c4 = try await chooseName(papa, pi, admin: admin, open: open)
-    try await admin.gate.decide(c4.claimId, approve: true)
     try await papa.signIn(claim: c4, server: server, complete: false)
     papa.matrix = nil // приложение закрыли, пока шифрование настраивалось
     let papaKeys = papa.keychain
@@ -231,7 +225,6 @@ func run() async throws {
     let ni = try await admin.gate.createInvite(note: "Новый")
     let newKey = DeviceKey()
     let cn = try await open.claim(InviteLink(ni.link)!, code: ni.code, key: newKey, deviceModel: "iPhone", name: nil, birthday: Birthday(day: 2, month: 2), asksName: false)
-    try await admin.gate.decide(cn.claimId, approve: true)
     let newID = try await open.redeem(cn.claimId, key: newKey).userId
     let tooEarly = try await admin.matrix.chat(try await admin.matrix.directRoom(with: newID))
     do { try await tooEarly.send("рано"); try check("тому, у кого нет ключей, сообщение не уходит", false) }
@@ -367,6 +360,12 @@ func run() async throws {
     let phone2 = Phone("Мама, новый", root)
     let di = try await admin.gate.createDeviceInvite(userID: mama.matrix.userID)
     let c3 = try await open.claim(InviteLink(di.link)!, code: di.code, key: phone2.key, deviceModel: "iPhone 17", name: nil, birthday: Birthday(day: 8, month: 3), asksName: false)
+    try check("новый телефон ждёт решения", c3.status == "pending")
+    do { _ = try await open.redeem(c3.claimId, key: phone2.key); try check("до решения администратора входа нет", false) }
+    catch let e as GateError { try check("до решения администратора входа нет", e.code == "state") }
+    let pending = try await admin.gate.pendingClaims()
+    try check("цифры для сверки совпали на двух телефонах",
+              pending.first { $0.id == c3.claimId }?.pairingCode == PairingCode.make(claimID: c3.claimId, publicKey: phone2.key.publicKey))
     try await admin.gate.decide(c3.claimId, approve: true)
     try await phone2.signIn(claim: c3, server: server)
     let early = await phone2.matrix.isDeviceTrusted()

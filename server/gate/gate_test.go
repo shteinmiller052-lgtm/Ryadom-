@@ -529,3 +529,44 @@ func TestOldDatabaseAndOldApp(t *testing.T) {
 		t.Fatal(b)
 	}
 }
+
+// Новый человек входит по ссылке и коду сразу, а новый телефон и новый администратор ждут решения.
+func TestWhoWaitsForApproval(t *testing.T) {
+	w := newWorld(t)
+	admin, adminID := w.join("Админ", "admin", "")
+	enter := func(r InviteRequest, name string) (phone, map[string]any) {
+		st, inv := w.call("POST", "/gate/v1/admin/invites", admin, r)
+		w.want(200, st, inv)
+		p := newPhone()
+		st, c := w.call("POST", "/gate/v1/invites/claim", "", ClaimRequest{tokenOf(inv["link"].(string)), inv["code"].(string), p.pub(), "x", "05-17", name, true})
+		w.want(200, st, c)
+		return p, c
+	}
+	p, c := enter(InviteRequest{DisplayName: "сосед Коля", Role: "member"}, "Кот")
+	if c["status"] != "approved" {
+		t.Fatal(c)
+	}
+	id := c["claimId"].(string)
+	st, cr := w.call("POST", "/gate/v1/claims/"+id+"/redeem", "", p.sign(id, "redeem", time.Now().Unix()))
+	w.want(200, st, cr)
+	w.mu.Lock()
+	w.users["kot"] = cr["userId"].(string)
+	w.mu.Unlock()
+	for token, note := range map[string]any{admin: "сосед Коля", "kot": nil} { // пометку видит только администратор
+		st, b := w.call("GET", "/gate/v1/members", token, nil)
+		w.want(200, st, b)
+		for _, m := range b["list"].([]any) {
+			if m := m.(map[string]any); m["displayName"] == "Кот" && m["note"] != note {
+				t.Fatal(token, m)
+			}
+		}
+	}
+	for _, r := range []InviteRequest{{UserID: adminID}, {UserID: cr["userId"].(string)}, {DisplayName: "Второй", Role: "admin"}} {
+		p, c := enter(r, "Имя "+r.Role)
+		id := c["claimId"].(string)
+		st, b := w.call("POST", "/gate/v1/claims/"+id+"/redeem", "", p.sign(id, "redeem", time.Now().Unix()))
+		if c["status"] != "pending" || st != 409 {
+			t.Fatal(r, c, st, b)
+		}
+	}
+}
