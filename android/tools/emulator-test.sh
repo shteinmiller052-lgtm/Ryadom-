@@ -4,10 +4,10 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 shots=$(realpath -m "${1:?папка для снимков}"); api=${2:-36}; mkdir -p "$shots"
-work=$(mktemp -d); tools=$ANDROID_HOME/cmdline-tools/latest/bin; adb=$ANDROID_HOME/platform-tools/adb
+work=$(mktemp -d); export ANDROID_AVD_HOME=$work/avd; mkdir -p "$work/avd"; tools=$ANDROID_HOME/cmdline-tools/latest/bin; adb=$ANDROID_HOME/platform-tools/adb
 image="system-images;android-$api;google_apis;x86_64"
 
-../server/tests/up.sh "$work/stand"
+../server/tests/up.sh "$work/stand" > "$work/stand.log" 2>&1 || { tail -40 "$work/stand.log"; exit 1; }
 
 # Телефон ищет chat.ryadom.test у нашего DNS; 10.0.2.2 внутри эмулятора означает этот компьютер.
 host=$(hostname -I | awk '{print $1}')
