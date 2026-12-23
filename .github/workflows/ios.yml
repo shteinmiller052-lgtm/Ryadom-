@@ -27,10 +27,14 @@ jobs:
           path: ios/build/packages
           key: spm-${{ hashFiles('ios/project.yml', 'ios/Packages/RyadomKit/Package.swift') }}
       - name: Сборка
+        env: { MESSAGE: "${{ github.event.head_commit.message }}" }
         run: |
           set -o pipefail
           mkdir -p build
-          for scheme in RyadomTrial Ryadom; do
+          schemes="RyadomTrial Ryadom"
+          # Полная версия с push пока только проверяется, для пробной сборки её можно пропустить.
+          [[ $MESSAGE == *"[проба"* ]] && schemes=RyadomTrial
+          for scheme in $schemes; do
             echo "::group::$scheme"
             xcodebuild build -project Ryadom.xcodeproj -scheme $scheme -configuration Release -destination 'generic/platform=iOS' \
               -derivedDataPath build/$scheme -clonedSourcePackagesDirPath build/packages -skipPackagePluginValidation \
@@ -56,7 +60,7 @@ jobs:
   screens:
     if: ${{ contains(github.event.head_commit.message, 'снимки]') }}
     runs-on: macos-26-intel
-    timeout-minutes: 20
+    timeout-minutes: 32
     defaults: { run: { working-directory: ios } }
     steps:
       - uses: actions/checkout@v5
@@ -71,8 +75,18 @@ jobs:
           path: ios/build/packages
           key: spm-${{ hashFiles('ios/project.yml', 'ios/Packages/RyadomKit/Package.swift') }}
           restore-keys: spm-
+      - uses: actions/cache/restore@v4
+        with:
+          path: ios/build/sim
+          key: sim-${{ github.run_id }}
+          restore-keys: sim-
       - name: Снимки
         run: bash tools/screens.sh
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: ios/build/sim
+          key: sim-${{ github.run_id }}
       - uses: actions/upload-artifact@v5
         if: always()
         with: { name: Screens, path: ios/build/screens, retention-days: 30, if-no-files-found: ignore }

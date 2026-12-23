@@ -130,6 +130,42 @@ func run() async throws {
     try await wait("телефон подписан после перезапуска") { await papa.matrix.isDeviceTrusted() }
     let papaKey = try await papa.matrix.createRecoveryKey(replacing: false)
     try check("ключ восстановления создан после перезапуска", (papaKey ?? "").count > 40)
+    papa.matrix.onChats = { [chats = papa.chats] in chats.set($0) }
+
+    print("— Третий человек пишет первым")
+    let fromPapa = try await papa.matrix.directRoom(with: admin.matrix.userID)
+    let pt = try await papa.matrix.chat(fromPapa), pt1 = Box<[ChatMessage]>([])
+    await pt.observe { pt1.set($0) }
+    try await pt.send("Привет от третьего")
+    try await wait("сообщение третьего пришло администратору") { admin.chats.get.contains { $0.id == fromPapa && $0.preview == "Привет от третьего" } }
+    let back = try await admin.matrix.directRoom(with: papa.matrix.userID)
+    try check("ответ идёт в тот же чат", back == fromPapa)
+    let at = try await admin.matrix.chat(back), at1 = Box<[ChatMessage]>([])
+    await at.observe { at1.set($0) }
+    try await at.send("И тебе привет, третий")
+    try await wait("третий прочитал ответ") { pt1.get.contains { $0.text == "И тебе привет, третий" && $0.isContent } }
+
+    if let flag = ProcessInfo.processInfo.environment["NET_OFF_FILE"] {
+        print("— Обрыв связи во время отправки")
+        _ = FileManager.default.createFile(atPath: flag, contents: nil)
+        try await Task.sleep(for: .seconds(1))
+        try await at.send("Без связи")
+        try await Task.sleep(for: .seconds(45))
+        print("  при обрыве статус: \(at1.get.last.map { "\($0.status)" } ?? "нет")")
+        try FileManager.default.removeItem(atPath: flag)
+        try await at.send("Связь вернулась")
+        try await wait("после обрыва сообщения ушли сами", seconds: 90) { pt1.get.contains { $0.text == "Без связи" } && pt1.get.contains { $0.text == "Связь вернулась" } }
+    }
+
+    print("— Двое начали чат одновременно")
+    async let one = papa.matrix.directRoom(with: mama.matrix.userID)
+    async let two = mama.matrix.directRoom(with: papa.matrix.userID)
+    let rooms = try await [one, two]
+    try await Task.sleep(for: .seconds(3))
+    let again1 = try await papa.matrix.directRoom(with: mama.matrix.userID), again2 = try await mama.matrix.directRoom(with: papa.matrix.userID)
+    print("  \(rooms) -> \(again1), \(again2)")
+    try check("оба выбрали один чат (создано: \(Set(rooms).count))", again1 == again2)
+    try await wait("пустой дубль не показан") { papa.chats.get.filter { $0.peerID == mama.matrix.userID }.count == 1 && mama.chats.get.filter { $0.peerID == papa.matrix.userID }.count == 1 }
     await papa.matrix.stop()
 
     print("— Сообщения")
@@ -241,6 +277,7 @@ func run() async throws {
     try await wait("чат виден на новом телефоне") { phone2.chats.get.contains { $0.id == room } }
     let p2 = try await phone2.matrix.chat(room), pList = Box<[ChatMessage]>([])
     await p2.observe { pList.set($0) }
+    _ = try await p2.loadOlder()
     try await Task.sleep(nanoseconds: 2_500_000_000)
     try check("неподписанный телефон не может прочитать переписку", !pList.get.isEmpty && !pList.get.contains { $0.text.contains("СЕКРЕТ") || $0.text == "Исправлено" })
     try await phone2.matrix.recover(key: recovery)

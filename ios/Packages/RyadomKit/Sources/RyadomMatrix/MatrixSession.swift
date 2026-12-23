@@ -90,6 +90,7 @@ public final class MatrixSession: @unchecked Sendable {
     private var rooms: [Room] = []
     private var joining: Set<String> = []
     private var generation = 0
+    private var sendFailures = 0
     private let queue = DispatchQueue(label: "ryadom.rooms")
     private let pins: PinStore
     /// Подпись телефона и резервная копия ключей настраиваются по сети и при плохой связи занимают минуты.
@@ -267,6 +268,20 @@ public final class MatrixSession: @unchecked Sendable {
         func onMessage(message: ToDeviceMessage) { f(message) }
     }
 
+    private final class QueueObserver: SendQueueRoomErrorListener {
+        let f: @Sendable () -> Void
+        init(_ f: @escaping @Sendable () -> Void) { self.f = f }
+        func onError(roomId _: String, error _: ClientError) { f() }
+    }
+
+    /// После сетевой ошибки SDK останавливает отправку в этом чате и сам её не возобновляет.
+    private func resumeSending(after seconds: Double) {
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(seconds))
+            await self?.client.enableAllSendQueues(enable: true)
+        }
+    }
+
     public func start() async throws {
         if let sync { await sync.start(); return }
         handles = [] // прошлая попытка могла оборваться на середине
@@ -275,11 +290,22 @@ public final class MatrixSession: @unchecked Sendable {
             self?.receive(message)
         }))
         if let handle = try client.setDelegate(delegate: AuthDelegate { [weak self] in self?.onRevoked?() }) { handles.append(handle) }
+        handles.append(client.subscribeToSendQueueStatus(listener: QueueObserver { [weak self] in
+            guard let self else { return }
+            queue.async {
+                self.sendFailures += 1
+                self.resumeSending(after: min(3 * pow(1.7, Double(self.sendFailures - 1)), 60))
+            }
+        }))
         let service = try await client.syncService().withOfflineMode().withSharePos(enable: true).finish()
         sync = service
         handles.append(service.state(listener: StateObserver { [weak self] state in
             switch state {
-            case .running: self?.onLink?(.online)
+            case .running:
+                guard let self else { return }
+                queue.async { self.sendFailures = 0 }
+                resumeSending(after: 0)
+                onLink?(.online)
             case .offline, .error, .terminated: self?.onLink?(.offline)
             case .idle: self?.onLink?(.connecting)
             }
@@ -334,25 +360,51 @@ public final class MatrixSession: @unchecked Sendable {
         var chats: [ChatSummary] = []
         for room in rooms where room.membership() == .joined {
             guard let info = try? await room.roomInfo() else { continue }
-            var preview = "", date: Date?
-            switch await room.latestEvent() {
-            case let .remote(timestamp, _, isOwn, _, content):
-                preview = (isOwn ? "Вы: " : "") + ChatMessage.preview(content)
-                date = timestamp.date
-            case let .local(timestamp, _, _, content, _):
-                preview = "Вы: " + ChatMessage.preview(content)
-                date = timestamp.date
-            default: break
-            }
+            let last = await Self.lastMessage(room)
+            let preview = last.map { ($0.isOwn ? "Вы: " : "") + $0.text } ?? "", date = last?.date
             chats.append(ChatSummary(id: info.id, title: info.displayName ?? "Чат", peerID: info.isDm ? info.heroes.first?.userId : nil,
                                      preview: preview, date: date, unread: Int(info.numUnreadMessages), isFavourite: info.isFavourite))
         }
-        let result = chats
+        // Второй чат с тем же человеком появляется, если двое начали его одновременно. Пустой не показываем.
+        let result = chats.filter { chat in
+            chat.date != nil || chat.peerID == nil || Self.preferred(chats.filter { $0.peerID == chat.peerID }.map { ($0.id, $0.date) }) == chat.id
+        }
         queue.async { if number == self.generation { self.onChats?(result) } } // устаревший снимок не затирает новый
+    }
+
+    /// Служебные события, например создание чата, сообщением не считаются.
+    private static func lastMessage(_ room: Room) async -> (text: String, date: Date, isOwn: Bool)? {
+        switch await room.latestEvent() {
+        case let .remote(timestamp, _, isOwn, _, content):
+            guard case .msgLike = content else { return nil }
+            return (ChatMessage.preview(content), timestamp.date, isOwn)
+        case let .local(timestamp, _, _, content, _): return (ChatMessage.preview(content), timestamp.date, true)
+        default: return nil
+        }
+    }
+
+    /// Из нескольких чатов с одним человеком оба телефона должны выбрать один и тот же: где новее сообщение,
+    /// а при равенстве с меньшим номером. Версия Android выбирает так же.
+    static func preferred(_ rooms: [(id: String, date: Date?)]) -> String? {
+        rooms.min { a, b in
+            let first = a.date ?? .distantPast, second = b.date ?? .distantPast
+            return first == second ? a.id < b.id : first > second
+        }?.id
+    }
+
+    private func existingRoom(with user: String) async -> String? {
+        var found: [(id: String, date: Date?)] = []
+        for room in client.rooms() where room.membership() == .joined || room.membership() == .invited {
+            guard let info = try? await room.roomInfo(), info.activeMembersCount == 2, info.heroes.contains(where: { $0.userId == user }) else { continue }
+            if room.membership() == .invited { guard (try? await room.join()) != nil else { continue } }
+            found.append((room.id(), await Self.lastMessage(room)?.date))
+        }
+        return Self.preferred(found)
     }
 
     /// Личный чат с человеком: существующий или новый, всегда зашифрованный.
     public func directRoom(with user: String) async throws -> String {
+        if let id = await existingRoom(with: user) { return id }
         if let room = try client.getDmRoom(userId: user), room.membership() != .left { return room.id() }
         let id = try await client.createRoom(request: .init(
             name: nil, isEncrypted: true, isDirect: true, visibility: .private, preset: .trustedPrivateChat,

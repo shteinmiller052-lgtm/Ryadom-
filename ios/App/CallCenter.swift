@@ -142,6 +142,8 @@ final class CallCenter: NSObject {
             } catch {
                 notice = error.userText
                 if let call = current, call.uuid == uuid { feed(.localFailure, call) } else {
+                    // Звонок не дошёл до экрана, но попытка была: она нужна в истории, чтобы перезвонить.
+                    remember(.init(id: uuid.uuidString.lowercased(), peer: member.userId, direction: .outgoing, startedAt: .now, duration: nil, reason: .failed))
                     provider.reportCall(with: uuid, endedAt: nil, reason: .failed)
                 }
             }
@@ -351,6 +353,11 @@ final class CallCenter: NSObject {
         }
     }
 
+    private func remember(_ item: CallHistoryItem) {
+        history = Array(([item] + history).prefix(500))
+        SharedStore.write(history, "calls.json")
+    }
+
     private func finish(_ call: Call, _ reason: CallMachine.EndReason) {
         ringback.stop()
         call.reconnect?.cancel()
@@ -367,10 +374,8 @@ final class CallCenter: NSObject {
         case .failed, .insecure: .failed
         }
         if let ended { provider.reportCall(with: call.uuid, endedAt: nil, reason: ended) }
-        history.insert(.init(id: call.id, peer: call.peer, direction: call.direction, startedAt: call.startedAt,
-                             duration: call.connectedAt.map { Date().timeIntervalSince($0) }, reason: reason), at: 0)
-        history = Array(history.prefix(500))
-        SharedStore.write(history, "calls.json")
+        remember(.init(id: call.id, peer: call.peer, direction: call.direction, startedAt: call.startedAt,
+                       duration: call.connectedAt.map { Date().timeIntervalSince($0) }, reason: reason))
         if current === call {
             // Полторы секунды экран объясняет, чем закончился разговор.
             Task {

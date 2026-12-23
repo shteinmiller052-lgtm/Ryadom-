@@ -186,8 +186,9 @@ final class ChatModel {
                 do { timeline = try await matrix.chat(room); break } catch MatrixError.notReady where attempt < 19 { try await Task.sleep(for: .milliseconds(250)) }
             }
             await timeline?.observe { list in Task { @MainActor [weak self] in self?.messages = list } }
-            isReady = true
+            isReady = true // писать можно сразу, старые сообщения подгрузятся следом
             session = matrix
+            loadOlder()
             changed = await timeline?.changedIdentities() ?? []
             await timeline?.markRead()
         } catch is CancellationError {} catch { self.error = error.userText }
@@ -242,7 +243,8 @@ struct ChatScreen: View {
                 ForEach(Array(chat.messages.enumerated()), id: \.element.id) { index, message in
                     let isFirst = startsGroup(index), isLast = index == chat.messages.count - 1 || startsGroup(index + 1)
                     if startsDay(index) { DayMark(date: message.date) }
-                    Bubble(message: message, showsSender: peer == nil && isFirst, isLast: isLast, menu: { menu(message) }) { emoji in
+                    Bubble(message: message, showsSender: peer == nil && isFirst, isLast: isLast, menu: { menu(message) },
+                           resend: { chat.act { try await $0.resend(message.id) } }, discard: { chat.act { try await $0.discard(message.id) } }) { emoji in
                         if let id = message.eventID { chat.act { try await $0.react(id, emoji: emoji) } }
                     }
                     .padding(.top, isFirst ? 10 : 3)
@@ -416,6 +418,8 @@ struct Bubble<Menu: View>: View {
     let showsSender: Bool
     let isLast: Bool
     @ViewBuilder let menu: Menu
+    let resend: () -> Void
+    let discard: () -> Void
     let react: (String) -> Void
 
     private var time: String { message.date.formatted(.dateTime.hour().minute().locale(.russian)) }
@@ -444,7 +448,14 @@ struct Bubble<Menu: View>: View {
             .shadow(color: .black.opacity(0.06), radius: 0.8, y: 1)
             .contentShape(.contextMenuPreview, shape)
             .contextMenu { menu }
-            if case let .failed(reason) = message.status { Text(reason).font(.footnote).foregroundStyle(Color.danger) }
+            if case let .failed(reason) = message.status {
+                Text(reason).font(.footnote).foregroundStyle(Color.danger).multilineTextAlignment(.trailing)
+                HStack(spacing: 20) {
+                    Button("Повторить", action: resend)
+                    Button("Убрать", action: discard)
+                }
+                .font(.footnote.weight(.semibold)).foregroundStyle(Color.link).frame(minHeight: 32)
+            }
         }
         .frame(maxWidth: 520, alignment: message.isOwn ? .trailing : .leading)
         .padding(message.isOwn ? .leading : .trailing, 36)

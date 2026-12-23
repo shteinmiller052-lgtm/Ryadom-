@@ -27,6 +27,30 @@ final class LaunchTests: XCTestCase {
         shoot(app, "2-код")
     }
 
+    /// Нажатия у края кнопок, а не по рисунку: раньше стекло реагировало, а кнопка нет.
+    func testTapsNearEdges() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-demo", "YES", "-screen", "chat"]
+        app.launch()
+        let field = app.descendants(matching: .any).matching(NSPredicate(format: "placeholderValue == %@", "Сообщение")).firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 60))
+        field.tap()
+        field.typeText("proverka")
+        let send = app.buttons["Отправить"]
+        XCTAssertTrue(send.isEnabled)
+        shoot(app, "клавиатура")
+        send.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.5)).tap()
+        XCTAssertFalse((field.value as? String ?? "").contains("proverka"), "Поле не очистилось: нажатие не сработало")
+        XCTAssertFalse(send.isEnabled)
+
+        app.buttons["Позвонить"].coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.5)).tap()
+        let end = app.buttons["Завершить звонок"]
+        XCTAssertTrue(end.waitForExistence(timeout: 20))
+        shoot(app, "звонок")
+        end.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.12)).tap()
+        XCTAssertTrue(end.waitForNonExistence(timeout: 10), "Звонок не завершился")
+    }
+
     private func shoot(_ app: XCUIApplication, _ name: String) {
         let picture = XCTAttachment(screenshot: app.screenshot())
         picture.name = name

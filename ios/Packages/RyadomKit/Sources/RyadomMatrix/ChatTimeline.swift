@@ -80,7 +80,6 @@ public final class ChatTimeline: @unchecked Sendable {
     public func observe(_ f: @escaping @Sendable ([ChatMessage]) -> Void) async {
         queue.sync { observer = f }
         handle = await timeline.addListener(listener: Observer { [weak self] diffs in self?.apply(diffs) })
-        _ = try? await timeline.paginateBackwards(numEvents: 40)
     }
 
     @discardableResult
@@ -135,6 +134,8 @@ public final class ChatTimeline: @unchecked Sendable {
             if case let .eventId(id) = event.eventOrTransactionId { eventID = id }
             let status: ChatMessage.Status = switch event.localSendState {
             case .notSentYet: .sending
+            // Нет связи: сообщение уйдёт само, когда она вернётся.
+            case .sendingFailed(_, isRecoverable: true): .sending
             case let .sendingFailed(error, _): .failed(Self.explain(error))
             case .sent, nil: .sent
             }
@@ -191,6 +192,20 @@ public final class ChatTimeline: @unchecked Sendable {
             _ = try await timeline.send(msg: content(text))
         }
     }
+
+    private func sendHandle(_ id: String) throws -> SendHandle {
+        let event = queue.sync { items.first { $0.uniqueId().id == id }?.asEvent() }
+        guard let handle = event?.lazyProvider.getSendHandle() else { throw MatrixError.notReady }
+        return handle
+    }
+
+    /// Неотправленное сообщение держит за собой все следующие, поэтому его можно повторить или убрать.
+    public func resend(_ messageID: String) async throws {
+        try await requireEncryption()
+        try await sendHandle(messageID).tryResend()
+    }
+
+    public func discard(_ messageID: String) async throws { _ = try await sendHandle(messageID).abort() }
 
     public func edit(_ eventID: String, text: String) async throws {
         try await requireEncryption()

@@ -197,6 +197,7 @@ struct PressButton: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
+            .contentShape(Rectangle()) // нажимается вся кнопка, а не только рисунок на ней
             .opacity(enabled ? 1 : 0.45)
             .scaleEffect(configuration.isPressed && !still ? 0.93 : 1)
             .animation(still ? nil : .snappy(duration: 0.18), value: configuration.isPressed)
