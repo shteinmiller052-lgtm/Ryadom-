@@ -61,6 +61,7 @@ dependencies {
     implementation(libs.activity.compose)
     implementation(libs.backdrop)
     implementation(libs.biometric)
+    implementation(libs.fragment)
     implementation(libs.core.telecom)
     implementation(libs.zxing)
     androidTestImplementation(libs.test.runner)

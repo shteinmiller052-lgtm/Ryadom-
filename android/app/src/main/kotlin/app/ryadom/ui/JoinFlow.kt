@@ -155,8 +155,9 @@ private fun Waiting(model: AppModel) {
         style = bigCode().copy(fontSize = 48.sp, lineHeight = 58.sp))
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
         CircularProgressIndicator(Modifier.size(28.dp))
-        Secondary("Ждём решения. Приложение можно закрыть и вернуться позже.")
+        Secondary(if (model.entryProblem == null) "Ждём решения. Приложение можно закрыть и вернуться позже." else "Приложение само пробует ещё раз.")
     }
+    model.entryProblem?.let { Problem(it) }
     BigButton("Отменить заявку", quiet = true) { model.cancelRequest() }
 }
 

@@ -36,6 +36,8 @@ import org.matrix.rustcomponents.sdk.EnableRecoveryProgressListener
 import org.matrix.rustcomponents.sdk.LatestEventValue
 import org.matrix.rustcomponents.sdk.MediaSource
 import org.matrix.rustcomponents.sdk.Membership
+import org.matrix.rustcomponents.sdk.RecoveryException
+import org.matrix.rustcomponents.sdk.RecoveryState
 import org.matrix.rustcomponents.sdk.RequestConfig
 import org.matrix.rustcomponents.sdk.Room
 import org.matrix.rustcomponents.sdk.RoomHistoryVisibility
@@ -91,6 +93,7 @@ sealed class MatrixError(message: String) : Exception(message) {
     class NotEncrypted : MatrixError("Этот чат не зашифрован, поэтому отправка запрещена.")
     class UntrustedIdentity(name: String) : MatrixError("Ключ безопасности изменился: $name. Сверьте его голосом, прежде чем продолжать.")
     class NoDevices : MatrixError("У собеседника нет устройства, на которое можно позвонить.")
+    class NeedsRecoveryKey : MatrixError("Сначала введите прежний ключ восстановления: без него старая переписка не откроется.")
     class NotReady : MatrixError("Подключение ещё не готово. Попробуйте через несколько секунд.")
 }
 
@@ -155,8 +158,9 @@ class MatrixSession private constructor(internal val client: Client, folder: Fil
         suspend fun login(credentials: Credentials, deviceName: String, root: File, storeKey: ByteArray, store: SessionStore): MatrixSession {
             val id = UUID.randomUUID().toString()
             val key = Base64.getEncoder().encodeToString(storeKey)
-            val client = builder(credentials.homeserver, File(root, id), key, store).build()
-            client.login(credentials.userId, credentials.password, deviceName, null)
+            val client = try {
+                builder(credentials.homeserver, File(root, id), key, store).build().also { it.login(credentials.userId, credentials.password, deviceName, null) }
+            } catch (e: Exception) { File(root, id).deleteRecursively(); throw e } // следующая попытка начнёт с новой базы
             val s = client.session()
             store.save(StoredSession(s.accessToken, s.refreshToken, s.userId, s.deviceId, credentials.homeserver, key, id))
             // Ключи создаются в фоне. На плохой связи это может длиться долго, а человек не должен застрять на экране входа.
@@ -183,10 +187,28 @@ class MatrixSession private constructor(internal val client: Client, folder: Fil
         return client.encryption().verificationState() == VerificationState.VERIFIED
     }
 
-    /** Создаёт ключ восстановления. Он нужен, чтобы новый телефон прочитал старую переписку. */
-    suspend fun createRecoveryKey(): String = client.encryption().enableRecovery(false, null, object : EnableRecoveryProgressListener {
-        override fun onUpdate(status: EnableRecoveryProgress) {}
-    })
+    /**
+     * Создаёт ключ восстановления. Он нужен, чтобы новый телефон прочитал старую переписку.
+     * `replacing`: заменить ключ, если на сервере он уже есть, а на телефоне не сохранился. Иначе в этом случае вернётся `null`.
+     */
+    suspend fun createRecoveryKey(replacing: Boolean): String? {
+        val encryption = client.encryption()
+        withTimeoutOrNull(30_000) { encryption.waitForE2eeInitializationTasks() }
+        when (encryption.recoveryState()) {
+            RecoveryState.ENABLED -> return if (replacing) encryption.resetRecoveryKey() else null
+            RecoveryState.INCOMPLETE -> throw MatrixError.NeedsRecoveryKey()
+            RecoveryState.DISABLED, RecoveryState.UNKNOWN -> {}
+        }
+        suspend fun enable() = encryption.enableRecovery(false, null, object : EnableRecoveryProgressListener {
+            override fun onUpdate(status: EnableRecoveryProgress) {}
+        })
+        return try { enable() } catch (e: RecoveryException.BackupExistsOnServer) {
+            if (encryption.recoveryState() != RecoveryState.DISABLED) throw e
+            // Копия создана, но ответ сервера потерялся. Ключа от неё нет ни у кого, поэтому создаём заново.
+            encryption.disableRecovery()
+            enable()
+        }
+    }
 
     suspend fun recover(key: String) = client.encryption().recover(key.trim())
 

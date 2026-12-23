@@ -60,6 +60,7 @@ import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.blur
 import com.kyant.backdrop.effects.vibrancy
+import com.kyant.backdrop.shadow.Shadow
 
 // Внешний вид «Рядом», общий с iPhone: светлые плоские экраны, синий только у действий.
 // Стекло у плавающих элементов управления; под текстом сообщений всегда плотная подложка.
@@ -154,7 +155,7 @@ fun Modifier.glass(shape: CornerBasedShape, outline: Boolean = true): Modifier {
     val source = LocalGlass.current
     val framed = if (outline) border(1.dp, p.line, shape) else this
     if (source == null || android.os.Build.VERSION.SDK_INT < 31) return framed.background(p.panel, shape).clip(shape)
-    return framed.drawBackdrop(source, { shape }, effects = { vibrancy(); blur(14.dp.toPx()) }, onDrawSurface = { drawRect(p.panel.copy(alpha = .8f)) }).clip(shape)
+    return framed.drawBackdrop(source, { shape }, effects = { vibrancy(); blur(14.dp.toPx()) }, highlight = null, shadow = if (outline) { { Shadow(radius = 12.dp, color = Color.Black.copy(alpha = .08f)) } } else null, onDrawSurface = { drawRect(p.panel.copy(alpha = .8f)) }).clip(shape)
 }
 
 val CardShape = RoundedCornerShape(16.dp)

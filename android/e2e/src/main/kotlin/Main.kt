@@ -74,7 +74,7 @@ suspend fun run(args: Array<String>) {
     println("— Ключи")
     admin.matrix.start(); mama.matrix.start()
     wait("оба телефона подписаны своими владельцами") { admin.matrix.isDeviceTrusted() && mama.matrix.isDeviceTrusted() }
-    val recovery = mama.matrix.createRecoveryKey()
+    val recovery = checkNotNull(mama.matrix.createRecoveryKey(replacing = false))
     check("ключ восстановления создан", recovery.length > 40)
 
     println("— Сообщения")

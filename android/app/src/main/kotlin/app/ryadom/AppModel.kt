@@ -71,6 +71,9 @@ class AppModel(val app: RyadomApplication) {
     /** Заявку одобрили, телефон выполняет вход. */
     var isEntering by mutableStateOf(false)
         private set
+    /** Почему вход пока не удался. Приложение само пробует ещё раз. */
+    var entryProblem by mutableStateOf<String?>(null)
+        private set
     var me by mutableStateOf<Me?>(null)
         private set
     var members by mutableStateOf(listOf<Member>())
@@ -100,6 +103,7 @@ class AppModel(val app: RyadomApplication) {
 
     private var services: Services? = null
     private val connecting = Mutex()
+    private val creatingKey = Mutex()
     private var polling: Job? = null
     private var watching: Job? = null
     private var messages = NewMessages()
@@ -214,7 +218,9 @@ class AppModel(val app: RyadomApplication) {
     private fun pollClaim() {
         polling?.cancel()
         isEntering = false
+        entryProblem = null
         polling = scope.launch {
+            var pause = 4000L
             val join = request
             val key = join?.deviceKey ?: run { cancelRequest(); return@launch }
             val open = GateClient(join.server)
@@ -222,22 +228,23 @@ class AppModel(val app: RyadomApplication) {
                 try {
                     when (open.claimStatus(join.claimId, key)) {
                         "approved" -> { signIn(join, key); return@launch }
-                        "pending" -> {}
+                        "pending" -> { entryProblem = null; pause = 4000 }
                         else -> { cancelRequest(); stage = Stage.Rejected; return@launch }
                     }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: GateError) {
                     if (e.code == "invite_invalid" || e.code == "state") { cancelRequest(); stage = Stage.Rejected; return@launch }
-                    alert = e.message
+                    entryProblem = e.message
                 } catch (e: NoConnection) {
-                    // Нет сети: просто ждём.
+                    entryProblem = "Нет связи с сервером. Проверьте интернет."
                 } catch (e: Exception) {
                     Log.w(TAG, "вход", e)
-                    alert = "Войти не получилось: ${e.message}. Приложение попробует ещё раз."
+                    entryProblem = "Войти не получилось: ${e.message}"
                 }
                 isEntering = false
-                delay(4000)
+                delay(pause)
+                if (entryProblem != null) pause = (pause * 3 / 2).coerceAtMost(30_000)
             }
         }
     }
@@ -277,7 +284,7 @@ class AppModel(val app: RyadomApplication) {
 
     private suspend fun firstRecoveryKey() {
         if (vault.has("recovery-needed") || vault.has("recovery")) return
-        try { saveRecoveryKey(connect().matrix.createRecoveryKey()) } catch (e: CancellationException) { throw e } catch (e: Exception) { Log.w(TAG, "ключ восстановления", e) }
+        try { makeRecoveryKey(replacing = false) } catch (e: CancellationException) { throw e } catch (e: Exception) { Log.w(TAG, "ключ восстановления", e) }
     }
 
     // Ключ восстановления
@@ -299,7 +306,9 @@ class AppModel(val app: RyadomApplication) {
         if (stage == Stage.NeedsRecovery) stage = Stage.Main
     }
 
-    suspend fun makeRecoveryKey() = saveRecoveryKey(connect().matrix.createRecoveryKey())
+    suspend fun makeRecoveryKey(replacing: Boolean = true) = creatingKey.withLock { // две попытки сразу оставили бы на сервере чужой ключ
+        if (vault.has("recovery")) loadRecoveryKey() else connect().matrix.createRecoveryKey(replacing)?.let(::saveRecoveryKey)
+    }
 
     // Данные
 
@@ -320,6 +329,7 @@ class AppModel(val app: RyadomApplication) {
                 if (!isVisible) pendingClaims.filter { it.id !in known }.forEach { notices.claim(it.displayName) }
                 if (pendingClaims.isEmpty()) notices.clearClaims()
             }
+            if (stage == Stage.Main && request == null) scope.launch { firstRecoveryKey() } // если при входе не хватило связи
         } catch (e: CancellationException) {
             throw e
         } catch (e: GateError) {

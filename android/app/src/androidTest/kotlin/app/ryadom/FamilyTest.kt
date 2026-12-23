@@ -1,6 +1,5 @@
 package app.ryadom
 
-import android.Manifest
 import android.app.NotificationManager
 import android.content.Intent
 import android.graphics.Bitmap
@@ -8,7 +7,6 @@ import android.graphics.Canvas
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Shader
-import android.os.Build
 import android.os.ParcelFileDescriptor
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -61,8 +59,12 @@ class FamilyTest {
         shell("screencap -p /data/local/tmp/ryadom-${arguments.getString("prefix")}${"%02d".format(++shots)}-$name.png")
     }
 
+    private fun visible() = ByteArrayOutputStream().also { device.dumpWindowHierarchy(it) }.toString().let { xml ->
+        device.currentPackageName + " " + Regex("(?:text|content-desc)=\"([^\"]+)\"").findAll(xml).map { it.groupValues[1] }.toList()
+    }
+
     private fun find(what: BySelector, name: String, seconds: Int = 90): UiObject2 =
-        device.wait(Until.findObject(what), seconds * 1000L) ?: run { shot("fail"); throw AssertionError("Нет на экране: $name") }
+        device.wait(Until.findObject(what), seconds * 1000L) ?: run { shot("fail"); throw AssertionError("Нет на экране: $name. Видно: ${visible()}") }
 
     private fun text(text: String, seconds: Int = 90) = find(By.textContains(text), text, seconds)
     private fun tap(text: String, seconds: Int = 90) = find(By.text(text), text, seconds).click()
@@ -72,7 +74,7 @@ class FamilyTest {
     private fun waitFor(name: String, seconds: Int = 120, ready: suspend () -> Boolean) = runBlocking {
         val end = System.currentTimeMillis() + seconds * 1000
         while (!ready()) {
-            if (System.currentTimeMillis() > end) { shot("fail"); throw AssertionError("Не дождались: $name") }
+            if (System.currentTimeMillis() > end) { shot("fail"); throw AssertionError("Не дождались: $name. Видно: ${visible()}") }
             delay(200)
         }
     }
@@ -90,8 +92,6 @@ class FamilyTest {
     }
 
     private fun launch() {
-        for (p in listOfNotNull(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS.takeIf { Build.VERSION.SDK_INT >= 33 }))
-            instrumentation.uiAutomation.grantRuntimePermission(app.packageName, p)
         shell("cmd deviceidle whitelist +${app.packageName}")
         app.startActivity(Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
@@ -163,6 +163,11 @@ class FamilyTest {
         tap("марта")
         shot("birthday")
         tap("Готово")
+        // Разрешения выдаёт человек: системные вопросы уже однажды роняли приложение.
+        waitFor("разрешения выданы", 60) {
+            device.findObject(By.res(Pattern.compile(".*:id/permission_allow(_foreground_only)?_button")))?.click()
+            app.model.calls.hasMicrophone && app.model.notices.canPost
+        }
         text("Пригласить человека", 60)
         shot("family-empty")
 
