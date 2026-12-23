@@ -1,0 +1,182 @@
+package app.ryadom.matrix
+
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import org.matrix.rustcomponents.sdk.EditedContent
+import org.matrix.rustcomponents.sdk.EmbeddedEventDetails
+import org.matrix.rustcomponents.sdk.EventOrTransactionId
+import org.matrix.rustcomponents.sdk.EventSendState
+import org.matrix.rustcomponents.sdk.MessageType
+import org.matrix.rustcomponents.sdk.MsgLikeKind
+import org.matrix.rustcomponents.sdk.QueueWedgeError
+import org.matrix.rustcomponents.sdk.ReceiptType
+import org.matrix.rustcomponents.sdk.Room
+import org.matrix.rustcomponents.sdk.TaskHandle
+import org.matrix.rustcomponents.sdk.TextMessageContent
+import org.matrix.rustcomponents.sdk.Timeline
+import org.matrix.rustcomponents.sdk.TimelineDiff
+import org.matrix.rustcomponents.sdk.TimelineItem
+import org.matrix.rustcomponents.sdk.TimelineItemContent
+import org.matrix.rustcomponents.sdk.TimelineListener
+import org.matrix.rustcomponents.sdk.messageEventContentNew
+import uniffi.matrix_sdk_base.EncryptionState
+
+data class ChatMessage(
+    val id: String, val eventId: String?, val sender: String, val isOwn: Boolean, val text: String, val date: Long,
+    val isEdited: Boolean,
+    /** Настоящий текст, а не служебная строка вроде «Сообщение удалено». */
+    val isContent: Boolean,
+    val quote: Quote?, val reactions: List<Reaction>, val status: Status,
+) {
+    sealed interface Status {
+        data object Sending : Status
+        data object Sent : Status
+        data object Read : Status
+        data class Failed(val reason: String) : Status
+    }
+    data class Reaction(val emoji: String, val count: Int, val isMine: Boolean)
+    data class Quote(val sender: String, val text: String)
+
+    companion object {
+        internal fun text(type: MessageType): String = when (type) {
+            is MessageType.Text -> type.content.body
+            is MessageType.Emote -> type.content.body
+            is MessageType.Notice -> type.content.body
+            is MessageType.Image -> "Фотография"
+            is MessageType.Video -> "Видео"
+            is MessageType.Audio -> "Голосовое сообщение"
+            is MessageType.File -> "Файл: " + type.content.filename
+            is MessageType.Gallery -> "Фотографии"
+            is MessageType.Location -> "Местоположение"
+            is MessageType.Other -> type.body
+        }
+
+        internal fun isContent(content: TimelineItemContent) = (content as? TimelineItemContent.MsgLike)?.content?.kind is MsgLikeKind.Message
+
+        internal fun preview(content: TimelineItemContent): String {
+            val like = (content as? TimelineItemContent.MsgLike)?.content ?: return ""
+            return when (val kind = like.kind) {
+                is MsgLikeKind.Message -> text(kind.content.msgType)
+                MsgLikeKind.Redacted -> "Сообщение удалено"
+                is MsgLikeKind.UnableToDecrypt -> "Сообщение пока не расшифровано"
+                else -> "Сообщение"
+            }
+        }
+    }
+}
+
+/** Открытый чат: лента, отправка, ответы, реакции, правка и удаление. */
+class ChatTimeline internal constructor(private val room: Room, private val timeline: Timeline, private val session: MatrixSession) {
+    val roomId: String = room.id()
+    private var items = listOf<TimelineItem>()
+    private var handle: TaskHandle? = null
+    private val _messages = MutableStateFlow<List<ChatMessage>>(emptyList())
+    val messages: StateFlow<List<ChatMessage>> = _messages
+
+    suspend fun open() {
+        handle = timeline.addListener(object : TimelineListener {
+            override fun onUpdate(diff: List<TimelineDiff>) = apply(diff)
+        })
+        runCatching { loadOlder() }
+    }
+
+    /** `true`, если начало переписки уже загружено. */
+    suspend fun loadOlder(): Boolean = timeline.paginateBackwards(40u)
+
+    fun close() { handle?.cancel() }
+
+    @Synchronized
+    private fun apply(diffs: List<TimelineDiff>) {
+        val list = items.toMutableList()
+        for (d in diffs) when (d) {
+            is TimelineDiff.Append -> list += d.values
+            TimelineDiff.Clear -> list.clear()
+            is TimelineDiff.PushFront -> list.add(0, d.value)
+            is TimelineDiff.PushBack -> list.add(d.value)
+            TimelineDiff.PopFront -> list.removeFirstOrNull()
+            TimelineDiff.PopBack -> list.removeLastOrNull()
+            is TimelineDiff.Insert -> list.add(d.index.toInt(), d.value)
+            is TimelineDiff.Set -> list[d.index.toInt()] = d.value
+            is TimelineDiff.Remove -> list.removeAt(d.index.toInt())
+            is TimelineDiff.Truncate -> list.subList(d.length.toInt(), list.size).clear()
+            is TimelineDiff.Reset -> { list.clear(); list += d.values }
+        }
+        items = list
+        _messages.value = render(list)
+    }
+
+    private fun render(items: List<TimelineItem>): List<ChatMessage> {
+        val me = room.ownUserId()
+        val result = mutableListOf<ChatMessage>()
+        var readUpTo = -1
+        for (item in items) {
+            val event = item.asEvent() ?: continue
+            if (event.readReceipts.keys.any { it != me }) readUpTo = result.size // включая это сообщение
+            val like = (event.content as? TimelineItemContent.MsgLike)?.content ?: continue
+            val kind = like.kind
+            val text = when (kind) {
+                is MsgLikeKind.Message -> ChatMessage.text(kind.content.msgType)
+                MsgLikeKind.Redacted -> "Сообщение удалено"
+                is MsgLikeKind.UnableToDecrypt -> "Сообщение пока не расшифровано"
+                else -> "Это сообщение не поддерживается"
+            }
+            val quote = (like.inReplyTo?.event() as? EmbeddedEventDetails.Ready)?.let { ChatMessage.Quote(it.sender, ChatMessage.preview(it.content)) }
+            val status = when (val s = event.localSendState) {
+                is EventSendState.NotSentYet -> ChatMessage.Status.Sending
+                is EventSendState.SendingFailed -> ChatMessage.Status.Failed(explain(s.error))
+                is EventSendState.Sent, null -> ChatMessage.Status.Sent
+            }
+            result += ChatMessage(
+                id = item.uniqueId().id, eventId = (event.eventOrTransactionId as? EventOrTransactionId.EventId)?.eventId,
+                sender = event.sender, isOwn = event.isOwn, text = text, date = event.timestamp.toLong(),
+                isEdited = (kind as? MsgLikeKind.Message)?.content?.isEdited == true, isContent = kind is MsgLikeKind.Message, quote = quote,
+                reactions = event.reactions.map { r -> ChatMessage.Reaction(r.key, r.senders.size, r.senders.any { it.senderId == me }) },
+                status = status,
+            )
+        }
+        return result.mapIndexed { i, m -> if (i <= readUpTo && m.isOwn && m.status == ChatMessage.Status.Sent) m.copy(status = ChatMessage.Status.Read) else m }
+    }
+
+    private fun explain(error: QueueWedgeError): String = when (error) {
+        is QueueWedgeError.InsecureDevices -> "Не отправлено: у собеседника есть неподтверждённое устройство."
+        is QueueWedgeError.IdentityViolations -> "Не отправлено: ключ безопасности собеседника изменился. Сверьте его голосом."
+        QueueWedgeError.CrossVerificationRequired -> "Не отправлено: сначала подтвердите этот телефон ключом восстановления."
+        QueueWedgeError.ExpiredAccessToken -> "Не отправлено: доступ этого телефона отозван."
+        QueueWedgeError.MissingMediaContent, is QueueWedgeError.InvalidMimeType -> "Не отправлено: файл повреждён."
+        is QueueWedgeError.GenericApiError -> "Не отправлено. Проверьте интернет и повторите."
+    }
+
+    // Действия
+
+    private fun content(text: String) = messageEventContentNew(MessageType.Text(TextMessageContent(text, null)))
+
+    /**
+     * Чат мог потерять шифрование, а собеседник сменить ключ только при вмешательстве,
+     * поэтому проверяем и то и другое перед каждой отправкой.
+     */
+    private suspend fun requireEncryption() {
+        if (room.encryptionState() != EncryptionState.ENCRYPTED) throw MatrixError.NotEncrypted()
+        changedIdentities().firstOrNull()?.let {
+            throw MatrixError.UntrustedIdentity(runCatching { room.memberDisplayName(it) }.getOrNull() ?: "собеседник")
+        }
+    }
+
+    /** Участники, чей ключ безопасности стал другим. Без сети сверка идёт по сохранённым данным. */
+    suspend fun changedIdentities(): List<String> =
+        runCatching { room.activeHumanMemberIdsNoSync() }.getOrDefault(emptyList()).filter { runCatching { session.hasChangedIdentity(it) }.getOrDefault(false) }
+
+    suspend fun send(text: String, replyTo: String? = null) {
+        requireEncryption()
+        if (replyTo != null) timeline.sendReply(content(text), replyTo) else timeline.send(content(text))
+    }
+
+    suspend fun edit(eventId: String, text: String) {
+        requireEncryption()
+        timeline.edit(EventOrTransactionId.EventId(eventId), EditedContent.RoomMessage(content(text)))
+    }
+
+    suspend fun delete(eventId: String) = timeline.redactEvent(EventOrTransactionId.EventId(eventId), null)
+    suspend fun react(eventId: String, emoji: String) { timeline.toggleReaction(EventOrTransactionId.EventId(eventId), emoji) }
+    suspend fun markRead() { runCatching { timeline.markAsRead(ReceiptType.READ) } }
+    suspend fun setFavourite(on: Boolean) = room.setIsFavourite(on, null)
+}

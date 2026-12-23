@@ -1,0 +1,39 @@
+package app.ryadom.core
+
+/** Одна строка списка чатов: всё, что нужно экрану и уведомлениям. */
+data class ChatSummary(
+    val id: String, val title: String, val peerId: String?, val preview: String, val date: Long?,
+    val unread: Int, val isFavourite: Boolean,
+    /** Кто написал последнее сообщение; `null`, если это событие ещё не пришло или оно своё. */
+    val lastSender: String? = null,
+    /** Настоящий расшифрованный текст, а не служебная строка. */
+    val isContent: Boolean = false,
+)
+
+/**
+ * Решает, о каких чатах показать уведомление. На Android сообщения приходят по постоянному соединению,
+ * поэтому решение принимает сам телефон, а не сервер.
+ */
+class NewMessages(private val seen: MutableMap<String, Long> = mutableMapOf()) {
+    data class Notice(val room: String, val sender: String, val text: String, val date: Long)
+    data class Result(val show: List<Notice>, val clear: List<String>)
+
+    /** Время последнего показанного сообщения в каждом чате; хранится между запусками. */
+    val state: Map<String, Long> get() = seen
+
+    fun update(chats: List<ChatSummary>, openRoom: String?): Result {
+        val show = mutableListOf<Notice>()
+        val clear = mutableListOf<String>()
+        for (chat in chats) {
+            if (chat.unread == 0) clear += chat.id
+            val date = chat.date ?: continue
+            if (date <= (seen[chat.id] ?: 0)) continue
+            seen[chat.id] = date
+            val sender = chat.lastSender ?: continue
+            // Прочитанное на другом телефоне или открытое прямо сейчас не требует внимания.
+            if (chat.unread == 0 || chat.id == openRoom) continue
+            show += Notice(chat.id, sender, if (chat.isContent) chat.preview else "Новое сообщение", date)
+        }
+        return Result(show, clear)
+    }
+}

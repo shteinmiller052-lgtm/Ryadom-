@@ -1,0 +1,382 @@
+package app.ryadom
+
+import android.app.Application
+import android.content.Intent
+import android.os.Build
+import android.util.Log
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import app.ryadom.core.*
+import app.ryadom.matrix.LinkState
+import app.ryadom.matrix.MatrixError
+import app.ryadom.matrix.MatrixSession
+import java.security.SecureRandom
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.MapSerializer
+import kotlinx.serialization.builtins.serializer
+
+class RyadomApplication : Application() {
+    lateinit var model: AppModel
+        private set
+
+    override fun onCreate() {
+        super.onCreate()
+        model = AppModel(this)
+        model.launch()
+    }
+}
+
+/** Заявка, которая ждёт решения администратора. Переживает перезапуск приложения. */
+@Serializable
+data class JoinRequest(val server: String, val claimId: String, val displayName: String, val familyName: String, val key: String) {
+    val deviceKey get() = DeviceKey.import(key)
+    val pairingCode get() = deviceKey?.let { PairingCode.make(claimId, it.publicKey) }.orEmpty()
+}
+
+class Services(val matrix: MatrixSession, val gate: GateClient)
+
+/** Состояние приложения. Всё, что видит интерфейс, меняется на главном потоке. */
+class AppModel(val app: RyadomApplication) {
+    enum class Stage { Launching, Welcome, Waiting, Rejected, NeedsRecovery, Main, Revoked }
+    enum class Tab { Chats, Calls, Contacts, Settings }
+
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    val vault = Vault(app)
+    val notices = Notices(app)
+    val calls = CallCenter(this)
+
+    var stage by mutableStateOf(Stage.Launching)
+        private set
+    var request by mutableStateOf<JoinRequest?>(null)
+        private set
+    var me by mutableStateOf<Me?>(null)
+        private set
+    var members by mutableStateOf(listOf<Member>())
+        private set
+    var chats by mutableStateOf(listOf<ChatSummary>())
+        private set
+    var link by mutableStateOf(LinkState.Connecting)
+        private set
+    var pendingClaims by mutableStateOf(listOf<PendingClaim>())
+        private set
+    var isLocked by mutableStateOf(false)
+    /** Меняется после каждого ответа на системный вопрос, чтобы экраны перечитали разрешения. */
+    var permissionsChanged by mutableStateOf(0)
+    var invite by mutableStateOf<InviteLink?>(null)
+    var alert by mutableStateOf<String?>(null)
+    var tab by mutableStateOf(Tab.Chats)
+    var openRoom by mutableStateOf<String?>(null)
+    /** Экраны поверх вкладки «Настройки». */
+    val settingsPath = mutableStateListOf<SettingsPage>()
+
+    private val settings = app.getSharedPreferences("settings", 0)
+    private var lockSetting by mutableStateOf(settings.getBoolean("lock", false))
+    var lockEnabled: Boolean
+        get() = lockSetting
+        set(on) { lockSetting = on; settings.edit().putBoolean("lock", on).apply() }
+
+    private var services: Services? = null
+    private val connecting = Mutex()
+    private var polling: Job? = null
+    private var watching: Job? = null
+    private var messages = NewMessages()
+    private var isVisible = false
+    private var hiddenAt = 0L
+
+    val contacts get() = members.filter { it.userId != me?.userId }
+    val unread get() = chats.sumOf { it.unread }
+    val isSignedIn get() = stage == Stage.Main || stage == Stage.NeedsRecovery
+    fun name(user: String) = members.firstOrNull { it.userId == user }?.displayName ?: "Участник"
+    fun isMember(user: String) = members.any { it.userId == user }
+    fun title(chat: ChatSummary) = chat.peerId?.let(::name) ?: chat.title
+
+    // Запуск
+
+    fun launch() = scope.launch {
+        val (session, saved) = withContext(Dispatchers.IO) { vault.load() to vault.read("join", JoinRequest.serializer()) }
+        when {
+            session != null -> {
+                me = vault.read("me", Me.serializer())
+                members = vault.read("members", MEMBERS) ?: emptyList()
+                messages = NewMessages(vault.read("seen", SEEN)?.toMutableMap() ?: mutableMapOf())
+                calls.loadHistory()
+                isLocked = lockEnabled
+                // Интерфейс открывается сразу, сеть догоняет.
+                stage = if (vault.has("recovery-needed")) Stage.NeedsRecovery else Stage.Main
+                ConnectionService.start(app)
+                refresh()
+            }
+            saved != null -> { request = saved; stage = Stage.Waiting; pollClaim() }
+            else -> stage = Stage.Welcome
+        }
+    }
+
+    fun open(intent: Intent?) {
+        intent?.getStringExtra(Notices.ROOM)?.let { room ->
+            intent.removeExtra(Notices.ROOM)
+            tab = Tab.Chats
+            openRoom = room
+        }
+        intent?.getStringExtra(Notices.TAB)?.let { name ->
+            intent.removeExtra(Notices.TAB)
+            openRoom = null
+            tab = Tab.valueOf(name)
+        }
+        val link = intent?.data?.toString()?.let(InviteLink::parse) ?: return
+        intent.data = null
+        when (stage) {
+            Stage.Launching -> invite = link // приложение открыли самой ссылкой
+            Stage.Welcome, Stage.Rejected -> { stage = Stage.Welcome; invite = link }
+            else -> alert = "На этом телефоне уже выполнен вход."
+        }
+    }
+
+    /** Одно подключение на всех: экран, служба и звонок не создают вторых экземпляров. */
+    suspend fun connect(): Services = connecting.withLock {
+        val ready = services ?: run {
+            val stored = withContext(Dispatchers.IO) { vault.load() } ?: throw MatrixError.NotReady()
+            attach(MatrixSession.restore(stored, vault.root, vault))
+        }
+        ready.matrix.start()
+        ready
+    }
+
+    private fun attach(matrix: MatrixSession): Services {
+        val server = checkNotNull(vault.load()).server
+        matrix.onSignal = { signal, sender ->
+            Wake.hold(app, 30_000) // экран мог быть погашен: телефон не должен уснуть, пока звонок не показан
+            scope.launch { calls.receive(signal, sender) }
+        }
+        matrix.onRevoked = { scope.launch { wipe(revoked = true) } }
+        watching?.cancel()
+        watching = scope.launch {
+            launch { matrix.link.collect { link = it } }
+            launch { matrix.chats.collect { if (it != null) show(it) } }
+        }
+        return Services(matrix, GateClient(server) { checkNotNull(vault.load()).accessToken }).also { services = it }
+    }
+
+    private fun show(list: List<ChatSummary>) {
+        chats = list
+        val result = messages.update(list, openRoom.takeIf { isVisible && !isLocked })
+        result.clear.forEach(notices::clearRoom)
+        for (n in result.show) {
+            val chat = list.first { it.id == n.room }
+            notices.message(n, sender = name(n.sender), group = if (chat.peerId == null) chat.title else null)
+        }
+        if (result.show.isNotEmpty()) save("seen", SEEN, messages.state.toMap())
+    }
+
+    private fun <T> save(name: String, format: kotlinx.serialization.KSerializer<T>, value: T) {
+        scope.launch(Dispatchers.IO) { runCatching { vault.write(name, format, value) }.onFailure { Log.w(TAG, "не сохранено: $name", it) } }
+    }
+
+    // Регистрация
+
+    suspend fun submit(link: InviteLink, code: String, birthday: Birthday?) {
+        val key = DeviceKey.generate()
+        val result = GateClient(link.server).claim(link, code, key, deviceModel, birthday)
+        val join = JoinRequest(link.server, result.claimId, result.displayName, result.familyName, key.export())
+        withContext(Dispatchers.IO) { vault.write("join", JoinRequest.serializer(), join) }
+        request = join
+        invite = null
+        stage = Stage.Waiting
+        pollClaim()
+    }
+
+    private fun pollClaim() {
+        polling?.cancel()
+        polling = scope.launch {
+            val join = request
+            val key = join?.deviceKey ?: run { cancelRequest(); return@launch }
+            val open = GateClient(join.server)
+            while (isActive) {
+                try {
+                    when (open.claimStatus(join.claimId, key)) {
+                        "approved" -> { signIn(join, key); return@launch }
+                        "pending" -> {}
+                        else -> { cancelRequest(); stage = Stage.Rejected; return@launch }
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: GateError) {
+                    if (e.code == "invite_invalid" || e.code == "state") { cancelRequest(); stage = Stage.Rejected; return@launch }
+                    alert = e.message
+                } catch (e: NoConnection) {
+                    // Нет сети: просто ждём.
+                } catch (e: Exception) {
+                    Log.w(TAG, "вход", e)
+                    alert = "Войти не получилось: ${e.message}. Приложение попробует ещё раз."
+                }
+                delay(4000)
+            }
+        }
+    }
+
+    fun cancelRequest() {
+        polling?.cancel()
+        vault.delete("join")
+        request = null
+        stage = Stage.Welcome
+    }
+
+    private suspend fun signIn(join: JoinRequest, key: DeviceKey) {
+        val credentials = GateClient(join.server).redeem(join.claimId, key)
+        val storeKey = ByteArray(32).also(SecureRandom()::nextBytes)
+        val matrix = MatrixSession.login(credentials, Build.MODEL, vault.root, storeKey, vault)
+        val gate = attach(matrix).gate
+        gate.completeClaim(join.claimId)
+        vault.delete("join")
+        request = null
+        if (credentials.newDevice) vault.write("recovery-needed", Boolean.serializer(), true)
+        openRoom = null
+        tab = Tab.Contacts
+        stage = if (credentials.newDevice) Stage.NeedsRecovery else Stage.Main
+        ConnectionService.start(app)
+        refresh()
+        if (!credentials.newDevice) runCatching { saveRecoveryKey(matrix.createRecoveryKey()) }.onFailure { Log.w(TAG, "ключ восстановления", it) }
+    }
+
+    // Ключ восстановления
+
+    var recoveryKey by mutableStateOf<String?>(null)
+        private set
+
+    fun loadRecoveryKey() { recoveryKey = vault.read("recovery", String.serializer()) }
+
+    private fun saveRecoveryKey(key: String) {
+        vault.write("recovery", String.serializer(), key)
+        recoveryKey = key
+    }
+
+    suspend fun restoreKeys(key: String) {
+        connect().matrix.recover(key)
+        saveRecoveryKey(key.trim())
+        vault.delete("recovery-needed")
+        if (stage == Stage.NeedsRecovery) stage = Stage.Main
+    }
+
+    suspend fun makeRecoveryKey() = saveRecoveryKey(connect().matrix.createRecoveryKey())
+
+    // Данные
+
+    suspend fun refresh() {
+        try {
+            val gate = connect().gate
+            coroutineScope {
+                val a = async { gate.me() }
+                val b = async { gate.members() }
+                me = a.await()
+                members = b.await()
+            }
+            save("me", Me.serializer(), checkNotNull(me))
+            save("members", MEMBERS, members)
+            if (me?.isAdmin == true) {
+                val known = pendingClaims.map { it.id }.toSet()
+                pendingClaims = gate.pendingClaims()
+                if (!isVisible) pendingClaims.filter { it.id !in known }.forEach { notices.claim(it.displayName) }
+                if (pendingClaims.isEmpty()) notices.clearClaims()
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: GateError) {
+            if (e.code == "unauthorized" || e.code == "forbidden") wipe(revoked = true)
+        } catch (e: Exception) {
+            Log.w(TAG, "обновление", e)
+        }
+    }
+
+    /** Действие с сервером, об ошибке которого надо сказать человеку. */
+    fun act(work: suspend (Services) -> Unit) = scope.launch {
+        try { work(connect()) } catch (e: CancellationException) { throw e } catch (e: Exception) { Log.w(TAG, "действие", e); alert = e.message ?: "Не получилось. Попробуйте ещё раз." }
+    }
+
+    fun decide(claim: PendingClaim, approve: Boolean) = act { it.gate.decide(claim.id, approve); refresh() }
+
+    fun openChat(member: Member) = act {
+        val room = it.matrix.directRoom(member.userId)
+        tab = Tab.Chats
+        openRoom = room
+    }
+
+    // Видимость и блокировка
+
+    fun becameVisible() {
+        if (lockEnabled && hiddenAt != 0L && System.currentTimeMillis() - hiddenAt > 60_000) isLocked = true
+        isVisible = true
+        if (isSignedIn) {
+            ConnectionService.start(app)
+            openRoom?.let(notices::clearRoom)
+            scope.launch { refresh() }
+        }
+    }
+
+    fun becameHidden() {
+        isVisible = false
+        hiddenAt = System.currentTimeMillis()
+    }
+
+    val isOnScreen get() = isVisible
+
+    // Выход
+
+    fun signOut() = scope.launch {
+        runCatching { services?.matrix?.logout() }
+        wipe(revoked = false)
+    }
+
+    private suspend fun wipe(revoked: Boolean) {
+        if (!isSignedIn) return
+        stage = if (revoked) Stage.Revoked else Stage.Welcome
+        ConnectionService.stop(app)
+        calls.clear()
+        notices.clearAll()
+        watching?.cancel()
+        val old = services
+        services = null
+        runCatching { old?.matrix?.close() }
+        withContext(Dispatchers.IO) { vault.wipe() }
+        messages = NewMessages()
+        chats = emptyList()
+        members = emptyList()
+        pendingClaims = emptyList()
+        me = null
+        recoveryKey = null
+        openRoom = null
+        settingsPath.clear()
+        isLocked = false
+        lockEnabled = false
+    }
+
+    fun restart() { stage = Stage.Welcome }
+
+    companion object {
+        const val TAG = "Ryadom"
+        private val MEMBERS = ListSerializer(Member.serializer())
+        private val SEEN = MapSerializer(String.serializer(), Long.serializer())
+        val deviceModel = if (Build.MODEL.startsWith(Build.MANUFACTURER, ignoreCase = true)) Build.MODEL
+            else Build.MANUFACTURER.replaceFirstChar { it.uppercase() } + " " + Build.MODEL
+    }
+}
+
+sealed interface SettingsPage {
+    data object Notifications : SettingsPage
+    data object Recovery : SettingsPage
+    data class Devices(val member: Member?) : SettingsPage
+}

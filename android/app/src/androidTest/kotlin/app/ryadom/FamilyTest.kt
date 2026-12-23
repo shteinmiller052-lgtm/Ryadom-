@@ -1,0 +1,287 @@
+package app.ryadom
+
+import android.Manifest
+import android.app.NotificationManager
+import android.content.Intent
+import android.os.Build
+import android.os.ParcelFileDescriptor
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.By
+import androidx.test.uiautomator.BySelector
+import androidx.test.uiautomator.UiDevice
+import androidx.test.uiautomator.UiObject2
+import androidx.test.uiautomator.Until
+import app.ryadom.core.*
+import app.ryadom.matrix.*
+import java.io.File
+import java.security.SecureRandom
+import java.util.UUID
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.regex.Pattern
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/**
+ * Настоящее приложение против настоящего сервера (server/tests/up.sh). Экраном пользуется «Миша»,
+ * а «Мама» — второй телефон внутри теста: свои ключи, своя база и свой WebRTC.
+ * Запускает .github/workflows/android.yml.
+ */
+@RunWith(AndroidJUnit4::class)
+class FamilyTest {
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private val arguments = InstrumentationRegistry.getArguments()
+    private val app = instrumentation.targetContext.applicationContext as RyadomApplication
+    private val device = UiDevice.getInstance(instrumentation)
+    private var shots = 0
+
+    private fun shell(command: String) =
+        ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand(command)).use { it.readBytes().decodeToString() }
+
+    private fun shot(name: String) {
+        device.waitForIdle(1500)
+        Thread.sleep(700)
+        shell("screencap -p /data/local/tmp/ryadom-${arguments.getString("prefix")}${"%02d".format(++shots)}-$name.png")
+    }
+
+    private fun find(what: BySelector, name: String, seconds: Int = 30): UiObject2 =
+        device.wait(Until.findObject(what), seconds * 1000L) ?: run { shot("fail"); throw AssertionError("Нет на экране: $name") }
+
+    private fun text(text: String, seconds: Int = 30) = find(By.textContains(text), text, seconds)
+    private fun tap(text: String, seconds: Int = 30) = find(By.text(text), text, seconds).click()
+    private fun label(text: String, seconds: Int = 30) = find(By.desc(text), text, seconds)
+    private fun field() = find(By.clazz("android.widget.EditText"), "поле ввода")
+
+    private fun waitFor(name: String, seconds: Int = 40, ready: suspend () -> Boolean) = runBlocking {
+        val end = System.currentTimeMillis() + seconds * 1000
+        while (!ready()) {
+            if (System.currentTimeMillis() > end) { shot("fail"); throw AssertionError("Не дождались: $name") }
+            delay(200)
+        }
+    }
+
+    private fun notifications() = app.getSystemService(NotificationManager::class.java).activeNotifications
+        .map { "${it.notification.extras.getCharSequence("android.title")} ${it.notification.extras.getCharSequence("android.text")}" }
+
+    private fun launch() {
+        for (p in listOfNotNull(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS.takeIf { Build.VERSION.SDK_INT >= 33 }))
+            instrumentation.uiAutomation.grantRuntimePermission(app.packageName, p)
+        shell("cmd deviceidle whitelist +${app.packageName}")
+        app.startActivity(Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
+    private class Phone(private val app: RyadomApplication) : SessionStore {
+        val key = DeviceKey.generate()
+        val signals = CopyOnWriteArrayList<CallSignal>()
+        @Volatile private var stored: StoredSession? = null
+        lateinit var matrix: MatrixSession
+        lateinit var gate: GateClient
+        override fun load() = stored
+        override fun save(session: StoredSession) { stored = session }
+
+        suspend fun signIn(claim: ClaimResult, server: String) {
+            val root = File(app.cacheDir, UUID.randomUUID().toString()).apply { mkdirs() }
+            matrix = MatrixSession.login(GateClient(server).redeem(claim.claimId, key), "Мама", root, ByteArray(32).also(SecureRandom()::nextBytes), this)
+            gate = GateClient(server) { stored!!.accessToken }
+            gate.completeClaim(claim.claimId)
+            matrix.onSignal = { s, _ -> signals += s }
+            matrix.start()
+        }
+
+        fun has(call: String, type: Class<out CallSignal.Body>) = signals.any { it.callId == call && type.isInstance(it.body) }
+
+        /** Второй конец разговора с настоящим WebRTC. */
+        inner class Talk(val call: String, private val peer: String) {
+            private val scope = CoroutineScope(Dispatchers.IO)
+            @Volatile var state: CallMedia.State? = null
+            val media = CallMedia(app, emptyList(), { c -> scope.launch { say(CallSignal.Body.Candidates(listOf(c))) } }, { state = it })
+            private var taken = 0
+            suspend fun say(body: CallSignal.Body) = matrix.send(CallSignal(call, matrix.deviceId, body), peer, null)
+            fun takeCandidates() {
+                val all = signals.filter { it.callId == call }.mapNotNull { it.body as? CallSignal.Body.Candidates }.flatMap { it.list }
+                media.add(all.drop(taken))
+                taken = all.size
+            }
+        }
+    }
+
+    @Test fun joinChatAndCall() {
+        launch()
+        // Вход
+        text("Чат только для своих")
+        shot("welcome")
+        field().text = arguments.getString("link")
+        tap("Продолжить")
+        text("Код из шести цифр")
+        field().text = arguments.getString("code")
+        text("Когда вас поздравлять?")
+        field().text = "8"
+        tap("Месяц")
+        tap("марта")
+        shot("birthday")
+        tap("Готово")
+        text("Пригласить человека", 60)
+        shot("family-empty")
+
+        // Приглашение и заявка мамы
+        val model = app.model
+        tap("Пригласить человека")
+        field().text = "Мама"
+        tap("Создать приглашение")
+        text("2. Код назовите голосом")
+        shot("invite")
+        device.findObject(By.text("Закрыть"))?.click() ?: device.pressBack()
+        val mama = Phone(app)
+        val admin = runBlocking { model.connect() }
+        val server = InviteLink.parse(arguments.getString("link")!!)!!.server
+        val claim = runBlocking {
+            val invite = admin.gate.createInvite("Мама")
+            GateClient(server).claim(InviteLink.parse(invite.link)!!, invite.code, mama.key, "Samsung SM-S921B", Birthday(12, 5))
+        }
+        text("Мама просит разрешения войти")
+        text(PairingCode.make(claim.claimId, mama.key.publicKey))
+        shot("claim")
+        tap("Впустить")
+        waitFor("заявка одобрена") { GateClient(server).claimStatus(claim.claimId, mama.key) == "approved" }
+        runBlocking { mama.signIn(claim, server) }
+        waitFor("телефон мамы подписан") { mama.matrix.isDeviceTrusted() }
+        text("День рождения")
+        shot("family")
+
+        // Сообщение при закрытом приложении
+        val room = runBlocking { mama.matrix.directRoom(admin.matrix.userId) }
+        val chat = runBlocking { mama.matrix.chat(room).also { it.open() } }
+        device.pressHome()
+        runBlocking { chat.send("Привет, сынок! Как вы там?") }
+        waitFor("уведомление с текстом") { notifications().any { "Привет, сынок" in it } }
+        device.openNotification()
+        text("Привет, сынок")
+        shot("notification")
+        text("Привет, сынок").click()
+
+        // Переписка
+        label("Отправить")
+        text("Привет, сынок")
+        field().text = "Всё хорошо, мама!"
+        label("Отправить").click()
+        waitFor("ответ у мамы") { chat.messages.value.any { it.text == "Всё хорошо, мама!" && it.isContent } }
+        runBlocking {
+            val event = chat.messages.value.last { it.text == "Всё хорошо, мама!" }.eventId!!
+            chat.react(event, "❤️")
+            chat.send("Позвоню вечером", event)
+            chat.markRead()
+        }
+        text("Позвоню вечером")
+        waitFor("уведомление убрано") { notifications().none { "Привет, сынок" in it } }
+        shot("chat")
+
+        // Входящий звонок при закрытом приложении
+        device.pressHome()
+        val incoming = mama.Talk(UUID.randomUUID().toString(), admin.matrix.userId)
+        runBlocking {
+            mama.gate.startCall(incoming.call, admin.matrix.userId, false)
+            incoming.say(CallSignal.Body.Offer(incoming.media.makeOffer(restart = false)))
+        }
+        waitFor("телефон зазвонил") { notifications().any { "Мама" in it } && model.calls.current?.isIncomingRinging == true }
+        shot("incoming-banner")
+        device.openNotification()
+        text("Мама").click()
+        label("Ответить")
+        shot("incoming")
+        label("Ответить").click()
+        waitFor("ответ пришёл") { mama.has(incoming.call, CallSignal.Body.Answer::class.java) }
+        runBlocking { incoming.media.acceptAnswer(mama.signals.firstNotNullOf { s -> (s.body as? CallSignal.Body.Answer)?.takeIf { s.callId == incoming.call } }.sdp) }
+        waitFor("звук соединён с обеих сторон") {
+            incoming.takeCandidates()
+            incoming.state == CallMedia.State.Connected && model.calls.current?.phase == CallMachine.Phase.Active
+        }
+        shot("call")
+        label("Выключить микрофон").click()
+        waitFor("микрофон выключен") { model.calls.current?.isMuted == true }
+        label("Громкая связь").click()
+        waitFor("громкая связь включена") { model.calls.current?.isSpeaker == true }
+        shot("call-buttons")
+        label("Завершить звонок").click()
+        waitFor("отбой дошёл") { mama.has(incoming.call, CallSignal.Body.Hangup::class.java) }
+        incoming.media.close()
+        waitFor("звонок убран") { model.calls.current == null }
+
+        // Исходящий звонок
+        app.startActivity(Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        label("Позвонить").click()
+        waitFor("предложение дошло") { mama.signals.any { it.callId != incoming.call && it.body is CallSignal.Body.Offer } }
+        val offer = mama.signals.last { it.body is CallSignal.Body.Offer }
+        val outgoing = mama.Talk(offer.callId, admin.matrix.userId)
+        runBlocking {
+            mama.gate.answerCall(offer.callId)
+            outgoing.say(CallSignal.Body.Answer(outgoing.media.acceptOffer((offer.body as CallSignal.Body.Offer).sdp)))
+        }
+        waitFor("исходящий соединён") { outgoing.takeCandidates(); outgoing.state == CallMedia.State.Connected && model.calls.current?.phase == CallMachine.Phase.Active }
+        runBlocking { outgoing.say(CallSignal.Body.Hangup); mama.gate.endCall(offer.callId) }
+        outgoing.media.close()
+        waitFor("отбой собеседника принят") { model.calls.current == null }
+
+        // Пропущенный
+        device.pressHome()
+        val missed = mama.Talk(UUID.randomUUID().toString(), admin.matrix.userId)
+        runBlocking {
+            mama.gate.startCall(missed.call, admin.matrix.userId, false)
+            missed.say(CallSignal.Body.Offer(missed.media.makeOffer(restart = false)))
+        }
+        waitFor("звонит") { model.calls.current?.id == missed.call }
+        runBlocking { missed.say(CallSignal.Body.Hangup); mama.gate.endCall(missed.call) }
+        missed.media.close()
+        waitFor("пропущенный в уведомлениях") { notifications().any { "Пропущенный звонок" in it } }
+
+        // Глубокий сон: у приложения остаётся только своя служба соединения
+        shell("dumpsys battery unplug")
+        device.sleep()
+        val doze = shell("dumpsys deviceidle force-idle")
+        assertTrue(doze, "forced in to" in doze)
+        runBlocking { chat.send("Сообщение во сне") }
+        waitFor("сообщение дошло в глубоком сне", 90) { notifications().any { "Сообщение во сне" in it } }
+        shell("dumpsys deviceidle unforce")
+        shell("dumpsys battery reset")
+        device.wakeUp()
+        shell("wm dismiss-keyguard")
+
+        // Остальные экраны
+        app.startActivity(Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        label("Назад").click()
+        text("Сообщение во сне")
+        shot("chats")
+        tap("Звонки")
+        text("пропущенный")
+        shot("calls")
+        assertEquals(3, model.calls.history.size)
+        tap("Настройки")
+        text("Проверка уведомлений")
+        shot("settings")
+        tap("Ключ восстановления")
+        text("Скопировать")
+        label("Назад").click()
+        tap("Проверка уведомлений")
+        text("Звук звонка")
+        shot("health")
+        mama.matrix.close()
+    }
+
+    /** Отдельный запуск: процесс новый, всё должно открыться из зашифрованной базы. */
+    @Test fun opensAfterRestart() {
+        launch()
+        text("Мама")
+        shot("restart")
+        tap("Чаты")
+        text("Сообщение во сне").click()
+        text("Всё хорошо, мама!")
+        shot("restart-chat")
+        assertEquals(3, app.model.calls.history.size)
+    }
+}

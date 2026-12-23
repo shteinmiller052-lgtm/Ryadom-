@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# Проверка настоящего приложения в эмуляторе против настоящего сервера.
+# Нужны Docker, KVM, Android SDK (ANDROID_HOME) и собранные debug-APK. Снимки экрана: $1.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+shots=$(realpath -m "${1:?папка для снимков}"); api=${2:-36}; mkdir -p "$shots"
+work=$(mktemp -d); tools=$ANDROID_HOME/cmdline-tools/latest/bin; adb=$ANDROID_HOME/platform-tools/adb
+image="system-images;android-$api;google_apis;x86_64"
+
+../server/tests/up.sh "$work/stand"
+
+# Телефон ищет chat.ryadom.test у нашего DNS; 10.0.2.2 внутри эмулятора означает этот компьютер.
+host=$(hostname -I | awk '{print $1}')
+sudo dnsmasq --no-resolv --server=1.1.1.1 --address=/ryadom.test/10.0.2.2 --listen-address="$host" --bind-interfaces
+
+(yes || true) | "$tools/sdkmanager" --install emulator platform-tools "$image" > "$work/sdk.log" 2>&1 || { tail -20 "$work/sdk.log"; exit 1; }
+echo no | "$tools/avdmanager" create avd --force -n ryadom -k "$image" -d pixel_6 > /dev/null
+"$ANDROID_HOME/emulator/emulator" -avd ryadom -no-window -no-audio -no-boot-anim -no-snapshot -memory 4096 -cores 4 \
+  -gpu swiftshader_indirect -dns-server "$host" > "$work/emulator.log" 2>&1 &
+trap '"$adb" emu kill || true' EXIT
+timeout 300 "$adb" wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 1; done' || { tail -30 "$work/emulator.log"; exit 1; }
+"$adb" shell "settings put system screen_off_timeout 1800000; settings put global window_animation_scale 0; settings put global transition_animation_scale 0; wm dismiss-keyguard"
+"$adb" shell "cmd locale set-device-locale ru-RU" || true
+
+"$adb" install -r app/build/outputs/apk/debug/app-debug.apk
+"$adb" install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+
+invite=$(cd "$work/stand" && docker compose exec -T gate gate bootstrap Миша 2>&1)
+link=$(grep -oE 'https?://\S+' <<< "$invite"); code=$(grep -oE '[0-9]{6}$' <<< "$invite")
+
+failed=0
+run() { # метод, приставка к снимкам
+  # Второй шаг начинается с нового процесса, но установка и данные остаются.
+  "$adb" shell am instrument -w -e class "app.ryadom.FamilyTest#$1" -e prefix "$2" -e link "'$link'" -e code "$code" \
+    app.ryadom.debug.test/androidx.test.runner.AndroidJUnitRunner | tee "$work/$1.log"
+  grep -q '^OK (' "$work/$1.log" || failed=1
+}
+"$adb" logcat -c
+run joinChatAndCall 1-
+[[ $failed = 1 ]] || run opensAfterRestart 2-
+"$adb" logcat -d -b crash -b main > "$shots/logcat.txt"
+grep -E ' [EWF] (Ryadom|AndroidRuntime|DEBUG)' "$shots/logcat.txt" | tail -60 || true
+for f in $("$adb" shell 'ls /data/local/tmp/ryadom-*.png'); do "$adb" pull -q "${f%$'\r'}" "$shots/" || true; done
+exit $failed

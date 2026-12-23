@@ -1,0 +1,352 @@
+package app.ryadom.matrix
+
+import app.ryadom.core.CallSignal
+import app.ryadom.core.ChatSummary
+import app.ryadom.core.Credentials
+import app.ryadom.core.SignalSender
+import java.io.File
+import java.util.Base64
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.MapSerializer
+import kotlinx.serialization.builtins.serializer
+import kotlinx.serialization.json.Json
+import uniffi.matrix_sdk_common.BackgroundTaskFailureReason
+import org.matrix.rustcomponents.sdk.Client
+import org.matrix.rustcomponents.sdk.ClientBuilder
+import org.matrix.rustcomponents.sdk.ClientDelegate
+import org.matrix.rustcomponents.sdk.ClientSessionDelegate
+import org.matrix.rustcomponents.sdk.CreateRoomParameters
+import org.matrix.rustcomponents.sdk.CrossProcessLockConfig
+import org.matrix.rustcomponents.sdk.EnableRecoveryProgress
+import org.matrix.rustcomponents.sdk.EnableRecoveryProgressListener
+import org.matrix.rustcomponents.sdk.LatestEventValue
+import org.matrix.rustcomponents.sdk.Membership
+import org.matrix.rustcomponents.sdk.RequestConfig
+import org.matrix.rustcomponents.sdk.Room
+import org.matrix.rustcomponents.sdk.RoomHistoryVisibility
+import org.matrix.rustcomponents.sdk.RoomList
+import org.matrix.rustcomponents.sdk.RoomListEntriesDynamicFilterKind
+import org.matrix.rustcomponents.sdk.RoomListEntriesListener
+import org.matrix.rustcomponents.sdk.RoomListEntriesUpdate
+import org.matrix.rustcomponents.sdk.RoomListEntriesWithDynamicAdaptersResult
+import org.matrix.rustcomponents.sdk.RoomPreset
+import org.matrix.rustcomponents.sdk.RoomVisibility
+import org.matrix.rustcomponents.sdk.Session
+import org.matrix.rustcomponents.sdk.SlidingSyncVersion
+import org.matrix.rustcomponents.sdk.SlidingSyncVersionBuilder
+import org.matrix.rustcomponents.sdk.SqliteStoreBuilder
+import org.matrix.rustcomponents.sdk.SyncService
+import org.matrix.rustcomponents.sdk.SyncServiceState
+import org.matrix.rustcomponents.sdk.SyncServiceStateObserver
+import org.matrix.rustcomponents.sdk.TaskHandle
+import org.matrix.rustcomponents.sdk.ToDeviceMessage
+import org.matrix.rustcomponents.sdk.ToDeviceMessageListener
+import org.matrix.rustcomponents.sdk.VerificationState
+import uniffi.matrix_sdk.BackupDownloadStrategy
+import uniffi.matrix_sdk_base.DmRoomDefinition
+import uniffi.matrix_sdk_base.EncryptionState
+import org.matrix.rustcomponents.sdk.ShieldState
+import uniffi.matrix_sdk_crypto.CollectStrategy
+import uniffi.matrix_sdk_crypto.DecryptionSettings
+import uniffi.matrix_sdk_crypto.TrustRequirement
+
+/** Всё, что нужно для входа без пароля. Хранится только в зашифрованном виде. */
+@Serializable
+data class StoredSession(
+    val accessToken: String, val refreshToken: String?, val userId: String, val deviceId: String, val server: String,
+    /** Ключ шифрования локальной базы SQLite, base64. */
+    val storeKey: String,
+    /** Имя папки с базой. Новый вход получает новую папку. */
+    val storeId: String,
+) {
+    override fun toString() = "StoredSession($userId, $deviceId)" // ключи не должны попасть в журнал
+
+    internal val sdk get() = Session(
+        accessToken = accessToken, refreshToken = refreshToken, userId = userId, deviceId = deviceId,
+        homeserverUrl = server, oauthData = null, slidingSyncVersion = SlidingSyncVersion.UNSTABLE,
+    )
+}
+
+interface SessionStore {
+    fun load(): StoredSession?
+    fun save(session: StoredSession)
+}
+
+sealed class MatrixError(message: String) : Exception(message) {
+    class NotEncrypted : MatrixError("Этот чат не зашифрован, поэтому отправка запрещена.")
+    class UntrustedIdentity(name: String) : MatrixError("Ключ безопасности изменился: $name. Сверьте его голосом, прежде чем продолжать.")
+    class NoDevices : MatrixError("У собеседника нет устройства, на которое можно позвонить.")
+    class NotReady : MatrixError("Подключение ещё не готово. Попробуйте через несколько секунд.")
+}
+
+enum class LinkState { Connecting, Online, Offline }
+
+/** Подключение к домашнему серверу. Шифрование включено всегда, и выключателя у него нет. */
+class MatrixSession private constructor(internal val client: Client, folder: File) {
+    val userId: String = client.userId()
+    val deviceId: String = client.deviceId()
+    private val pins = PinStore(File(folder, "pins.json"))
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val starting = Mutex()
+    private var sync: SyncService? = null
+
+    // Ссылки держат подписки SDK живыми.
+    private var roomList: RoomList? = null
+    private var entries: RoomListEntriesWithDynamicAdaptersResult? = null
+    private val handles = mutableListOf<TaskHandle>()
+    private var rooms = listOf<Room>()
+    private val snapshots = Channel<List<Room>>(Channel.CONFLATED)
+    private val joining: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    private val _chats = MutableStateFlow<List<ChatSummary>?>(null)
+    private val _link = MutableStateFlow(LinkState.Connecting)
+    /** `null`, пока список ещё не загружен. */
+    val chats: StateFlow<List<ChatSummary>?> = _chats
+    val link: StateFlow<LinkState> = _link
+    @Volatile var onSignal: ((CallSignal, SignalSender) -> Unit)? = null
+    @Volatile var onRevoked: (() -> Unit)? = null
+
+    companion object {
+        private fun builder(server: String, folder: File, storeKey: String, store: SessionStore): ClientBuilder {
+            val data = File(folder, "data").apply { mkdirs() }
+            val cache = File(folder, "cache").apply { mkdirs() }
+            return ClientBuilder()
+                .homeserverUrl(server)
+                .disableWellKnownLookup(true) // адрес сервера задан приглашением и не меняется сам
+                .slidingSyncVersionBuilder(SlidingSyncVersionBuilder.UNSTABLE) // Synapse отдаёт MSC4186 по адресу с пометкой unstable
+                .sqliteStore(SqliteStoreBuilder(data.path, cache.path).key(Base64.getDecoder().decode(storeKey)))
+                .crossProcessLockConfig(CrossProcessLockConfig.SingleProcess)
+                .requestConfig(RequestConfig(retryLimit = 3u, timeout = 30000u, maxConcurrentRequests = null, maxRetryTime = null))
+                .dmRoomDefinition(DmRoomDefinition.TWO_MEMBERS)
+                // Ключи получают только устройства, подписанные владельцем. Подставленное
+                // сервером устройство не сможет ни прочитать сообщение, ни подделать его.
+                .roomKeyRecipientStrategy(CollectStrategy.IDENTITY_BASED_STRATEGY)
+                // OR_LEGACY нужен для ключей из резервной копии: у них нет сведений об устройстве отправителя.
+                .decryptionSettings(DecryptionSettings(TrustRequirement.CROSS_SIGNED_OR_LEGACY))
+                .autoEnableCrossSigning(true)
+                .autoEnableBackups(true)
+                .backupDownloadStrategy(BackupDownloadStrategy.AFTER_DECRYPTION_FAILURE)
+                .setSessionDelegate(object : ClientSessionDelegate {
+                    override fun retrieveSessionFromKeychain(userId: String): Session = checkNotNull(store.load()).sdk
+                    override fun saveSessionInKeychain(session: Session) {
+                        store.load()?.let { store.save(it.copy(accessToken = session.accessToken, refreshToken = session.refreshToken)) }
+                    }
+                })
+        }
+
+        /** Первый вход с одноразовым паролем от сервера приглашений. */
+        suspend fun login(credentials: Credentials, deviceName: String, root: File, storeKey: ByteArray, store: SessionStore): MatrixSession {
+            val id = UUID.randomUUID().toString()
+            val key = Base64.getEncoder().encodeToString(storeKey)
+            val client = builder(credentials.homeserver, File(root, id), key, store).build()
+            client.login(credentials.userId, credentials.password, deviceName, null)
+            val s = client.session()
+            store.save(StoredSession(s.accessToken, s.refreshToken, s.userId, s.deviceId, credentials.homeserver, key, id))
+            client.encryption().waitForE2eeInitializationTasks()
+            return MatrixSession(client, File(root, id))
+        }
+
+        suspend fun restore(stored: StoredSession, root: File, store: SessionStore): MatrixSession {
+            val folder = File(root, stored.storeId)
+            val client = builder(stored.server, folder, stored.storeKey, store).build()
+            client.restoreSession(stored.sdk)
+            return MatrixSession(client, folder)
+        }
+    }
+
+    suspend fun logout() = client.logout()
+
+    // Ключи
+
+    /** Подписан ли этот телефон ключом владельца. Пока нет, семья его сообщениям не доверяет. */
+    suspend fun isDeviceTrusted(): Boolean {
+        client.encryption().waitForE2eeInitializationTasks()
+        return client.encryption().verificationState() == VerificationState.VERIFIED
+    }
+
+    /** Создаёт ключ восстановления. Он нужен, чтобы новый телефон прочитал старую переписку. */
+    suspend fun createRecoveryKey(): String = client.encryption().enableRecovery(false, null, object : EnableRecoveryProgressListener {
+        override fun onUpdate(status: EnableRecoveryProgress) {}
+    })
+
+    suspend fun recover(key: String) = client.encryption().recover(key.trim())
+
+    /**
+     * Ключ собеседника запоминается при первом общении. Если позже он стал другим,
+     * отправка и звонки останавливаются, пока человек сам не подтвердит новый ключ.
+     */
+    suspend fun hasChangedIdentity(user: String): Boolean {
+        if (user == userId) return false
+        val key = fingerprint(user) ?: return false
+        return !pins.check(user, key)
+    }
+
+    suspend fun acceptIdentity(user: String) = pins.accept(user, fingerprint(user) ?: throw MatrixError.NotReady())
+
+    private suspend fun fingerprint(user: String): String? = client.encryption().userIdentity(user, true)?.masterKey()
+
+    // Синхронизация
+
+    suspend fun start() = starting.withLock {
+        sync?.let { it.start(); return@withLock }
+        // Подписка на сигналы раньше синхронизации, иначе можно потерять предложение звонка.
+        handles += client.subscribeToCustomToDeviceMessages(listOf(CallSignal.EVENT_TYPE), object : ToDeviceMessageListener {
+            override fun onMessage(message: ToDeviceMessage) = receive(message)
+        })
+        client.setDelegate(object : ClientDelegate {
+            override fun didReceiveAuthError(isSoftLogout: Boolean) { onRevoked?.invoke() }
+            override fun onBackgroundTaskErrorReport(taskName: String, error: BackgroundTaskFailureReason) {}
+        })?.let { handles += it }
+        val service = client.syncService().withOfflineMode().withSharePos(true).finish()
+        handles += service.state(object : SyncServiceStateObserver {
+            override fun onUpdate(state: SyncServiceState) {
+                _link.value = when (state) {
+                    SyncServiceState.RUNNING -> LinkState.Online
+                    SyncServiceState.IDLE -> LinkState.Connecting
+                    SyncServiceState.OFFLINE, SyncServiceState.ERROR, SyncServiceState.TERMINATED -> LinkState.Offline
+                }
+            }
+        })
+        scope.launch { for (rooms in snapshots) publish(rooms) }
+        val list = service.roomListService().allRooms()
+        roomList = list
+        val result = list.entriesWithDynamicAdapters(100u, object : RoomListEntriesListener {
+            override fun onUpdate(roomEntriesUpdate: List<RoomListEntriesUpdate>) = apply(roomEntriesUpdate)
+        })
+        entries = result
+        handles += result.entriesStream()
+        result.controller().setFilter(RoomListEntriesDynamicFilterKind.All(listOf(
+            RoomListEntriesDynamicFilterKind.NonLeft, RoomListEntriesDynamicFilterKind.NonSpace, RoomListEntriesDynamicFilterKind.DeduplicateVersions,
+        )))
+        service.start()
+        sync = service
+    }
+
+    suspend fun stop() { sync?.stop() }
+
+    /** Освобождает базу и подписки: после этого объектом пользоваться нельзя. */
+    suspend fun close() {
+        stop()
+        onSignal = null
+        onRevoked = null
+        handles.forEach { it.cancel() }
+        scope.cancel()
+    }
+
+    // Список чатов
+
+    @Synchronized
+    private fun apply(updates: List<RoomListEntriesUpdate>) {
+        val list = rooms.toMutableList()
+        for (u in updates) when (u) {
+            is RoomListEntriesUpdate.Append -> list += u.values
+            RoomListEntriesUpdate.Clear -> list.clear()
+            is RoomListEntriesUpdate.PushFront -> list.add(0, u.value)
+            is RoomListEntriesUpdate.PushBack -> list.add(u.value)
+            RoomListEntriesUpdate.PopFront -> list.removeFirstOrNull()
+            RoomListEntriesUpdate.PopBack -> list.removeLastOrNull()
+            is RoomListEntriesUpdate.Insert -> list.add(u.index.toInt(), u.value)
+            is RoomListEntriesUpdate.Set -> list[u.index.toInt()] = u.value
+            is RoomListEntriesUpdate.Remove -> list.removeAt(u.index.toInt())
+            is RoomListEntriesUpdate.Truncate -> list.subList(u.length.toInt(), list.size).clear()
+            is RoomListEntriesUpdate.Reset -> { list.clear(); list += u.values }
+        }
+        rooms = list
+        for (room in list) if (room.membership() == Membership.INVITED && joining.add(room.id())) {
+            // Чужих на сервере нет, поэтому приглашения внутри семьи принимаются сами.
+            scope.launch { runCatching { room.join() }.onFailure { joining.remove(room.id()) } }
+        }
+        snapshots.trySend(list)
+    }
+
+    private suspend fun publish(rooms: List<Room>) {
+        _chats.value = rooms.filter { it.membership() == Membership.JOINED }.mapNotNull { room ->
+            val info = runCatching { room.roomInfo() }.getOrNull() ?: return@mapNotNull null
+            var preview = ""
+            var date: Long? = null
+            var sender: String? = null
+            var isContent = false
+            when (val last = room.latestEvent()) {
+                is LatestEventValue.Remote -> {
+                    preview = (if (last.isOwn) "Вы: " else "") + ChatMessage.preview(last.content)
+                    date = last.timestamp.toLong()
+                    sender = last.sender.takeUnless { _ -> last.isOwn }
+                    isContent = ChatMessage.isContent(last.content)
+                }
+                is LatestEventValue.Local -> {
+                    preview = "Вы: " + ChatMessage.preview(last.content)
+                    date = last.timestamp.toLong()
+                }
+                else -> {}
+            }
+            ChatSummary(info.id, info.displayName ?: "Чат", if (info.isDm) info.heroes.firstOrNull()?.userId else null,
+                preview, date, info.numUnreadMessages.toInt(), info.isFavourite, sender, isContent)
+        }
+    }
+
+    /** Личный чат с человеком: существующий или новый, всегда зашифрованный. */
+    suspend fun directRoom(user: String): String {
+        client.getDmRoom(user)?.let { if (it.membership() != Membership.LEFT) return it.id() }
+        val id = client.createRoom(CreateRoomParameters(
+            name = null, isEncrypted = true, isDirect = true, visibility = RoomVisibility.Private, preset = RoomPreset.TRUSTED_PRIVATE_CHAT,
+            invite = listOf(user), historyVisibilityOverride = RoomHistoryVisibility.Invited,
+        ))
+        client.awaitRoomRemoteEcho(id)
+        return id
+    }
+
+    suspend fun chat(roomId: String): ChatTimeline {
+        val room = client.getRoom(roomId) ?: throw MatrixError.NotReady()
+        if (room.latestEncryptionState() != EncryptionState.ENCRYPTED) throw MatrixError.NotEncrypted()
+        return ChatTimeline(room, room.timeline(), this)
+    }
+
+    // Сигналы звонка
+
+    /** `device == null`: всем телефонам собеседника. */
+    suspend fun send(signal: CallSignal, user: String, device: String?) {
+        val result = client.sendEncryptedToDeviceMessage(CallSignal.EVENT_TYPE, mapOf(user to listOf(device ?: "*")), signal.encode())
+        if (device != null && result.failures[user]?.contains(device) == true) throw MatrixError.NoDevices()
+    }
+
+    private fun receive(message: ToDeviceMessage) {
+        // Незашифрованный сигнал отбрасывается: его мог составить сервер.
+        val info = message.encryptionInfo ?: return
+        val device = info.senderDeviceId ?: return
+        val signal = CallSignal.decode(message.content) ?: return
+        onSignal?.invoke(signal, SignalSender(info.senderId, device, info.shieldState == ShieldState.None))
+    }
+}
+
+/** Ключи собеседников, увиденные при первом общении. */
+internal class PinStore(private val file: File) {
+    private val format = MapSerializer(String.serializer(), String.serializer())
+    private fun load(): Map<String, String> = if (file.exists()) Json.decodeFromString(format, file.readText()) else emptyMap()
+
+    @Synchronized fun check(user: String, key: String): Boolean {
+        val all = load()
+        all[user]?.let { return it == key }
+        save(all + (user to key))
+        return true
+    }
+
+    @Synchronized fun accept(user: String, key: String) = save(load() + (user to key))
+
+    private fun save(all: Map<String, String>) {
+        val next = File(file.path + ".new")
+        next.writeText(Json.encodeToString(format, all))
+        check(next.renameTo(file)) { "не удалось сохранить ключи собеседников" }
+    }
+}

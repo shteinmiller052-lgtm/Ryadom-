@@ -1,0 +1,150 @@
+package app.ryadom.core
+
+import java.io.IOException
+import java.net.URLEncoder
+import java.time.Duration
+import java.util.Base64
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.serialization.DeserializationStrategy
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+
+@Serializable
+class GateError(val code: String, @SerialName("message") val text: String) : Exception() {
+    override val message: String get() = text
+}
+
+@Serializable data class ClaimResult(val claimId: String, val displayName: String, val familyName: String, val status: String)
+@Serializable data class Credentials(val homeserver: String, val userId: String, val password: String, val displayName: String, val role: String, val newDevice: Boolean) {
+    override fun toString() = "Credentials($userId)" // пароль не должен попасть в журнал
+}
+@Serializable data class Member(
+    val userId: String, val displayName: String, val role: String,
+    @Serializable(with = BirthdaySerializer::class) val birthday: Birthday? = null,
+)
+@Serializable data class Me(val userId: String, val displayName: String, val role: String, val deviceId: String, val familyName: String) {
+    val isAdmin get() = role == "admin"
+}
+@Serializable data class NewInvite(val id: String, val link: String, val code: String, val expiresAt: Long)
+@Serializable data class PendingClaim(
+    val id: String, val displayName: String, val publicKey: String, val deviceModel: String, val ip: String,
+    val createdAt: Long, val newDevice: Boolean,
+) {
+    val pairingCode get() = PairingCode.make(id, runCatching { Base64.getDecoder().decode(publicKey) }.getOrDefault(ByteArray(0)))
+}
+@Serializable data class FamilyDevice(
+    @SerialName("device_id") val deviceId: String,
+    @SerialName("display_name") val displayName: String? = null,
+    @SerialName("last_seen_ts") val lastSeen: Long? = null,
+)
+@Serializable data class IceServer(val urls: List<String>, val username: String? = null, val credential: String? = null)
+@Serializable data class CallRecord(
+    val id: String, val from: String, val to: String, val video: Boolean, val state: State, val answeredBy: String? = null,
+) {
+    @Serializable enum class State { ringing, answered, ended, missed, declined }
+}
+
+/** Клиент сервера `gate`: приглашения, состояние звонков, устройства. */
+class GateClient(private val server: String, private val token: (() -> String)? = null) {
+    @Serializable private data class Status(val status: String)
+    @Serializable private data class Health(val ok: Boolean)
+    @Serializable private data class Turn(val iceServers: List<IceServer>)
+    @Serializable private data class Started(val call: CallRecord)
+
+    // Регистрация
+
+    suspend fun claim(invite: InviteLink, code: String, key: DeviceKey, deviceModel: String, birthday: Birthday?): ClaimResult =
+        send("POST", "invites/claim", ClaimResult.serializer(), buildJsonObject {
+            put("token", invite.token); put("code", code); put("publicKey", DeviceKey.base64(key.publicKey))
+            put("deviceModel", deviceModel); put("birthday", birthday?.text ?: "")
+        })
+    suspend fun claimStatus(id: String, key: DeviceKey): String = send("POST", "claims/$id/status", Status.serializer(), signed(id, "status", key)).status
+    suspend fun redeem(id: String, key: DeviceKey): Credentials = send("POST", "claims/$id/redeem", Credentials.serializer(), signed(id, "redeem", key))
+    suspend fun completeClaim(id: String) = run("POST", "claims/$id/complete")
+
+    private fun signed(id: String, action: String, key: DeviceKey): JsonObject {
+        val s = key.sign(id, action)
+        return buildJsonObject { put("timestamp", s.timestamp); put("signature", s.signature) }
+    }
+
+    // Семья
+
+    suspend fun me(): Me = send("GET", "me", Me.serializer())
+    suspend fun members(): List<Member> = send("GET", "members", ListSerializer(Member.serializer()))
+    suspend fun devices(): List<FamilyDevice> = send("GET", "devices", ListSerializer(FamilyDevice.serializer()))
+    suspend fun revokeDevice(id: String) = run("DELETE", "devices/${escape(id)}")
+    suspend fun isHealthy(): Boolean = send("GET", "health", Health.serializer()).ok
+
+    // Звонки
+
+    suspend fun iceServers(): List<IceServer> = send("GET", "turn", Turn.serializer()).iceServers
+    suspend fun startCall(id: String, to: String, video: Boolean): CallRecord =
+        send("POST", "calls", Started.serializer(), buildJsonObject { put("id", id); put("to", to); put("video", video) }).call
+    /** Отвечает сразу, если состояние уже не `known`, иначе ждёт изменения до 25 секунд. */
+    suspend fun waitCall(id: String, known: CallRecord.State): CallRecord = send("GET", "calls/${escape(id)}?known=${known.name}", CallRecord.serializer())
+    suspend fun answerCall(id: String): CallRecord = send("POST", "calls/${escape(id)}/answer", CallRecord.serializer())
+    suspend fun declineCall(id: String): CallRecord = send("POST", "calls/${escape(id)}/decline", CallRecord.serializer())
+    suspend fun endCall(id: String): CallRecord = send("POST", "calls/${escape(id)}/end", CallRecord.serializer())
+
+    // Администратор
+
+    suspend fun createInvite(name: String): NewInvite = send("POST", "admin/invites", NewInvite.serializer(), buildJsonObject { put("displayName", name); put("role", "member") })
+    /** Приглашение для нового телефона человека, который уже есть в семье. */
+    suspend fun createDeviceInvite(userId: String): NewInvite = send("POST", "admin/invites", NewInvite.serializer(), buildJsonObject { put("userId", userId) })
+    suspend fun pendingClaims(): List<PendingClaim> = send("GET", "admin/claims", ListSerializer(PendingClaim.serializer()))
+    suspend fun decide(claimId: String, approve: Boolean) = run("POST", "admin/claims/$claimId/${if (approve) "approve" else "reject"}")
+    suspend fun devicesOf(userId: String): List<FamilyDevice> = send("GET", "admin/members/${escape(userId)}/devices", ListSerializer(FamilyDevice.serializer()))
+    suspend fun revokeDeviceOf(userId: String, id: String) = run("DELETE", "admin/members/${escape(userId)}/devices/${escape(id)}")
+    suspend fun removeMember(userId: String) = run("DELETE", "admin/members/${escape(userId)}")
+
+    // Внутреннее
+
+    private suspend fun run(method: String, path: String) { send(method, path, JsonObject.serializer()) }
+
+    private suspend fun <T> send(method: String, path: String, reply: DeserializationStrategy<T>, body: JsonObject? = null): T {
+        val request = Request.Builder().url("$server/gate/v1/$path")
+            .method(method, body?.toString()?.toRequestBody(JSON) ?: if (method == "POST") ByteArray(0).toRequestBody() else null)
+        token?.let { request.header("Authorization", "Bearer " + it()) }
+        val (code, text) = http.newCall(request.build()).await()
+        if (code != 200) {
+            throw runCatching { json.decodeFromString(GateError.serializer(), text) }.getOrElse { GateError("http_$code", "Сервер ответил ошибкой $code") }
+        }
+        return json.decodeFromString(reply, text)
+    }
+
+    private suspend fun Call.await(): Pair<Int, String> = suspendCancellableCoroutine { c ->
+        c.invokeOnCancellation { cancel() }
+        enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) { if (c.isActive) c.resumeWithException(NoConnection(e)) }
+            override fun onResponse(call: Call, response: Response) {
+                val result = runCatching { response.use { it.code to it.body.string() } }
+                if (c.isActive) result.fold({ c.resume(it) }, { c.resumeWithException(NoConnection(it)) })
+            }
+        })
+    }
+
+    private companion object {
+        val JSON = "application/json".toMediaType()
+        val json = Json { ignoreUnknownKeys = true }
+        // Дольше, чем сервер держит ожидание звонка (25 секунд). Перенаправлений быть не должно.
+        val http = OkHttpClient.Builder().readTimeout(Duration.ofSeconds(35)).connectTimeout(Duration.ofSeconds(15))
+            .followRedirects(false).build()
+        fun escape(s: String): String = URLEncoder.encode(s, "UTF-8").replace("+", "%20")
+    }
+}
+
+class NoConnection(cause: Throwable) : IOException("Нет связи с сервером. Проверьте интернет.", cause)
