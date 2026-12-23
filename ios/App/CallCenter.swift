@@ -494,16 +494,25 @@ final class CallCenter: NSObject {
 
     // MARK: Кнопки на экране звонка
 
+    /// Разговор заканчивается сразу. CallKit узнаёт об этом следом: ждать его ответа нельзя, он бывает занят.
     func hangUp() {
         guard let call = current, !call.machine.isEnded else { return }
-        Task {
-            do { try await controller.request(CXTransaction(action: CXEndCallAction(call: call.uuid))) } catch { feed(.userEnded, call) }
+        feed(.userEnded, call)
+        controller.request(CXTransaction(action: CXEndCallAction(call: call.uuid))) { [provider] error in
+            if error != nil { provider.reportCall(with: call.uuid, endedAt: nil, reason: .remoteEnded) }
         }
     }
 
+    /// Микрофон тоже выключается сразу, не дожидаясь CallKit.
     func toggleMute() {
         guard let call = current else { return }
-        controller.request(CXTransaction(action: CXSetMutedCallAction(call: call.uuid, muted: !call.isMuted))) { _ in }
+        setMuted(!call.isMuted, call)
+        controller.request(CXTransaction(action: CXSetMutedCallAction(call: call.uuid, muted: call.isMuted))) { _ in }
+    }
+
+    private func setMuted(_ on: Bool, _ call: Call) {
+        call.isMuted = on
+        call.media?.isMuted = on
     }
 
     func toggleSpeaker() {
@@ -579,8 +588,7 @@ extension CallCenter: CXProviderDelegate {
     nonisolated func provider(_: CXProvider, perform action: CXSetMutedCallAction) {
         MainActor.assumeIsolated {
             guard let call = current, call.uuid == action.callUUID else { return action.fail() }
-            call.isMuted = action.isMuted
-            call.media?.isMuted = action.isMuted
+            setMuted(action.isMuted, call)
             action.fulfill()
         }
     }
