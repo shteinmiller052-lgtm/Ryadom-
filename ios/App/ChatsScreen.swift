@@ -95,12 +95,12 @@ final class ChatModel {
             session = matrix
             changed = await timeline?.changedIdentities() ?? []
             await timeline?.markRead()
-        } catch is CancellationError {} catch { self.error = error.localizedDescription }
+        } catch is CancellationError {} catch { self.error = error.userText }
     }
 
     func act(_ work: @escaping (ChatTimeline) async throws -> Void) {
         guard let timeline else { return }
-        Task { do { try await work(timeline) } catch { self.error = error.localizedDescription } }
+        Task { do { try await work(timeline) } catch { self.error = error.userText } }
     }
 
     func acceptKeys() {
@@ -109,7 +109,7 @@ final class ChatModel {
             do {
                 for user in changed { try await session.acceptIdentity(of: user) }
                 changed = []
-            } catch { self.error = error.localizedDescription }
+            } catch { self.error = error.userText }
         }
     }
 

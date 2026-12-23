@@ -40,7 +40,7 @@ final class Phone: @unchecked Sendable {
     let signals = Box<[(CallSignal, SignalSender)]>([])
     init(_ name: String, _ root: URL) { self.name = name; self.root = root.appendingPathComponent(UUID().uuidString) }
 
-    func signIn(claim: ClaimResult, server: URL) async throws {
+    func signIn(claim: ClaimResult, server: URL, complete: Bool = true) async throws {
         let open = GateClient(server: server)
         let credentials = try await open.redeem(claim.claimId, key: key)
         let storeKey = Data((0 ..< 32).map { _ in UInt8.random(in: 0 ... 255) })
@@ -50,7 +50,7 @@ final class Phone: @unchecked Sendable {
         }, save: { [keychain] in keychain.set($0) })
         let token = stored.accessToken
         gate = GateClient(server: server, token: { token })
-        try await gate.completeClaim(claim.claimId)
+        if complete { try await gate.completeClaim(claim.claimId) }
         matrix.onChats = { [chats] in chats.set($0) }
         matrix.onSignal = { [signals] s, from in signals.update { $0.append((s, from)) } }
     }
@@ -90,7 +90,7 @@ func run() async throws {
     try await wait("администратор получил push о заявке") { payload("claim") != nil }
     let pending = try await admin.gate.pendingClaims()
     try check("цифры для сверки совпали на двух телефонах",
-              pending.first?.pairingCode == PairingCode.make(claimID: c2.claimId, publicKey: mama.key.publicKey))
+              pending.first { $0.id == c2.claimId }?.pairingCode == PairingCode.make(claimID: c2.claimId, publicKey: mama.key.publicKey))
     try await admin.gate.decide(c2.claimId, approve: true)
     let status = try await open.claimStatus(c2.claimId, key: mama.key)
     try check("заявка одобрена", status == "approved")
@@ -106,8 +106,31 @@ func run() async throws {
         let a = await admin.matrix.isDeviceTrusted(), m = await mama.matrix.isDeviceTrusted()
         return a && m
     }
-    let recovery = try await mama.matrix.createRecoveryKey()
-    try check("ключ восстановления создан", recovery.count > 40)
+    let first = try await mama.matrix.createRecoveryKey(replacing: false)
+    try check("ключ восстановления создан", (first ?? "").count > 40)
+    let again = try await mama.matrix.createRecoveryKey(replacing: false)
+    try check("существующий ключ сам не заменяется", again == nil)
+    let replaced = try await mama.matrix.createRecoveryKey(replacing: true)
+    let recovery = replaced ?? ""
+    try check("потерянный ключ заменяется новым", recovery.count > 40 && recovery != first)
+
+    print("— Вход, прерванный на середине")
+    let papa = Phone("Папа", root)
+    let pi = try await admin.gate.createInvite(name: "Папа")
+    let c4 = try await open.claim(InviteLink(pi.link)!, code: pi.code, key: papa.key, deviceModel: "iPhone", birthday: Birthday(day: 1, month: 2))
+    try await admin.gate.decide(c4.claimId, approve: true)
+    try await papa.signIn(claim: c4, server: server, complete: false)
+    papa.matrix = nil // приложение закрыли, пока шифрование настраивалось
+    let papaKeys = papa.keychain
+    papa.matrix = try await MatrixSession.restore(papa.stored, root: papa.root, process: .app, load: { papaKeys.get! }, save: { papaKeys.set($0) })
+    try await papa.gate.completeClaim(c4.claimId)
+    do { try await papa.gate.completeClaim(c4.claimId); try check("повторное завершение входа распознаётся", false) }
+    catch let e as GateError { try check("повторное завершение входа распознаётся", e.code == "state") }
+    try await papa.matrix.start()
+    try await wait("телефон подписан после перезапуска") { await papa.matrix.isDeviceTrusted() }
+    let papaKey = try await papa.matrix.createRecoveryKey(replacing: false)
+    try check("ключ восстановления создан после перезапуска", (papaKey ?? "").count > 40)
+    await papa.matrix.stop()
 
     print("— Сообщения")
     try await mama.gate.registerPush(.voip, token: String(repeating: "b2", count: 32), sandbox: false)

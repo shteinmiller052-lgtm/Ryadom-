@@ -97,7 +97,7 @@ private struct EnterCode: View {
             do { try await model.submit(invite, code: code, birthday: birthday) } catch let error as GateError where error.code == "birthday_required" {
                 withAnimation(.smooth) { asksBirthday = true } // код подошёл, приглашение ещё не израсходовано
             } catch {
-                self.error = error.localizedDescription
+                self.error = error.userText
                 if !asksBirthday { code = "" }
             }
             isBusy = false
@@ -135,18 +135,33 @@ private struct Waiting: View {
     @Environment(AppModel.self) private var model
     var body: some View {
         if let request = model.request {
-            Text("\(request.displayName), вас сейчас впустят").font(.largeTitle.bold())
-            Text("Назовите эти цифры тому, кто вас пригласил. У него на экране должны быть такие же.").font(.title3)
-            Text(request.pairingCode)
-                .font(.system(size: 60, weight: .bold, design: .rounded).monospacedDigit())
-                .minimumScaleFactor(0.6).lineLimit(1)
-                .frame(maxWidth: .infinity).padding(.vertical, 28).card()
-                .accessibilityLabel(request.pairingCode.map(String.init).joined(separator: " "))
-            HStack(spacing: 12) {
-                ProgressView()
-                Text("Ждём решения. Приложение можно закрыть и вернуться позже.").foregroundStyle(.secondary)
+            if request.isApproved == true { signingIn(request) } else { pending(request) }
+            if let trouble = model.joinTrouble {
+                Label(trouble + " Пробуем снова сами.", systemImage: "wifi.exclamationmark").foregroundStyle(Color.callEnd)
             }
             Button("Отменить заявку") { model.cancelRequest() }.buttonStyle(BigButton(quiet: true))
+        }
+    }
+
+    @ViewBuilder private func signingIn(_ request: JoinRequest) -> some View {
+        Text("\(request.displayName), входим").font(.largeTitle.bold())
+        HStack(spacing: 12) {
+            ProgressView()
+            Text("Обычно это занимает несколько секунд.").font(.title3)
+        }
+    }
+
+    @ViewBuilder private func pending(_ request: JoinRequest) -> some View {
+        Text("\(request.displayName), вас сейчас впустят").font(.largeTitle.bold())
+        Text("Назовите эти цифры тому, кто вас пригласил. У него на экране должны быть такие же.").font(.title3)
+        Text(request.pairingCode)
+            .font(.system(size: 60, weight: .bold, design: .rounded).monospacedDigit())
+            .minimumScaleFactor(0.6).lineLimit(1)
+            .frame(maxWidth: .infinity).padding(.vertical, 28).card()
+            .accessibilityLabel(request.pairingCode.map(String.init).joined(separator: " "))
+        HStack(spacing: 12) {
+            ProgressView()
+            Text("Ждём решения. Приложение можно закрыть и вернуться позже.").foregroundStyle(.secondary)
         }
     }
 }
@@ -164,13 +179,23 @@ private struct Recovery: View {
             .textInputAutocapitalization(.never).autocorrectionDisabled()
             .font(.title3.monospaced()).padding(18).card()
         if let error { Label(error, systemImage: "exclamationmark.circle").foregroundStyle(Color.callEnd) }
-        Button(isBusy ? "Проверяем…" : "Подтвердить") {
-            isBusy = true
-            Task {
-                do { try await model.restoreKeys(key) } catch { self.error = "Ключ не подошёл. Проверьте каждый знак." }
-                isBusy = false
+        Button(isBusy ? "Проверяем…" : "Подтвердить") { submit() }
+            .buttonStyle(BigButton()).disabled(key.isEmpty || isBusy)
+            .onChange(of: model.recoveryKey, initial: true) { _, saved in
+                // Ключ пришёл из Связки ключей iCloud: вводить его не нужно.
+                if key.isEmpty, let saved { key = saved; submit() }
             }
+    }
+
+    private func submit() {
+        guard !isBusy else { return }
+        isBusy = true
+        error = nil
+        Task {
+            do { try await model.restoreKeys(key) } catch {
+                self.error = error.isConnectionProblem ? error.userText : "Ключ не подошёл. Проверьте каждый знак."
+            }
+            isBusy = false
         }
-        .buttonStyle(BigButton()).disabled(key.isEmpty || isBusy)
     }
 }

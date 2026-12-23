@@ -80,12 +80,18 @@ struct NotificationCheckScreen: View {
                                 let (_, gate) = try await model.connect()
                                 try await gate.sendTestPush()
                                 testResult = "Отправлено. Уведомление должно появиться в течение нескольких секунд. Заблокируйте телефон и повторите, чтобы проверить звук."
-                            } catch { testResult = error.localizedDescription }
+                            } catch { testResult = error.userText }
                             isBusy = false
                         }
                     }
                     .disabled(isBusy)
                     if let testResult { Text(testResult).font(.subheadline) }
+                }
+            }
+            if let last = ErrorLog.last {
+                Section("Последняя ошибка") {
+                    Text(last.date.formatted(date: .abbreviated, time: .standard)).font(.subheadline)
+                    Text(last.text).font(.footnote.monospaced()).textSelection(.enabled)
                 }
             }
             Section { Button("Открыть настройки iPhone") { if let url = URL(string: UIApplication.openNotificationSettingsURLString) { UIApplication.shared.open(url) } } }
@@ -108,7 +114,7 @@ struct NotificationCheckScreen: View {
             let push = try await gate.isHealthy()
             list.append(.init(id: "Связь с сервером", isOK: true, detail: "Есть"))
             list.append(.init(id: "Отправка через Apple", isOK: push, detail: push ? "Настроена" : "На сервере ещё нет ключа APNs"))
-        } catch { list.append(.init(id: "Связь с сервером", isOK: false, detail: error.localizedDescription)) }
+        } catch { list.append(.init(id: "Связь с сервером", isOK: false, detail: error.userText)) }
         if AppInfo.supportsPush {
             list.append(.init(id: "Адрес для сообщений", isOK: model.hasAlertToken, detail: model.hasAlertToken ? "Получен от Apple" : "Apple ещё не выдала адрес. Проверьте интернет."))
             list.append(.init(id: "Адрес для звонков", isOK: model.calls.hasVoIPToken, detail: model.calls.hasVoIPToken ? "Получен от Apple" : "Apple ещё не выдала адрес. Проверьте интернет."))
@@ -167,7 +173,7 @@ struct DevicesScreen: View {
         do {
             let (_, gate) = try await model.connect()
             if let member { devices = try await gate.devices(of: member.userId) } else { devices = try await gate.devices() }
-        } catch { model.alert = error.localizedDescription }
+        } catch { model.alert = error.userText }
     }
 
     private func act(thenClose: Bool = false, _ work: @escaping (GateClient) async throws -> Void) {
@@ -175,7 +181,7 @@ struct DevicesScreen: View {
             do {
                 let (_, gate) = try await model.connect()
                 try await work(gate)
-            } catch { model.alert = error.localizedDescription }
+            } catch { model.alert = error.userText }
             await model.refresh()
             if thenClose { dismiss() } else { await load() }
         }
@@ -200,11 +206,12 @@ struct RecoveryKeyScreen: View {
                     Button(isBusy ? "Создаём…" : "Создать ключ") {
                         isBusy = true
                         Task {
-                            do { try await model.makeRecoveryKey() } catch { model.alert = error.localizedDescription }
+                            do { try await model.makeRecoveryKey() } catch { model.alert = error.userText }
                             isBusy = false
                         }
                     }
                     .buttonStyle(BigButton()).disabled(isBusy)
+                    if isBusy { Text("При слабой связи это занимает до пары минут. Экран можно закрыть.").foregroundStyle(.secondary) }
                 }
             }
             .padding(24)

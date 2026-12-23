@@ -137,7 +137,7 @@ final class CallCenter: NSObject {
                 provider.reportOutgoingCall(with: uuid, startedConnectingAt: nil)
                 monitor(call)
             } catch {
-                notice = error.localizedDescription
+                notice = error.userText
                 if let call = current, call.uuid == uuid { feed(.localFailure, call) } else {
                     provider.reportCall(with: uuid, endedAt: nil, reason: .failed)
                 }
@@ -189,7 +189,7 @@ final class CallCenter: NSObject {
                 call.servers = Task { try await gate.iceServers() }
                 monitor(call)
             } catch {
-                notice = error.localizedDescription
+                notice = error.userText
                 feed(.localFailure, call)
             }
         }
@@ -343,7 +343,7 @@ final class CallCenter: NSObject {
         } catch {
             guard !call.machine.isEnded else { return }
             if case .restartICE = effect { return } // сети ещё нет, попробуем снова по таймеру
-            notice = error.localizedDescription
+            notice = error.userText
             feed(.localFailure, call)
         }
     }

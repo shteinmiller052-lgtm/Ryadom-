@@ -16,13 +16,14 @@ public struct StoredSession: Codable, Sendable {
 }
 
 public enum MatrixError: LocalizedError, Sendable {
-    case notEncrypted, untrustedIdentity(String), noDevices, notReady
+    case notEncrypted, untrustedIdentity(String), noDevices, notReady, needsRecoveryKey
     public var errorDescription: String? {
         switch self {
         case .notEncrypted: "Этот чат не зашифрован, поэтому отправка запрещена."
         case let .untrustedIdentity(name): "Ключ безопасности изменился: \(name). Сверьте его голосом, прежде чем продолжать."
         case .noDevices: "У собеседника нет устройства, на которое можно позвонить."
         case .notReady: "Подключение ещё не готово. Попробуйте через несколько секунд."
+        case .needsRecoveryKey: "На этом телефоне ещё нет ваших ключей. Сначала введите ключ восстановления со старого телефона."
         }
     }
 }
@@ -91,6 +92,8 @@ public final class MatrixSession: @unchecked Sendable {
     private var generation = 0
     private let queue = DispatchQueue(label: "ryadom.rooms")
     private let pins: PinStore
+    /// Подпись телефона и резервная копия ключей настраиваются по сети и при плохой связи занимают минуты.
+    private let encryptionReady: Task<Void, Never>
 
     public var onChats: (@Sendable ([ChatSummary]) -> Void)?
     public var onLink: (@Sendable (LinkState) -> Void)?
@@ -102,6 +105,8 @@ public final class MatrixSession: @unchecked Sendable {
         pins = PinStore(file: folder.appendingPathComponent("pins.json"))
         userID = try client.userId()
         deviceID = try client.deviceId()
+        let encryption = client.encryption()
+        encryptionReady = Task { await encryption.waitForE2eeInitializationTasks() }
     }
 
     // MARK: Вход
@@ -116,7 +121,7 @@ public final class MatrixSession: @unchecked Sendable {
             .sqliteStore(config: SqliteStoreBuilder(dataPath: data.path, cachePath: cache.path)
                 .highEntropyPassphrase(passphrase: storeKey, base64Variant: .padded))
             .crossProcessLockConfig(crossProcessLockConfig: .multiProcess(holderName: process.rawValue))
-            .requestConfig(config: .init(retryLimit: 3, timeout: 30000, maxConcurrentRequests: nil, maxRetryTime: nil))
+            .requestConfig(config: .init(retryLimit: 6, timeout: 30000, maxConcurrentRequests: nil, maxRetryTime: nil))
             .dmRoomDefinition(dmRoomDefinition: .twoMembers)
             // Ключи получают только устройства, подписанные владельцем. Подставленное
             // сервером устройство не сможет ни прочитать сообщение, ни подделать его.
@@ -131,21 +136,27 @@ public final class MatrixSession: @unchecked Sendable {
         return builder.setSessionDelegate(sessionDelegate: delegate)
     }
 
-    /// Первый вход с одноразовым паролем от сервера приглашений.
+    /// Первый вход с одноразовым паролем от сервера приглашений. Возвращается сразу после входа:
+    /// шифрование достраивается в фоне, а если связь оборвалась, то при следующем запуске.
     public static func login(_ credentials: Credentials, deviceName: String, root: URL, storeKey: Data,
                              load: @escaping @Sendable () throws -> StoredSession,
                              save: @escaping @Sendable (StoredSession) -> Void) async throws -> (MatrixSession, StoredSession) {
         guard let server = URL(string: credentials.homeserver) else { throw URLError(.badURL) }
-        let storeID = UUID().uuidString
-        let client = try await builder(server: server, directory: root.appendingPathComponent(storeID), storeKey: storeKey, process: .app,
+        let storeID = UUID().uuidString, folder = root.appendingPathComponent(storeID)
+        let client: Client
+        do {
+            client = try await builder(server: server, directory: folder, storeKey: storeKey, process: .app,
                                        delegate: SessionDelegate(load: load, save: save)).build()
-        try await client.login(username: credentials.userId, password: credentials.password, initialDeviceName: deviceName, deviceId: nil)
+            try await client.login(username: credentials.userId, password: credentials.password, initialDeviceName: deviceName, deviceId: nil)
+        } catch {
+            try? FileManager.default.removeItem(at: folder) // следующая попытка начнёт с новой базы
+            throw error
+        }
         let s = try client.session()
         let stored = StoredSession(accessToken: s.accessToken, refreshToken: s.refreshToken, userID: s.userId, deviceID: s.deviceId,
                                    server: server, storeKey: storeKey, storeID: storeID)
         save(stored)
-        await client.encryption().waitForE2eeInitializationTasks()
-        return (try MatrixSession(client: client, folder: root.appendingPathComponent(storeID)), stored)
+        return (try MatrixSession(client: client, folder: folder), stored)
     }
 
     public static func restore(_ stored: StoredSession, root: URL, process: Process, roomID: String? = nil,
@@ -167,18 +178,35 @@ public final class MatrixSession: @unchecked Sendable {
 
     /// Подписан ли этот телефон ключом владельца. Пока нет, семья его сообщениям не доверяет.
     public func isDeviceTrusted() async -> Bool {
-        await client.encryption().waitForE2eeInitializationTasks()
+        await encryptionReady.value
         return client.encryption().verificationState() == .verified
     }
 
     private final class Progress: EnableRecoveryProgressListener { func onUpdate(status _: EnableRecoveryProgress) {} }
 
     /// Создаёт ключ восстановления. Он нужен, чтобы новый телефон прочитал старую переписку.
-    public func createRecoveryKey() async throws -> String {
-        try await client.encryption().enableRecovery(waitForBackupsToUpload: false, key: nil, progressListener: Progress())
+    /// Прерванную попытку можно повторять: недоделанное на сервере заменяется.
+    /// - Parameter replacing: заменить ключ, если на сервере он уже есть, а на телефоне не сохранился.
+    /// - Returns: `nil`, если ключ уже есть, а заменять его не просили.
+    public func createRecoveryKey(replacing: Bool) async throws -> String? {
+        await encryptionReady.value
+        let encryption = client.encryption()
+        switch encryption.recoveryState() {
+        case .enabled: return replacing ? try await encryption.resetRecoveryKey() : nil
+        case .incomplete: throw MatrixError.needsRecoveryKey
+        case .disabled, .unknown: break
+        }
+        do {
+            return try await encryption.enableRecovery(waitForBackupsToUpload: false, key: nil, progressListener: Progress())
+        } catch RecoveryError.BackupExistsOnServer where encryption.recoveryState() == .disabled {
+            // Копия создана, но ответ сервера потерялся. Ключа от неё нет ни у кого, поэтому создаём заново.
+            try await encryption.disableRecovery()
+            return try await encryption.enableRecovery(waitForBackupsToUpload: false, key: nil, progressListener: Progress())
+        }
     }
 
     public func recover(key: String) async throws {
+        await encryptionReady.value
         try await client.encryption().recover(recoveryKey: key.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
@@ -218,6 +246,7 @@ public final class MatrixSession: @unchecked Sendable {
 
     public func start() async throws {
         if let sync { await sync.start(); return }
+        handles = [] // прошлая попытка могла оборваться на середине
         // Подписка на сигналы раньше синхронизации, иначе можно потерять предложение звонка.
         handles.append(client.subscribeToCustomToDeviceMessages(eventTypes: [CallSignal.eventType], listener: SignalObserver { [weak self] message in
             self?.receive(message)

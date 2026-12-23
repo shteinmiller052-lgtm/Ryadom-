@@ -36,6 +36,8 @@ struct JoinRequest: Codable {
     let displayName: String
     let familyName: String
     let key: Data
+    /// Администратор уже согласился, осталось войти.
+    var isApproved: Bool?
 
     var deviceKey: DeviceKey? { try? DeviceKey(rawRepresentation: key) }
     var pairingCode: String { deviceKey.map { PairingCode.make(claimID: claimID, publicKey: $0.publicKey) } ?? "" }
@@ -53,6 +55,9 @@ final class AppModel {
     private(set) var link = LinkState.connecting
     private(set) var pendingClaims: [PendingClaim] = []
     private(set) var isLocked = false
+    private(set) var recoveryKey: String?
+    /// Что мешает войти прямо сейчас. Вход при этом повторяется сам.
+    private(set) var joinTrouble: String?
     var invite: InviteLink?
     var alert: String?
     var tab = Tab.chats
@@ -64,6 +69,7 @@ final class AppModel {
     @ObservationIgnored private var matrix: MatrixSession?
     @ObservationIgnored private var connecting: Task<(MatrixSession, GateClient), Error>?
     @ObservationIgnored private var polling: Task<Void, Never>?
+    @ObservationIgnored private var creatingKey: Task<Void, Error>?
     @ObservationIgnored private var alertToken: String?
     @ObservationIgnored private var backgroundedAt: Date?
 
@@ -86,6 +92,10 @@ final class AppModel {
 
     func launch() async {
         guard stage == .launching else { return }
+        // Keychain переживает удаление приложения, а база с ключами нет: такой вход уже не восстановить.
+        if let old = try? SharedStore.loadSession(), !FileManager.default.fileExists(atPath: SharedStore.root.appendingPathComponent(old.storeID).path) {
+            for key in ["session", "join", "recovery-needed"] { Keychain.delete(key) }
+        }
         if (try? SharedStore.loadSession()) != nil {
             isLocked = lockEnabled
             // Интерфейс открывается сразу, сеть догоняет.
@@ -140,6 +150,7 @@ final class AppModel {
 
     private func attach(_ session: MatrixSession) {
         matrix = session
+        recoveryKey = Keychain.read(String.self, "recovery-" + session.userID, synced: true) ?? Keychain.read(String.self, "recovery-" + session.userID)
         session.onChats = { chats in Task { @MainActor [weak self] in self?.show(chats) } }
         session.onLink = { link in Task { @MainActor [weak self] in self?.link = link } }
         session.onSignal = { signal, sender in Task { @MainActor [weak self] in self?.calls.receive(signal, from: sender) } }
@@ -157,7 +168,7 @@ final class AppModel {
         let key = DeviceKey()
         let result = try await GateClient(server: link.server).claim(link, code: code, key: key, deviceModel: AppInfo.deviceModel, birthday: birthday)
         let request = JoinRequest(server: link.server, claimID: result.claimId, displayName: result.displayName,
-                                  familyName: result.familyName, key: key.rawRepresentation)
+                                  familyName: result.familyName, key: key.rawRepresentation, isApproved: result.status == "approved")
         Keychain.write(request, "join")
         self.request = request
         invite = nil
@@ -167,16 +178,21 @@ final class AppModel {
 
     private func pollClaim() {
         polling?.cancel()
+        joinTrouble = nil
         polling = Task {
             guard let request, let key = request.deviceKey else { stage = .welcome; return }
             let open = GateClient(server: request.server)
+            var pause = 3.0
             while !Task.isCancelled {
                 do {
                     switch try await open.claimStatus(request.claimID, key: key) {
                     case "approved":
+                        self.request?.isApproved = true
                         try await signIn(request, key: key)
                         return
-                    case "pending": break
+                    case "pending":
+                        joinTrouble = nil
+                        pause = 3
                     default:
                         cancelRequest()
                         stage = .rejected
@@ -186,8 +202,12 @@ final class AppModel {
                     cancelRequest()
                     stage = .rejected
                     return
-                } catch let error as GateError { alert = error.message } catch {} // нет сети: просто ждём
-                try? await Task.sleep(for: .seconds(4))
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    joinTrouble = error.userText
+                    pause = min(pause * 1.6, 30) // частые повторы упёрлись бы в ограничение входов на сервере
+                }
+                try? await Task.sleep(for: .seconds(pause))
             }
         }
     }
@@ -196,52 +216,71 @@ final class AppModel {
         polling?.cancel()
         Keychain.delete("join")
         request = nil
+        joinTrouble = nil
         stage = .welcome
     }
 
+    /// Как только вход сохранён, приложение открывается. Всё, что после этого требует сети,
+    /// доделывает `refresh()`, поэтому обрыв связи или перезапуск ничего не теряют.
     private func signIn(_ request: JoinRequest, key: DeviceKey) async throws {
         let credentials = try await GateClient(server: request.server).redeem(request.claimID, key: key)
+        if credentials.newDevice { Keychain.write(true, "recovery-needed") } else { Keychain.delete("recovery-needed") }
         let storeKey = Data((0 ..< 32).map { _ in UInt8.random(in: 0 ... 255) }) // SystemRandomNumberGenerator криптостойкий
-        let (session, _) = try await MatrixSession.login(credentials, deviceName: UIDevice.current.model, root: SharedStore.root, storeKey: storeKey,
-                                                         load: { try SharedStore.loadSession() }, save: { SharedStore.saveSession($0) })
-        attach(session)
-        let gate = Self.gate(request.server)
-        try await gate.completeClaim(request.claimID)
-        Keychain.delete("join")
-        self.request = nil
-        if credentials.newDevice {
-            Keychain.write(true, "recovery-needed")
-            if let saved = Keychain.read(String.self, "recovery-" + session.userID, synced: true) { try? await restoreKeys(saved) }
+        let (session, stored) = try await MatrixSession.login(credentials, deviceName: UIDevice.current.model, root: SharedStore.root, storeKey: storeKey,
+                                                              load: { try SharedStore.loadSession() }, save: { SharedStore.saveSession($0) })
+        guard !Task.isCancelled else { // заявку отменили, пока шёл вход
+            Keychain.delete("session")
+            Keychain.delete("recovery-needed")
+            try? await session.logout()
+            try? FileManager.default.removeItem(at: SharedStore.root.appendingPathComponent(stored.storeID))
+            return
         }
-        stage = Keychain.read(Bool.self, "recovery-needed") == true ? .needsRecovery : .main
+        attach(session)
+        joinTrouble = nil
+        stage = credentials.newDevice ? .needsRecovery : .main
         calls.startVoIPPush()
         await refresh()
-        if !credentials.newDevice, let key = try? await session.createRecoveryKey() { saveRecoveryKey(key) }
         await askForNotifications()
     }
 
-    // MARK: Ключ восстановления
+    /// Сообщает серверу, что телефон вошёл: тот заменяет одноразовый пароль.
+    private func finishJoin(_ gate: GateClient) async {
+        guard let saved = Keychain.read(JoinRequest.self, "join") else { return }
+        do { try await gate.completeClaim(saved.claimID) } catch let error as GateError where error.code == "state" {
+            // уже завершено, потерялся только ответ
+        } catch { return ErrorLog.note(error) }
+        Keychain.delete("join")
+        request = nil
+    }
 
-    var recoveryKey: String? { matrix.flatMap { Keychain.read(String.self, "recovery-" + $0.userID, synced: true) ?? Keychain.read(String.self, "recovery-" + $0.userID) } }
+    // MARK: Ключ восстановления
 
     private func saveRecoveryKey(_ key: String) {
         guard let user = matrix?.userID else { return }
         Keychain.write(key, "recovery-" + user)
         Keychain.write(key, "recovery-" + user, synced: true) // Связка ключей iCloud: новый iPhone откроет переписку сам
+        recoveryKey = key
     }
 
     func restoreKeys(_ key: String) async throws {
-        guard let matrix else { throw MatrixError.notReady }
-        try await matrix.start()
+        let (matrix, _) = try await connect()
         try await matrix.recover(key: key)
         saveRecoveryKey(key)
         Keychain.delete("recovery-needed")
         if stage == .needsRecovery { stage = .main }
     }
 
-    func makeRecoveryKey() async throws {
-        let (matrix, _) = try await connect()
-        saveRecoveryKey(try await matrix.createRecoveryKey())
+    /// Сам по себе ключ создаётся один раз после входа. Кнопка в настройках ещё и заменяет потерянный.
+    func makeRecoveryKey(replacing: Bool = true) async throws {
+        if let creatingKey { try? await creatingKey.value } // две попытки сразу оставили бы на сервере чужой ключ
+        guard recoveryKey == nil else { return }
+        let task = Task {
+            let (matrix, _) = try await connect()
+            if let key = try await matrix.createRecoveryKey(replacing: replacing) { saveRecoveryKey(key) }
+        }
+        creatingKey = task
+        defer { creatingKey = nil }
+        try await task.value
     }
 
     // MARK: Данные
@@ -259,9 +298,14 @@ final class AppModel {
             if self.me?.isAdmin == true { pendingClaims = try await gate.pendingClaims() }
             try? await calls.uploadVoIPToken()
             if let alertToken { try? await upload(alertToken) }
+            await finishJoin(gate)
+            if stage == .main, recoveryKey == nil, creatingKey == nil {
+                Task { do { try await makeRecoveryKey(replacing: false) } catch { ErrorLog.note(error) } }
+            }
         } catch let error as GateError where error.code == "unauthorized" || error.code == "forbidden" {
             wipe(revoked: true)
         } catch {
+            ErrorLog.note(error)
             link = .offline
         }
     }
@@ -270,7 +314,7 @@ final class AppModel {
         do {
             let (_, gate) = try await connect()
             try await gate.decide(claim.id, approve: approve)
-        } catch { alert = error.localizedDescription }
+        } catch { alert = error.userText }
         await refresh()
     }
 
@@ -280,7 +324,7 @@ final class AppModel {
             let room = try await matrix.directRoom(with: member.userId)
             tab = .chats
             chatPath = [room]
-        } catch { alert = error.localizedDescription }
+        } catch { alert = error.userText }
     }
 
     // MARK: Уведомления
@@ -351,6 +395,7 @@ final class AppModel {
         chats = []
         members = []
         me = nil
+        recoveryKey = nil
         chatPath = []
         calls.clearHistory()
         stage = revoked ? .revoked : .welcome

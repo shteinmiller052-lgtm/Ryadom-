@@ -124,7 +124,7 @@ struct InviteSheet: View {
                 do {
                     let (_, gate) = try await model.connect()
                     if let member { invite = try await gate.createDeviceInvite(userID: member.userId) } else { invite = try await gate.createInvite(name: name) }
-                } catch { self.error = error.localizedDescription }
+                } catch { self.error = error.userText }
                 isBusy = false
             }
         }
