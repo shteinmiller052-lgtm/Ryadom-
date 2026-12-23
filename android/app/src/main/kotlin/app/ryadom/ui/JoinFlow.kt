@@ -141,6 +141,14 @@ private fun EnterBirthday(isBusy: Boolean, error: String?, submit: (Birthday) ->
 @Composable
 private fun Waiting(model: AppModel) {
     val request = model.request ?: return
+    if (model.isEntering) {
+        Title("Вас впустили")
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            CircularProgressIndicator(Modifier.size(28.dp))
+            Text("Настраиваем шифрование. Обычно это занимает несколько секунд.")
+        }
+        return
+    }
     Title("${request.displayName}, вас сейчас впустят")
     Text("Назовите эти цифры тому, кто вас пригласил. У него на экране должны быть такие же.")
     Text(request.pairingCode, Modifier.fillMaxWidth().card().padding(vertical = 26.dp).semantics { contentDescription = request.pairingCode.toList().joinToString(" ") },

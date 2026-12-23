@@ -65,6 +65,9 @@ class AppModel(val app: RyadomApplication) {
         private set
     var request by mutableStateOf<JoinRequest?>(null)
         private set
+    /** Заявку одобрили, телефон выполняет вход. */
+    var isEntering by mutableStateOf(false)
+        private set
     var me by mutableStateOf<Me?>(null)
         private set
     var members by mutableStateOf(listOf<Member>())
@@ -120,6 +123,8 @@ class AppModel(val app: RyadomApplication) {
                 // Интерфейс открывается сразу, сеть догоняет.
                 stage = if (vault.has("recovery-needed")) Stage.NeedsRecovery else Stage.Main
                 ConnectionService.start(app)
+                // Приложение закрыли посреди входа: доделываем то, что не успели.
+                if (saved != null) runCatching { confirmSignIn(saved); firstRecoveryKey() }.onFailure { Log.w(TAG, "завершение входа", it) }
                 refresh()
             }
             saved != null -> { request = saved; stage = Stage.Waiting; pollClaim() }
@@ -202,6 +207,7 @@ class AppModel(val app: RyadomApplication) {
 
     private fun pollClaim() {
         polling?.cancel()
+        isEntering = false
         polling = scope.launch {
             val join = request
             val key = join?.deviceKey ?: run { cancelRequest(); return@launch }
@@ -224,6 +230,7 @@ class AppModel(val app: RyadomApplication) {
                     Log.w(TAG, "вход", e)
                     alert = "Войти не получилось: ${e.message}. Приложение попробует ещё раз."
                 }
+                isEntering = false
                 delay(4000)
             }
         }
@@ -231,26 +238,40 @@ class AppModel(val app: RyadomApplication) {
 
     fun cancelRequest() {
         polling?.cancel()
+        isEntering = false
         vault.delete("join")
         request = null
         stage = Stage.Welcome
     }
 
+    /** Можно повторять: если вход в Matrix уже выполнен, а ответ сервера потерялся, второй раз не входим. */
     private suspend fun signIn(join: JoinRequest, key: DeviceKey) {
-        val credentials = GateClient(join.server).redeem(join.claimId, key)
-        val storeKey = ByteArray(32).also(SecureRandom()::nextBytes)
-        val matrix = MatrixSession.login(credentials, Build.MODEL, vault.root, storeKey, vault)
-        val gate = attach(matrix).gate
-        gate.completeClaim(join.claimId)
-        vault.delete("join")
-        request = null
-        if (credentials.newDevice) vault.write("recovery-needed", Boolean.serializer(), true)
+        isEntering = true
+        if (services == null && !vault.has("session")) {
+            val credentials = GateClient(join.server).redeem(join.claimId, key)
+            if (credentials.newDevice) vault.write("recovery-needed", Boolean.serializer(), true) else vault.delete("recovery-needed")
+            val storeKey = ByteArray(32).also(SecureRandom()::nextBytes)
+            attach(MatrixSession.login(credentials, Build.MODEL, vault.root, storeKey, vault))
+        }
+        confirmSignIn(join)
         openRoom = null
         tab = Tab.Contacts
-        stage = if (credentials.newDevice) Stage.NeedsRecovery else Stage.Main
+        stage = if (vault.has("recovery-needed")) Stage.NeedsRecovery else Stage.Main
         ConnectionService.start(app)
         refresh()
-        if (!credentials.newDevice) runCatching { saveRecoveryKey(matrix.createRecoveryKey()) }.onFailure { Log.w(TAG, "ключ восстановления", it) }
+        firstRecoveryKey()
+    }
+
+    private suspend fun confirmSignIn(join: JoinRequest) {
+        val gate = services?.gate ?: connect().gate
+        try { gate.completeClaim(join.claimId) } catch (e: GateError) { if (e.code != "state") throw e } // уже подтверждено прошлой попыткой
+        vault.delete("join")
+        request = null
+    }
+
+    private suspend fun firstRecoveryKey() {
+        if (vault.has("recovery-needed") || vault.has("recovery")) return
+        try { saveRecoveryKey(connect().matrix.createRecoveryKey()) } catch (e: CancellationException) { throw e } catch (e: Exception) { Log.w(TAG, "ключ восстановления", e) }
     }
 
     // Ключ восстановления

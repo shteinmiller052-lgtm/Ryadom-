@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
@@ -119,6 +120,8 @@ class MatrixSession private constructor(internal val client: Client, folder: Fil
     @Volatile var onRevoked: (() -> Unit)? = null
 
     companion object {
+        private val background = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
         private fun builder(server: String, folder: File, storeKey: String, store: SessionStore): ClientBuilder {
             val data = File(folder, "data").apply { mkdirs() }
             val cache = File(folder, "cache").apply { mkdirs() }
@@ -154,7 +157,9 @@ class MatrixSession private constructor(internal val client: Client, folder: Fil
             client.login(credentials.userId, credentials.password, deviceName, null)
             val s = client.session()
             store.save(StoredSession(s.accessToken, s.refreshToken, s.userId, s.deviceId, credentials.homeserver, key, id))
-            client.encryption().waitForE2eeInitializationTasks()
+            // Ключи создаются в фоне. На плохой связи это может длиться долго, а человек не должен застрять на экране входа.
+            val setup = background.launch { client.encryption().waitForE2eeInitializationTasks() }
+            withTimeoutOrNull(20_000) { setup.join() }
             return MatrixSession(client, File(root, id))
         }
 

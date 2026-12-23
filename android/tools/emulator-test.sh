@@ -20,8 +20,9 @@ sed -i '/^disk.dataPartition.size/d' "$ANDROID_AVD_HOME/ryadom.avd/config.ini"; 
   -gpu swiftshader_indirect -dns-server "$host" > "$work/emulator.log" 2>&1 &
 trap '"$adb" emu kill || true' EXIT
 timeout 480 "$adb" wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 1; done' || { tail -30 "$work/emulator.log"; exit 1; }
-"$adb" shell "settings put system screen_off_timeout 1800000; settings put global window_animation_scale 0; settings put global transition_animation_scale 0; wm dismiss-keyguard"
-"$adb" shell "cmd locale set-device-locale ru-RU" || true
+"$adb" shell "settings put system screen_off_timeout 1800000; settings put global window_animation_scale 0; settings put global hide_error_dialogs 1; settings put global transition_animation_scale 0; wm dismiss-keyguard"
+# Первые минуты система занята собой и не успевает рисовать.
+timeout 240 "$adb" shell 'while [ "$(cut -d. -f1 /proc/loadavg)" -gt 5 ]; do sleep 5; done' || true
 
 "$adb" install -r app/build/outputs/apk/debug/app-debug.apk
 "$adb" install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk

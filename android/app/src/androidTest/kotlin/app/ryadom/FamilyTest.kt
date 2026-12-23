@@ -51,15 +51,15 @@ class FamilyTest {
         shell("screencap -p /data/local/tmp/ryadom-${arguments.getString("prefix")}${"%02d".format(++shots)}-$name.png")
     }
 
-    private fun find(what: BySelector, name: String, seconds: Int = 30): UiObject2 =
+    private fun find(what: BySelector, name: String, seconds: Int = 90): UiObject2 =
         device.wait(Until.findObject(what), seconds * 1000L) ?: run { shot("fail"); throw AssertionError("Нет на экране: $name") }
 
-    private fun text(text: String, seconds: Int = 30) = find(By.textContains(text), text, seconds)
-    private fun tap(text: String, seconds: Int = 30) = find(By.text(text), text, seconds).click()
-    private fun label(text: String, seconds: Int = 30) = find(By.desc(text), text, seconds)
+    private fun text(text: String, seconds: Int = 90) = find(By.textContains(text), text, seconds)
+    private fun tap(text: String, seconds: Int = 90) = find(By.text(text), text, seconds).click()
+    private fun label(text: String, seconds: Int = 90) = find(By.desc(text), text, seconds)
     private fun field() = find(By.clazz("android.widget.EditText"), "поле ввода")
 
-    private fun waitFor(name: String, seconds: Int = 40, ready: suspend () -> Boolean) = runBlocking {
+    private fun waitFor(name: String, seconds: Int = 120, ready: suspend () -> Boolean) = runBlocking {
         val end = System.currentTimeMillis() + seconds * 1000
         while (!ready()) {
             if (System.currentTimeMillis() > end) { shot("fail"); throw AssertionError("Не дождались: $name") }
