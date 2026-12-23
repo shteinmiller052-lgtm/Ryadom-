@@ -4,6 +4,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import org.matrix.rustcomponents.sdk.EditedContent
 import org.matrix.rustcomponents.sdk.EmbeddedEventDetails
 import org.matrix.rustcomponents.sdk.EventOrTransactionId
@@ -162,15 +163,19 @@ class ChatTimeline internal constructor(private val room: Room, private val time
     private suspend fun requireEncryption() {
         if (room.encryptionState() != EncryptionState.ENCRYPTED) throw MatrixError.NotEncrypted()
         // Сообщение, отправленное раньше ключей, собеседник не прочитал бы уже никогда.
-        if (room.activeHumanMemberIdsNoSync().any { session.hasNoKeys(it) }) throw MatrixError.PeerNotReady()
+        if (members().any { session.hasNoKeys(it) }) throw MatrixError.PeerNotReady()
         changedIdentities().firstOrNull()?.let {
             throw MatrixError.UntrustedIdentity(runCatching { room.memberDisplayName(it) }.getOrNull() ?: "собеседник")
         }
     }
 
+    /** В только что созданном чате состава на телефоне ещё нет, и без запроса проверка ключей никого бы не проверила. */
+    private suspend fun members(): List<String> = runCatching { withTimeoutOrNull(10_000) { room.activeHumanMemberIds() } }.getOrNull()
+        ?: runCatching { room.activeHumanMemberIdsNoSync() }.getOrDefault(emptyList())
+
     /** Участники, чей ключ безопасности стал другим. Без сети сверка идёт по сохранённым данным. */
     suspend fun changedIdentities(): List<String> =
-        runCatching { room.activeHumanMemberIdsNoSync() }.getOrDefault(emptyList()).filter { runCatching { session.hasChangedIdentity(it) }.getOrDefault(false) }
+        members().filter { runCatching { session.hasChangedIdentity(it) }.getOrDefault(false) }
 
     suspend fun send(text: String, replyTo: String? = null) {
         requireEncryption()
