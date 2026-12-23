@@ -36,7 +36,7 @@ struct ChatsScreen: View {
             .overlay(alignment: .bottomTrailing) {
                 if !model.contacts.isEmpty, search.isEmpty { newChat }
             }
-            .navigationTitle("Чаты")
+            .navigationTitle("Чаты").toolbarTitleDisplayMode(.inlineLarge)
             .toolbar {
                 if model.link == .offline {
                     ToolbarItem(placement: .topBarTrailing) { Label("Нет сети", systemImage: "wifi.slash").labelStyle(.titleAndIcon).font(.footnote).foregroundStyle(Color.dim) }
@@ -447,7 +447,7 @@ struct Bubble<Menu: View>: View {
             if case let .failed(reason) = message.status { Text(reason).font(.footnote).foregroundStyle(Color.danger) }
         }
         .frame(maxWidth: 520, alignment: message.isOwn ? .trailing : .leading)
-        .padding(message.isOwn ? .leading : .trailing, 48)
+        .padding(message.isOwn ? .leading : .trailing, 36)
         .frame(maxWidth: .infinity, alignment: message.isOwn ? .trailing : .leading)
         .transition(still ? .opacity : .opacity.combined(with: .offset(y: 14)))
     }

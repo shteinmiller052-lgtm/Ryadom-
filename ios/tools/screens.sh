@@ -30,16 +30,9 @@ shoot() { # устройство, имя файла, тема, экран
 
 limit 120 xcrun simctl install "$phone" $app; say "установлено: $?"
 xcrun simctl status_bar "$phone" override --time 9:41 || true
-shoot "$phone" light-chats light chats 20
-for s in chat contacts claim profile profile2 safety me crop appearance invite notifications calls settings call welcome code; do shoot "$phone" light-$s light $s; done
-for s in chats chat contacts profile appearance calls settings welcome; do shoot "$phone" dark-$s dark $s; done
-say "iPhone снят"
-xcrun simctl shutdown "$phone"
+shoot "$phone" light-chats light chats 30 # первый запуск самый медленный
+for s in chat contacts claim safety me crop appearance invite settings call; do shoot "$phone" light-$s light $s 9; done
+for s in chats call; do shoot "$phone" dark-$s dark $s 9; done
 cp ~/Library/Logs/DiagnosticReports/Ryadom* $out/ 2>/dev/null
 
-pad=$(pick iPad)
-limit 240 xcrun simctl bootstatus "$pad" -b > /dev/null 2>&1; say "iPad готов: $?"
-limit 120 xcrun simctl install "$pad" $app
-shoot "$pad" ipad-chat light chat 20
-shoot "$pad" ipad-chats dark chats
 say "готово"; ls $out | head -60

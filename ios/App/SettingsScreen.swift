@@ -44,7 +44,7 @@ struct SettingsScreen: View {
                     .font(.footnote).foregroundStyle(Color.dim).padding(16)
             }
             .background(Backdrop())
-            .navigationTitle("Настройки")
+            .navigationTitle("Настройки").toolbarTitleDisplayMode(.inlineLarge)
             .confirmationDialog("Выйти?", isPresented: $isLeaving, titleVisibility: .visible) {
                 Button("Выйти и удалить переписку с телефона", role: .destructive) { Task { await model.signOut() } }
             } message: { Text("Чтобы вернуться, понадобятся новое приглашение и ключ восстановления.") }

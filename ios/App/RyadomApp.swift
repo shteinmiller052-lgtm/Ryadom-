@@ -98,7 +98,9 @@ final class CallWindow {
         let new = UIWindow(windowScene: scene)
         new.windowLevel = .normal + 1
         new.overrideUserInterfaceStyle = .dark
-        new.rootViewController = UIHostingController(rootView: CallScreen(call: call).environment(model).environment(\.locale, Locale(identifier: "ru_RU")))
+        let screen = UIHostingController(rootView: CallScreen(call: call).environment(model).environment(\.locale, .russian))
+        screen.view.backgroundColor = UIColor(Color.hex(0x17212B)) // без чёрной вспышки до первого кадра
+        new.rootViewController = screen
         new.alpha = 0
         new.makeKeyAndVisible()
         UIView.animate(withDuration: fade) { new.alpha = 1 }

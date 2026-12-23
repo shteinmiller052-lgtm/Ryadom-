@@ -49,7 +49,7 @@ struct ContactsScreen: View {
                     } description: { Text(isAdmin ? "Пригласите первого человека." : "Администратор скоро пригласит остальных.") }
                 } else if !search.isEmpty, people.isEmpty { ContentUnavailableView.search(text: search) }
             }
-            .navigationTitle("Контакты")
+            .navigationTitle("Контакты").toolbarTitleDisplayMode(.inlineLarge)
             .toolbar {
                 if isAdmin {
                     ToolbarItem(placement: .topBarTrailing) { Button { isInviting = true } label: { Label("Пригласить человека", systemImage: "plus") } }

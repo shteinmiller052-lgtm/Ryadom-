@@ -33,7 +33,7 @@ struct CallsScreen: View {
                     } description: { Text("Позвонить можно из вкладки «Контакты» или из чата.") }
                 }
             }
-            .navigationTitle("Звонки")
+            .navigationTitle("Звонки").toolbarTitleDisplayMode(.inlineLarge)
         }
     }
 
