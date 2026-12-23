@@ -11,8 +11,8 @@ import android.os.ParcelFileDescriptor
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
-import androidx.test.uiautomator.StaleObjectException
 import androidx.test.uiautomator.BySelector
+import androidx.test.uiautomator.StaleObjectException
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.UiObject2
 import androidx.test.uiautomator.Until
@@ -68,6 +68,7 @@ class FamilyTest {
         val end = System.currentTimeMillis() + seconds * 1000
         while (System.currentTimeMillis() < end) {
             device.wait(Until.findObject(what), 5000)?.let { return it }
+            device.findObject(By.res("android:id/aerr_wait"))?.click() // эмулятор иногда подвисает сам, без участия приложения
             instrumentation.uiAutomation.clearCache() // система иногда отдаёт прежний экран, хотя на телефоне уже новый
         }
         shot("fail")
@@ -75,7 +76,11 @@ class FamilyTest {
     }
 
     private fun text(text: String, seconds: Int = 90) = find(By.textContains(text), text, seconds)
-    private fun tap(text: String, seconds: Int = 90) = find(By.text(text), text, seconds).click()
+    /** Экран мог смениться между поиском и нажатием, тогда кнопку ищем заново. */
+    private fun tap(text: String, seconds: Int = 90) {
+        repeat(3) { try { return find(By.text(text), text, seconds).click() } catch (_: StaleObjectException) { Thread.sleep(500) } }
+        find(By.text(text), text, seconds).click()
+    }
     private fun label(text: String, seconds: Int = 90) = find(By.desc(text), text, seconds)
     private fun field() = find(By.clazz("android.widget.EditText"), "поле ввода")
 

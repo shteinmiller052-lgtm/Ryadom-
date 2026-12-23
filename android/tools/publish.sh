@@ -13,7 +13,8 @@ folder, name, build, *notes = sys.argv[1:]
 data = open(f"{folder}/{name}", "rb").read()
 json.dump({"build": int(build), "notes": notes, "apk": name, "sha256": hashlib.sha256(data).hexdigest(), "size": len(data)}, open(f"{folder}/android.json", "w"), ensure_ascii=False)
 PY
-id=$(gh api "repos/$repo/releases/tags/$tag" --jq .id 2> /dev/null || gh api "repos/$repo/releases" -f tag_name=$tag -f name="Рядом для Android" --jq .id)
+id=$(gh api "repos/$repo/releases?per_page=100" --jq ".[]|select(.tag_name==\"$tag\").id")
+[[ -n $id ]] || id=$(gh api "repos/$repo/releases" -f tag_name=$tag -f name="Рядом для Android" --jq .id)
 upload() { # сначала файл, потом описание: телефон не должен узнать о версии раньше, чем её можно скачать
   old=$(gh api "repos/$repo/releases/$id/assets?per_page=100" --jq ".[]|select(.name==\"$1\").id"); [[ -z $old ]] || gh api -X DELETE "repos/$repo/releases/assets/$old"
   gh api -X POST "https://uploads.github.com/repos/$repo/releases/$id/assets?name=$1" -H "Content-Type: $2" --input "$work/$1" --jq .browser_download_url
