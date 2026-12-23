@@ -39,6 +39,8 @@ public struct Member: Codable, Identifiable, Hashable, Sendable {
 
 public struct Me: Codable, Sendable {
     public let userId, displayName, role, deviceId, familyName: String
+    /// Сервер умеет менять имя. У прежних версий сервера этого поля нет.
+    public let canRename: Bool?
     public var isAdmin: Bool { role == "admin" }
 }
 
@@ -57,6 +59,9 @@ public struct PendingClaim: Codable, Identifiable, Sendable {
     public let id, displayName, publicKey, deviceModel, ip: String
     public let createdAt: Int64
     public let newDevice: Bool
+    /// Как человек назвал себя сам и что администратор написал в приглашении. Прежний сервер этого не присылает.
+    public let chosenName, note: String?
+    public var name: String { chosenName.flatMap { $0.isEmpty ? nil : $0 } ?? displayName }
     public var pairingCode: String {
         PairingCode.make(claimID: id, publicKey: Data(base64Encoded: publicKey) ?? Data())
     }
@@ -105,11 +110,12 @@ public struct GateClient: Sendable {
 
     // MARK: Регистрация
 
-    public func claim(_ invite: InviteLink, code: String, key: DeviceKey, deviceModel: String, birthday: Birthday?) async throws -> ClaimResult {
-        try await send("POST", "invites/claim", body: [
-            "token": invite.token, "code": code, "publicKey": key.publicKey.base64EncodedString(), "deviceModel": deviceModel,
-            "birthday": birthday?.text ?? "",
-        ])
+    public func claim(_ invite: InviteLink, code: String, key: DeviceKey, deviceModel: String, name: String?, birthday: Birthday?, asksName: Bool = true) async throws -> ClaimResult {
+        struct Body: Encodable { let token, code, publicKey, deviceModel, birthday, displayName: String; let asksName: Bool }
+        // Сервер отвечает `name_required` и `birthday_required`, пока чего-то не хватает. Прежний сервер об имени не спросит.
+        return try await send("POST", "invites/claim", body: Body(
+            token: invite.token, code: code, publicKey: key.publicKey.base64EncodedString(), deviceModel: deviceModel,
+            birthday: birthday?.text ?? "", displayName: name ?? "", asksName: asksName))
     }
 
     public func claimStatus(_ id: String, key: DeviceKey) async throws -> String {
@@ -127,6 +133,7 @@ public struct GateClient: Sendable {
     // MARK: Семья
 
     public func me() async throws -> Me { try await send("GET", "me") }
+    public func rename(_ name: String) async throws -> Me { try await send("PUT", "me/name", body: ["displayName": name]) }
     public func members() async throws -> [Member] { try await send("GET", "members") }
     public func devices() async throws -> [FamilyDevice] { try await send("GET", "devices") }
     public func revokeDevice(_ id: String) async throws { try await run("DELETE", "devices/\(escape(id))") }
@@ -175,8 +182,10 @@ public struct GateClient: Sendable {
 
     // MARK: Администратор
 
-    public func createInvite(name: String, admin: Bool = false) async throws -> NewInvite {
-        try await send("POST", "admin/invites", body: ["displayName": name, "role": admin ? "admin" : "member"])
+    /// Пометку видит администратор, имя человек выбирает сам.
+    public func createInvite(note: String, admin: Bool = false) async throws -> NewInvite {
+        let note = note.trimmingCharacters(in: .whitespaces)
+        return try await send("POST", "admin/invites", body: ["displayName": note.isEmpty ? "Новый участник" : note, "role": admin ? "admin" : "member"])
     }
 
     /// Приглашение для нового телефона человека, который уже есть в семье.

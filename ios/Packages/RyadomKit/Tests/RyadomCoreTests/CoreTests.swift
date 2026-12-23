@@ -16,6 +16,23 @@ final class CoreTests: XCTestCase {
         }
     }
 
+    func testSafetyCodeIsSameForBoth() {
+        let a = (user: "@a:x", key: "AAA"), b = (user: "@b:x", key: "BBB")
+        let code = SafetyCode.make(a, b)
+        XCTAssertEqual(code, SafetyCode.make(b, a))
+        XCTAssertNotEqual(code, SafetyCode.make(a, (user: "@b:x", key: "BBC")))
+        XCTAssertEqual(code, ["90936", "03124", "58499", "39340", "90546", "48280", "79807", "17760"]) // образец для Android
+    }
+
+    func testDaysToBirthday() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Europe/Moscow")!
+        let now = calendar.date(from: DateComponents(year: 2026, month: 12, day: 23, hour: 21))!
+        for (day, month, left) in [(23, 12, 0), (24, 12, 1), (22, 12, 364), (1, 1, 9), (29, 2, 68)] {
+            XCTAssertEqual(Birthday(day: day, month: month)?.daysLeft(from: now, calendar: calendar), left, "\(day).\(month)")
+        }
+    }
+
     func testPairingCodeDependsOnKeyAndClaim() {
         let a = DeviceKey().publicKey, b = DeviceKey().publicKey
         XCTAssertEqual(PairingCode.make(claimID: "x", publicKey: a), PairingCode.make(claimID: "x", publicKey: a))
@@ -34,11 +51,14 @@ final class CoreTests: XCTestCase {
 
     func testSignalRoundTrip() throws {
         let bodies: [CallSignal.Body] = [.offer(sdp: "v=0", video: true, restart: false), .answer(sdp: "v=1"),
-                                         .candidates([.init(sdp: "c", line: 0, mid: "0")]), .hangup]
+                                         .candidates([.init(sdp: "c", line: 0, mid: "0")]), .camera(on: true), .camera(on: false), .hangup]
         for body in bodies {
             let s = CallSignal(callID: "id", device: "D", sentAt: Date(timeIntervalSince1970: 1_700_000_000), body: body)
             XCTAssertEqual(try JSONDecoder().decode(CallSignal.self, from: JSONEncoder().encode(s)), s)
         }
+        // Договорённость с Android.
+        let camera = try JSONDecoder().decode(CallSignal.self, from: Data(#"{"v":1,"call":"x","device":"d","ts":1,"type":"camera","on":true}"#.utf8))
+        XCTAssertEqual(camera.body, .camera(on: true))
         XCTAssertThrowsError(try JSONDecoder().decode(CallSignal.self, from: Data(#"{"v":2,"call":"x","device":"d","ts":1,"type":"hangup"}"#.utf8)))
     }
 
@@ -71,6 +91,23 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(n.handle(.signal(signal(.candidates([candidate])), good)), [])
         XCTAssertEqual(n.handle(.userAnswered), [.claimAnswer, .applyOffer(sdp: "o"), .addCandidates([candidate])])
         XCTAssertEqual(n.handle(.signal(signal(.offer(sdp: "o2", video: false, restart: true)), good)), [.applyOffer(sdp: "o2")])
+    }
+
+    func testCamera() {
+        var m = machine(.incoming)
+        XCTAssertEqual(m.handle(.signal(signal(.offer(sdp: "o", video: true, restart: false)), good)), [.peerCamera(true)])
+        XCTAssertTrue(m.offersVideo)
+        XCTAssertEqual(m.handle(.signal(signal(.camera(on: false)), good)), [.peerCamera(false)]) // передумал до ответа
+        XCTAssertEqual(m.handle(.userAnswered), [.claimAnswer, .applyOffer(sdp: "o")])
+        XCTAssertEqual(m.handle(.signal(signal(.camera(on: true)), good)), [.peerCamera(true)])
+        XCTAssertEqual(m.handle(.signal(signal(.offer(sdp: "o2", video: false, restart: true)), good)), [.applyOffer(sdp: "o2")]) // восстановление связи камеру не трогает
+        XCTAssertEqual(m.handle(.signal(signal(.camera(on: true)), SignalSender(userID: "@b", deviceID: "B1", isTrusted: false))), [])
+        XCTAssertEqual(m.handle(.signal(signal(.camera(on: true), device: "B2"), SignalSender(userID: "@b", deviceID: "B2", isTrusted: true))), [])
+
+        var late = machine(.incoming)
+        XCTAssertEqual(late.handle(.userAnswered), [.claimAnswer])
+        XCTAssertEqual(late.handle(.signal(signal(.offer(sdp: "o", video: true, restart: false)), good)), [.applyOffer(sdp: "o"), .peerCamera(true)])
+        XCTAssertTrue(late.offersVideo)
     }
 
     func testImpostorsAreIgnored() {

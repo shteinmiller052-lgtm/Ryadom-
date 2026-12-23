@@ -21,6 +21,17 @@ final class CallCenter: NSObject {
         var connectedAt: Date?
         var isMuted = false
         var isSpeaker = false
+        /// Звонок начат как видеозвонок.
+        let isVideo: Bool
+        fileprivate(set) var isCameraOn = false
+        fileprivate(set) var isPeerCameraOn = false
+        /// Обе стороны умеют видео.
+        fileprivate(set) var canVideo = false
+        fileprivate(set) var isFront = true
+        fileprivate(set) var ownVideo: RTCVideoTrack?
+        fileprivate(set) var peerVideo: RTCVideoTrack?
+        /// Короткое пояснение на экране звонка.
+        fileprivate(set) var hint: String?
         fileprivate(set) var machine: CallMachine
         @ObservationIgnored fileprivate var media: CallMedia?
         @ObservationIgnored fileprivate var servers: Task<[ICEServer], Error>?
@@ -29,18 +40,19 @@ final class CallCenter: NSObject {
         @ObservationIgnored fileprivate var chain: Task<Void, Never>?
         @ObservationIgnored fileprivate var reconnect: Task<Void, Never>?
 
-        fileprivate init(id: String, uuid: UUID, peer: String, name: String, ownDevice: String, direction: CallMachine.Direction) {
+        fileprivate init(id: String, uuid: UUID, peer: String, name: String, ownDevice: String, direction: CallMachine.Direction, isVideo: Bool) {
             self.id = id
             self.uuid = uuid
             self.peer = peer
             self.name = name
             self.direction = direction
+            self.isVideo = isVideo
             machine = CallMachine(callID: id, peer: peer, ownDevice: ownDevice, direction: direction)
         }
 
         var statusText: String {
             switch machine.phase {
-            case .ringing: direction == .outgoing ? "Звоним…" : "Входящий звонок"
+            case .ringing: direction == .outgoing ? "Звоним…" : isVideo ? "Входящий видеозвонок" : "Входящий звонок"
             case .connecting: "Соединяем…"
             case .active: "На связи"
             case .reconnecting: "Связь прервалась, восстанавливаем…"
@@ -53,6 +65,8 @@ final class CallCenter: NSObject {
     private(set) var history: [CallHistoryItem] = SharedStore.read([CallHistoryItem].self, "calls.json") ?? []
     /// Последняя ошибка для экрана: звонок не должен исчезать молча.
     var notice: String?
+    /// Звонку помешал запрет микрофона или камеры: рядом с объяснением нужна кнопка в настройки.
+    var isForbidden = false
     private(set) var hasVoIPToken = false
 
     @ObservationIgnored private let provider: CXProvider
@@ -68,7 +82,7 @@ final class CallCenter: NSObject {
 
     override init() {
         let config = CXProviderConfiguration()
-        config.supportsVideo = false // видео появится на следующем этапе
+        config.supportsVideo = true
         config.maximumCallGroups = 1
         config.maximumCallsPerCallGroup = 1
         config.supportedHandleTypes = [.generic]
@@ -79,6 +93,15 @@ final class CallCenter: NSObject {
         let audio = RTCAudioSession.sharedInstance()
         audio.useManualAudio = true // микрофон включается, только когда CallKit это разрешил
         audio.isAudioEnabled = false
+        // В фоне iOS выключает камеру. Собеседник увидит аватар, а не застывший кадр.
+        for (name, on) in [(UIApplication.didEnterBackgroundNotification, false), (UIApplication.willEnterForegroundNotification, true)] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, let call = self.current, call.isCameraOn, call.canVideo else { return }
+                    self.tellCamera(on, call)
+                }
+            }
+        }
     }
 
     // MARK: Токен VoIP
@@ -100,17 +123,27 @@ final class CallCenter: NSObject {
 
     // MARK: Исходящий
 
-    func start(to member: Member) {
+    func start(to member: Member, video: Bool = false) {
         guard current == nil else { return }
+        #if DEBUG
+        if Demo.isOn { return startDemo(to: member, video: video) }
+        #endif
         Task {
             guard await AVAudioApplication.requestRecordPermission() else {
-                notice = "Разрешите микрофон в Настройках iPhone, чтобы вас было слышно."
+                isForbidden = true
+                notice = "Микрофон запрещён, и вас не будет слышно. Включите его в настройках."
+                return
+            }
+            if video, await !AVCaptureDevice.requestAccess(for: .video) {
+                isForbidden = true
+                notice = "Камера запрещена. Включите её в настройках, чтобы звонить с видео."
                 return
             }
             guard current == nil else { return }
             let uuid = UUID()
             let action = CXStartCallAction(call: uuid, handle: CXHandle(type: .generic, value: member.displayName))
-            pending = (uuid, member)
+            action.isVideo = video
+            pending = (uuid, member, video)
             do { try await controller.request(CXTransaction(action: action)) } catch {
                 pending = nil
                 notice = "iPhone не разрешил начать звонок. Возможно, идёт другой разговор."
@@ -118,27 +151,30 @@ final class CallCenter: NSObject {
         }
     }
 
-    @ObservationIgnored private var pending: (UUID, Member)?
+    @ObservationIgnored private var pending: (UUID, Member, Bool)?
 
-    private func beginOutgoing(_ uuid: UUID, _ member: Member) {
+    private func beginOutgoing(_ uuid: UUID, _ member: Member, video: Bool) {
         Task {
             do {
                 guard let services else { throw MatrixError.notReady }
                 let (matrix, gate) = try await services()
                 guard try await !matrix.hasChangedIdentity(member.userId) else { throw MatrixError.untrustedIdentity(member.displayName) }
                 let call = Call(id: uuid.uuidString.lowercased(), uuid: uuid, peer: member.userId, name: member.displayName,
-                                ownDevice: matrix.deviceID, direction: .outgoing)
+                                ownDevice: matrix.deviceID, direction: .outgoing, isVideo: video)
                 current = call
                 call.servers = Task { try await gate.iceServers() }
                 let media = try await prepareMedia(call)
+                if video { await setCamera(true, call) }
                 let sdp = try await media.makeOffer(restart: false)
-                _ = try await gate.startCall(id: call.id, to: member.userId, video: false)
-                try await send(.offer(sdp: sdp, video: false, restart: false), call)
+                _ = try await gate.startCall(id: call.id, to: member.userId, video: video)
+                try await send(.offer(sdp: sdp, video: call.isCameraOn, restart: false), call)
                 provider.reportOutgoingCall(with: uuid, startedConnectingAt: nil)
                 monitor(call)
             } catch {
-                notice = error.localizedDescription
+                notice = error.userText
                 if let call = current, call.uuid == uuid { feed(.localFailure, call) } else {
+                    // Звонок не дошёл до экрана, но попытка была: она нужна в истории, чтобы перезвонить.
+                    remember(.init(id: uuid.uuidString.lowercased(), peer: member.userId, direction: .outgoing, startedAt: .now, duration: nil, reason: .failed, isVideo: video))
                     provider.reportCall(with: uuid, endedAt: nil, reason: .failed)
                 }
             }
@@ -148,13 +184,13 @@ final class CallCenter: NSObject {
     // MARK: Входящий
 
     /// Вызывается и из VoIP push, и из синхронизации открытого приложения: кто успеет первым.
-    private func ring(id: String, from: String, completion: @escaping () -> Void = {}) {
+    private func ring(id: String, from: String, video: Bool, completion: @escaping () -> Void = {}) {
         let uuid = UUID(uuidString: id) ?? UUID()
-        let name = SharedStore.names[from] ?? "Семья"
+        let name = SharedStore.names[from] ?? "Рядом"
         let update = CXCallUpdate()
         update.remoteHandle = CXHandle(type: .generic, value: name)
         update.localizedCallerName = name
-        update.hasVideo = false
+        update.hasVideo = video
         update.supportsHolding = false
         update.supportsGrouping = false
         update.supportsDTMF = false
@@ -164,7 +200,7 @@ final class CallCenter: NSObject {
         let isKnown = current?.id == id
         if isNew {
             let device = (try? SharedStore.loadSession())?.deviceID ?? ""
-            current = Call(id: id, uuid: uuid, peer: from, name: name, ownDevice: device, direction: .incoming)
+            current = Call(id: id, uuid: uuid, peer: from, name: name, ownDevice: device, direction: .incoming, isVideo: video)
         }
         provider.reportNewIncomingCall(with: uuid, update: update) { [weak self] error in
             Task { @MainActor in
@@ -189,7 +225,7 @@ final class CallCenter: NSObject {
                 call.servers = Task { try await gate.iceServers() }
                 monitor(call)
             } catch {
-                notice = error.localizedDescription
+                notice = error.userText
                 feed(.localFailure, call)
             }
         }
@@ -201,7 +237,7 @@ final class CallCenter: NSObject {
         guard !finished.contains(signal.callID), sender.isTrusted, SharedStore.names[sender.userID] != nil else { return }
         guard abs(signal.sentAt.timeIntervalSinceNow) < 90 else { return } // старый сигнал после долгого отсутствия сети
         early[signal.callID, default: []].append((signal, sender))
-        guard case .offer = signal.body else { return }
+        guard case let .offer(_, video, _) = signal.body else { return }
         Task {
             // Сервер подтверждает, что вызов ещё идёт и адресован нам.
             guard let (matrix, gate) = try await services?() else { return }
@@ -212,7 +248,7 @@ final class CallCenter: NSObject {
                 guard signal.callID < call.id else { return }
                 feed(.userEnded, call)
             }
-            if current == nil { ring(id: signal.callID, from: sender.userID) }
+            if current == nil { ring(id: signal.callID, from: sender.userID, video: video) }
         }
     }
 
@@ -242,7 +278,73 @@ final class CallCenter: NSObject {
             }
         }
         call.media = media
+        call.ownVideo = media.ownVideo
         return media
+    }
+
+    // MARK: Камера
+
+    private func setCamera(_ on: Bool, _ call: Call) async {
+        do {
+            try await call.media?.setCamera(on: on)
+            call.isCameraOn = on
+            if on { preferSpeaker(call) }
+        } catch {
+            call.isCameraOn = false
+            call.hint = "Камера не включилась"
+        }
+    }
+
+    private func tellCamera(_ on: Bool, _ call: Call) {
+        let previous = call.chain
+        call.chain = Task {
+            await previous?.value
+            for delay in [0.0, 1, 3] {
+                try? await Task.sleep(for: .seconds(delay))
+                if call.machine.isEnded { return }
+                if (try? await send(.camera(on: on), call)) != nil { return }
+            }
+        }
+    }
+
+    func toggleCamera() {
+        guard let call = current, call.canVideo || call.isCameraOn else { return }
+        Task {
+            let on = !call.isCameraOn
+            if on, await !AVCaptureDevice.requestAccess(for: .video) {
+                call.hint = "Камера запрещена. Включите её в настройках после разговора." // смена разрешения закрывает приложение и оборвала бы звонок
+                return
+            }
+            guard !call.machine.isEnded else { return }
+            call.hint = nil
+            await setCamera(on, call)
+            tellCamera(call.isCameraOn, call)
+        }
+    }
+
+    func flipCamera() {
+        guard let call = current, let media = call.media else { return }
+        Task {
+            try? await media.flipCamera()
+            call.isFront = media.isFront
+        }
+    }
+
+    /// С камерой телефон держат перед собой, поэтому звук идёт в динамик, если нет наушников.
+    private func preferSpeaker(_ call: Call) {
+        guard !call.isSpeaker, AVAudioSession.sharedInstance().currentRoute.outputs.contains(where: { $0.portType == .builtInReceiver }) else { return }
+        toggleSpeaker()
+    }
+
+    /// После обмена описаниями видно, умеет ли собеседник видео.
+    private func settleVideo(_ call: Call) async {
+        guard let media = call.media else { return }
+        call.canVideo = media.canVideo
+        call.peerVideo = media.peerVideo
+        if !call.canVideo, call.isCameraOn {
+            await setCamera(false, call)
+            call.hint = "У собеседника версия без видео"
+        }
     }
 
     /// Кандидаты копятся четверть секунды и уходят одним сообщением.
@@ -301,7 +403,16 @@ final class CallCenter: NSObject {
             case let .applyOffer(sdp):
                 let answer = try await prepareMedia(call).accept(offer: sdp)
                 try await send(.answer(sdp: answer), call)
-            case let .applyAnswer(sdp): try await call.media?.accept(answer: sdp)
+                let isFirst = call.peerVideo == nil
+                await settleVideo(call)
+                if isFirst, call.machine.offersVideo, call.canVideo {
+                    if await AVCaptureDevice.requestAccess(for: .video) { await setCamera(true, call) }
+                    tellCamera(call.isCameraOn, call)
+                }
+            case let .applyAnswer(sdp):
+                try await call.media?.accept(answer: sdp)
+                await settleVideo(call)
+            case let .peerCamera(on): call.isPeerCameraOn = on
             case let .addCandidates(list): call.media?.add(list)
             case .claimAnswer:
                 guard let (_, gate) = try await services?() else { throw MatrixError.notReady }
@@ -318,7 +429,7 @@ final class CallCenter: NSObject {
             case .restartICE:
                 guard let media = call.media else { return }
                 let sdp = try await media.makeOffer(restart: true)
-                try await send(.offer(sdp: sdp, video: false, restart: true), call)
+                try await send(.offer(sdp: sdp, video: call.isCameraOn, restart: true), call)
             case .startReconnectTimer:
                 call.reconnect?.cancel()
                 call.reconnect = Task {
@@ -343,9 +454,14 @@ final class CallCenter: NSObject {
         } catch {
             guard !call.machine.isEnded else { return }
             if case .restartICE = effect { return } // сети ещё нет, попробуем снова по таймеру
-            notice = error.localizedDescription
+            notice = error.userText
             feed(.localFailure, call)
         }
+    }
+
+    private func remember(_ item: CallHistoryItem) {
+        history = Array(([item] + history).prefix(500))
+        SharedStore.write(history, "calls.json")
     }
 
     private func finish(_ call: Call, _ reason: CallMachine.EndReason) {
@@ -364,10 +480,8 @@ final class CallCenter: NSObject {
         case .failed, .insecure: .failed
         }
         if let ended { provider.reportCall(with: call.uuid, endedAt: nil, reason: ended) }
-        history.insert(.init(id: call.id, peer: call.peer, direction: call.direction, startedAt: call.startedAt,
-                             duration: call.connectedAt.map { Date().timeIntervalSince($0) }, reason: reason), at: 0)
-        history = Array(history.prefix(500))
-        SharedStore.write(history, "calls.json")
+        remember(.init(id: call.id, peer: call.peer, direction: call.direction, startedAt: call.startedAt,
+                       duration: call.connectedAt.map { Date().timeIntervalSince($0) }, reason: reason, isVideo: call.isVideo))
         if current === call {
             // Полторы секунды экран объясняет, чем закончился разговор.
             Task {
@@ -401,6 +515,16 @@ final class CallCenter: NSObject {
         audio.unlockForConfiguration()
     }
 
+    #if DEBUG
+    func showDemo(_ items: [CallHistoryItem]) { history = items }
+
+    func startDemo(to member: Member, video: Bool = false) {
+        let call = Call(id: "demo", uuid: UUID(), peer: member.userId, name: member.displayName, ownDevice: "demo", direction: .outgoing, isVideo: video)
+        call.canVideo = video
+        current = call
+    }
+    #endif
+
     func clearHistory() {
         history = []
         SharedStore.write(history, "calls.json")
@@ -428,11 +552,11 @@ extension CallCenter: CXProviderDelegate {
 
     nonisolated func provider(_: CXProvider, perform action: CXStartCallAction) {
         MainActor.assumeIsolated {
-            guard let (uuid, member) = pending, uuid == action.callUUID else { return action.fail() }
+            guard let (uuid, member, video) = pending, uuid == action.callUUID else { return action.fail() }
             pending = nil
             configureAudio()
             action.fulfill()
-            beginOutgoing(uuid, member)
+            beginOutgoing(uuid, member, video: video)
         }
     }
 
@@ -467,6 +591,7 @@ extension CallCenter: CXProviderDelegate {
             audio.audioSessionDidActivate(session)
             audio.isAudioEnabled = true
             if let call = current, call.direction == .outgoing, call.connectedAt == nil { ringback.start() }
+            if let call = current, call.isCameraOn { preferSpeaker(call) }
         }
     }
 
@@ -508,7 +633,8 @@ extension CallCenter: PKPushRegistryDelegate {
                                   completion: @escaping () -> Void) {
         let id = payload.dictionaryPayload["call_id"] as? String ?? UUID().uuidString.lowercased()
         let from = payload.dictionaryPayload["from"] as? String ?? ""
-        MainActor.assumeIsolated { ring(id: id, from: from, completion: completion) }
+        let video = payload.dictionaryPayload["video"] as? Bool ?? false
+        MainActor.assumeIsolated { ring(id: id, from: from, video: video, completion: completion) }
     }
 }
 #endif

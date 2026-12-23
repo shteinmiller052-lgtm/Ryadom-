@@ -23,6 +23,9 @@ public struct ChatMessage: Identifiable, Equatable, Sendable {
     public let isContent: Bool
     public let quote: Quote?
     public let reactions: [Reaction]
+    public let attachment: Attachment?
+    /// Доля отправленного файла, пока он уходит.
+    public let progress: Double?
     public internal(set) var status: Status
 
     static func text(of type: MessageType) -> String {
@@ -30,8 +33,8 @@ public struct ChatMessage: Identifiable, Equatable, Sendable {
         case let .text(content): content.body
         case let .emote(content): content.body
         case let .notice(content): content.body
-        case .image: "Фотография"
-        case .video: "Видео"
+        case let .image(content): content.caption ?? "Фотография"
+        case let .video(content): content.caption ?? "Видео"
         case .audio: "Голосовое сообщение"
         case let .file(content): "Файл: " + content.filename
         case .gallery: "Фотографии"
@@ -51,7 +54,7 @@ public struct ChatMessage: Identifiable, Equatable, Sendable {
     }
 }
 
-/// Открытый чат: лента, отправка, ответы, реакции, правка и удаление.
+/// Одна комната: лента, отправка, ответы, реакции, правка и удаление.
 public final class ChatTimeline: @unchecked Sendable {
     private final class Observer: TimelineListener {
         let f: @Sendable ([TimelineDiff]) -> Void
@@ -62,7 +65,7 @@ public final class ChatTimeline: @unchecked Sendable {
     public let roomID: String
     private let room: Room
     private let session: MatrixSession
-    private let timeline: Timeline
+    let timeline: Timeline
     private let queue = DispatchQueue(label: "ryadom.timeline")
     private var items: [TimelineItem] = []
     private var handle: TaskHandle?
@@ -80,7 +83,6 @@ public final class ChatTimeline: @unchecked Sendable {
     public func observe(_ f: @escaping @Sendable ([ChatMessage]) -> Void) async {
         queue.sync { observer = f }
         handle = await timeline.addListener(listener: Observer { [weak self] diffs in self?.apply(diffs) })
-        _ = try? await timeline.paginateBackwards(numEvents: 40)
     }
 
     @discardableResult
@@ -116,13 +118,14 @@ public final class ChatTimeline: @unchecked Sendable {
             guard let event = item.asEvent() else { continue }
             if event.readReceipts.keys.contains(where: { $0 != me }) { readUpTo = messages.count } // включая это сообщение
             guard case let .msgLike(like) = event.content else { continue }
-            var edited = false, isContent = false
+            var edited = false, isContent = false, attachment: Attachment?
             let text: String
             switch like.kind {
             case let .message(message):
                 text = ChatMessage.text(of: message.msgType)
                 edited = message.isEdited
                 isContent = true
+                attachment = Attachment(message.msgType)
             case .redacted: text = "Сообщение удалено"
             case .unableToDecrypt: text = "Сообщение пока не расшифровано"
             default: text = "Это сообщение не поддерживается"
@@ -135,14 +138,18 @@ public final class ChatTimeline: @unchecked Sendable {
             if case let .eventId(id) = event.eventOrTransactionId { eventID = id }
             let status: ChatMessage.Status = switch event.localSendState {
             case .notSentYet: .sending
+            // Нет связи: сообщение уйдёт само, когда она вернётся.
+            case .sendingFailed(_, isRecoverable: true): .sending
             case let .sendingFailed(error, _): .failed(Self.explain(error))
             case .sent, nil: .sent
             }
+            var progress: Double?
+            if case let .notSentYet(upload?) = event.localSendState, upload.progress.total > 0 { progress = Double(upload.progress.current) / Double(upload.progress.total) }
             messages.append(ChatMessage(
-                id: item.uniqueId().id, eventID: eventID, sender: event.sender, isOwn: event.isOwn, text: text, date: event.timestamp.date,
+                id: roomID + item.uniqueId().id, eventID: eventID, sender: event.sender, isOwn: event.isOwn, text: text, date: event.timestamp.date,
                 isEdited: edited, isContent: isContent, quote: quote,
                 reactions: event.reactions.map { r in .init(emoji: r.key, count: r.senders.count, isMine: r.senders.contains { $0.senderId == me }) },
-                status: status))
+                attachment: attachment, progress: progress, status: status))
         }
         if let readUpTo {
             for i in messages.indices where i <= readUpTo && messages[i].isOwn && messages[i].status == .sent { messages[i].status = .read }
@@ -169,17 +176,32 @@ public final class ChatTimeline: @unchecked Sendable {
 
     /// Чат мог потерять шифрование, а собеседник сменить ключ только при вмешательстве,
     /// поэтому проверяем и то и другое перед каждой отправкой.
-    private func requireEncryption() async throws {
+    func requireEncryption() async throws {
         guard room.encryptionState() == .encrypted else { throw MatrixError.notEncrypted }
         if let user = await changedIdentities().first {
             throw MatrixError.untrustedIdentity((try? await room.memberDisplayName(userId: user)) ?? "собеседник")
         }
+        // Сообщение без ключей получателя ушло бы, но прочитать его он не смог бы уже никогда.
+        for user in await others() where await session.lacksKeys(user) { throw MatrixError.peerNotReady }
+    }
+
+    /// Остальные участники. Список сначала сверяется с сервером: у нового чата сохранённый ещё пуст,
+    /// и тогда проверка ключей молча никого бы не проверила. Без связи берётся сохранённый.
+    private func others() async -> [String] {
+        for _ in 0 ..< 15 {
+            var people = (try? await room.activeHumanMemberIds()) ?? []
+            if people.isEmpty { people = (try? await room.activeHumanMemberIdsNoSync()) ?? [] }
+            people.removeAll { $0 == session.userID }
+            if !people.isEmpty { return people }
+            try? await Task.sleep(for: .milliseconds(200))
+        }
+        return []
     }
 
     /// Участники, чей ключ безопасности стал другим. Без сети сверка идёт по сохранённым данным.
     public func changedIdentities() async -> [String] {
         var changed: [String] = []
-        for user in (try? await room.activeHumanMemberIdsNoSync()) ?? [] where (try? await session.hasChangedIdentity(user)) == true { changed.append(user) }
+        for user in await others() where (try? await session.hasChangedIdentity(user)) == true { changed.append(user) }
         return changed
     }
 
@@ -191,6 +213,20 @@ public final class ChatTimeline: @unchecked Sendable {
             _ = try await timeline.send(msg: content(text))
         }
     }
+
+    private func sendHandle(_ id: String) throws -> SendHandle {
+        let event = queue.sync { items.first { roomID + $0.uniqueId().id == id }?.asEvent() }
+        guard let handle = event?.lazyProvider.getSendHandle() else { throw MatrixError.notReady }
+        return handle
+    }
+
+    /// Неотправленное сообщение держит за собой все следующие, поэтому его можно повторить или убрать.
+    public func resend(_ messageID: String) async throws {
+        try await requireEncryption()
+        try await sendHandle(messageID).tryResend()
+    }
+
+    public func discard(_ messageID: String) async throws { _ = try await sendHandle(messageID).abort() }
 
     public func edit(_ eventID: String, text: String) async throws {
         try await requireEncryption()
@@ -206,5 +242,4 @@ public final class ChatTimeline: @unchecked Sendable {
     }
 
     public func markRead() async { try? await timeline.markAsRead(receiptType: .read) }
-    public func setFavourite(_ on: Bool) async throws { try await room.setIsFavourite(isFavourite: on, tagOrder: nil) }
 }

@@ -47,7 +47,7 @@ func loadConfig() (Config, error) {
 		Listen:         env("GATE_LISTEN", ":8080"),
 		ListenInternal: env("GATE_LISTEN_INTERNAL", ":8081"),
 		DBPath:         env("GATE_DB", "/data/gate.db"),
-		FamilyName:     env("FAMILY_NAME", "Наша семья"),
+		FamilyName:     env("FAMILY_NAME", "Рядом"),
 		ServerName:     env("MATRIX_SERVER_NAME", ""),
 		PublicURL:      strings.TrimRight(env("PUBLIC_URL", ""), "/"),
 		SynapseURL:     strings.TrimRight(env("SYNAPSE_URL", "http://synapse:8008"), "/"),

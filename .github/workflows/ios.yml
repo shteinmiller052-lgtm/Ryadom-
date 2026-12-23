@@ -4,11 +4,11 @@ on:
   push: { paths: ["ios/**", ".github/workflows/ios.yml"] }
   workflow_dispatch:
 permissions: { contents: read }
-concurrency: { group: "ios-${{ github.ref }}", cancel-in-progress: true }
+concurrency: { group: "ios-${{ github.sha }}", cancel-in-progress: false }
 jobs:
   build:
-    # Метка в сообщении коммита экономит минуты Mac, когда меняется только проверка запуска.
-    if: ${{ !contains(github.event.head_commit.message, '[только запуск]') }}
+    # Метка в сообщении коммита экономит минуты Mac, когда нужны только снимки экранов.
+    if: ${{ !contains(github.event.head_commit.message, '[только снимки]') }}
     runs-on: macos-26-intel # очередь на macos-26 (Apple Silicon) не двигалась; Xcode тот же
     timeout-minutes: 60
     defaults: { run: { working-directory: ios } }
@@ -27,10 +27,14 @@ jobs:
           path: ios/build/packages
           key: spm-${{ hashFiles('ios/project.yml', 'ios/Packages/RyadomKit/Package.swift') }}
       - name: Сборка
+        env: { MESSAGE: "${{ github.event.head_commit.message }}" }
         run: |
           set -o pipefail
           mkdir -p build
-          for scheme in RyadomTrial Ryadom; do
+          schemes="RyadomTrial Ryadom"
+          # Полная версия с push пока только проверяется, для пробной сборки её можно пропустить.
+          [[ $MESSAGE == *"[проба"* ]] && schemes=RyadomTrial
+          for scheme in $schemes; do
             echo "::group::$scheme"
             xcodebuild build -project Ryadom.xcodeproj -scheme $scheme -configuration Release -destination 'generic/platform=iOS' \
               -derivedDataPath build/$scheme -clonedSourcePackagesDirPath build/packages -skipPackagePluginValidation \
@@ -50,39 +54,39 @@ jobs:
       - uses: actions/upload-artifact@v5
         with: { name: Ryadom-trial, path: ios/build/ipa/Ryadom-trial.ipa, retention-days: 30 }
 
-  # Библиотека Matrix для симулятора есть только под Apple Silicon, поэтому отдельная машина.
-  # Очередь на неё бывает долгой; файл для установки этой проверки не ждёт.
-  launch:
-    runs-on: macos-26
-    timeout-minutes: 45
+  # Снимки экранов с выдуманными людьми, только по метке «[снимки]»: минуты Mac дорогие.
+  # Машин Apple Silicon не дождаться, а библиотеки Matrix для симулятора на Intel нет, поэтому
+  # она остаётся неподключённой: показ образцов её не вызывает.
+  screens:
+    if: ${{ contains(github.event.head_commit.message, 'снимки]') }}
+    runs-on: macos-26-intel
+    timeout-minutes: 32
     defaults: { run: { working-directory: ios } }
     steps:
       - uses: actions/checkout@v5
       - name: Проект Xcode
         run: |
-          xcodebuild -version
-          # Готовый файл с проверкой суммы: brew на Intel собирает XcodeGen из исходников 10 минут.
           curl -fsSLo "$RUNNER_TEMP/xcodegen.zip" https://github.com/yonaskolb/XcodeGen/releases/download/2.45.4/xcodegen.zip
           echo "090ec29491aad50aec10631bf6e62253fed733c50f3aab0f5ffc86bc170bdbef  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c
           unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
           "$RUNNER_TEMP/xcodegen/bin/xcodegen" generate
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
         with:
           path: ios/build/packages
-          key: spm-arm-${{ hashFiles('ios/project.yml', 'ios/Packages/RyadomKit/Package.swift') }}
-      - name: Запуск в симуляторе
-        run: |
-          set -o pipefail
-          mkdir -p build
-          id=$(xcrun simctl list devices available -j | jq -r '[.devices | to_entries | sort_by(.key) | reverse[] | select(.key | contains("iOS")) | .value[] | select(.name | startswith("iPhone"))][0].udid')
-          xcrun simctl list devices available | grep "$id"
-          xcodebuild test -project Ryadom.xcodeproj -scheme RyadomTrial -configuration Debug -destination "id=$id" \
-            -derivedDataPath build/sim -clonedSourcePackagesDirPath build/packages -resultBundlePath build/ui.xcresult \
-            CODE_SIGN_IDENTITY=- ONLY_ACTIVE_ARCH=YES > build/sim.log 2>&1 || {
-              grep -E "error:|fatal|crash" build/sim.log | sort -u | head -40; tail -30 build/sim.log; failed=1; }
-          grep -E "Test Case|Executed" build/sim.log || true
-          xcrun xcresulttool export attachments --path build/ui.xcresult --output-path build/screens || true
-          [[ -z ${failed:-} ]]
+          key: spm-${{ hashFiles('ios/project.yml', 'ios/Packages/RyadomKit/Package.swift') }}
+          restore-keys: spm-
+      - uses: actions/cache/restore@v4
+        with:
+          path: ios/build/sim
+          key: sim-${{ github.run_id }}
+          restore-keys: sim-
+      - name: Снимки
+        run: bash tools/screens.sh
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: ios/build/sim
+          key: sim-${{ github.run_id }}
       - uses: actions/upload-artifact@v5
         if: always()
         with: { name: Screens, path: ios/build/screens, retention-days: 30, if-no-files-found: ignore }

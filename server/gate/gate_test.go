@@ -147,7 +147,7 @@ func (w *world) join(name, role, adminToken string) (string, string) {
 		w.t.Fatal(err)
 	}
 	p := newPhone()
-	st, c := w.call("POST", "/gate/v1/invites/claim", "", ClaimRequest{tokenOf(inv.Link), inv.Code, p.pub(), "iPhone", "05-17"})
+	st, c := w.call("POST", "/gate/v1/invites/claim", "", ClaimRequest{tokenOf(inv.Link), inv.Code, p.pub(), "iPhone", "05-17", "", false})
 	w.want(200, st, c)
 	id := c["claimId"].(string)
 	if !auto {
@@ -173,7 +173,7 @@ func TestStrangerCannotGetIn(t *testing.T) {
 	inv, _ := w.app.createInvite("console", InviteRequest{DisplayName: "Бабушка"}, false)
 	p, thief := newPhone(), newPhone()
 	claim := func(tok, code string, ph phone) (int, map[string]any) {
-		return w.call("POST", "/gate/v1/invites/claim", "", ClaimRequest{tok, code, ph.pub(), "iPhone", "05-17"})
+		return w.call("POST", "/gate/v1/invites/claim", "", ClaimRequest{tok, code, ph.pub(), "iPhone", "05-17", "", false})
 	}
 	st, b := claim("нет-такого", inv.Code, p)
 	w.want(410, st, b)
@@ -210,14 +210,14 @@ func TestCodeGuessingBurnsInvite(t *testing.T) {
 	}
 	p := newPhone()
 	for i := range maxCodeAttempts {
-		st, b := w.call("POST", "/gate/v1/invites/claim", "", ClaimRequest{tokenOf(inv.Link), wrong, p.pub(), "x", "05-17"})
+		st, b := w.call("POST", "/gate/v1/invites/claim", "", ClaimRequest{tokenOf(inv.Link), wrong, p.pub(), "x", "05-17", "", false})
 		if i < maxCodeAttempts-1 {
 			w.want(403, st, b)
 		} else {
 			w.want(410, st, b)
 		}
 	}
-	st, b := w.call("POST", "/gate/v1/invites/claim", "", ClaimRequest{tokenOf(inv.Link), inv.Code, p.pub(), "x", "05-17"})
+	st, b := w.call("POST", "/gate/v1/invites/claim", "", ClaimRequest{tokenOf(inv.Link), inv.Code, p.pub(), "x", "05-17", "", false})
 	w.want(410, st, b)
 }
 
@@ -232,9 +232,9 @@ func TestBirthday(t *testing.T) {
 	admin, _ := w.join("Админ", "admin", "")
 	inv, _ := w.app.createInvite("console", InviteRequest{DisplayName: "Тётя"}, false)
 	p := newPhone()
-	st, b := w.call("POST", "/gate/v1/invites/claim", "", ClaimRequest{tokenOf(inv.Link), inv.Code, p.pub(), "x", ""})
+	st, b := w.call("POST", "/gate/v1/invites/claim", "", ClaimRequest{tokenOf(inv.Link), inv.Code, p.pub(), "x", "", "", false})
 	w.want(422, st, b)
-	st, b = w.call("POST", "/gate/v1/invites/claim", "", ClaimRequest{tokenOf(inv.Link), inv.Code, p.pub(), "x", "1960-03-08"})
+	st, b = w.call("POST", "/gate/v1/invites/claim", "", ClaimRequest{tokenOf(inv.Link), inv.Code, p.pub(), "x", "1960-03-08", "", false})
 	w.want(200, st, b) // приглашение не сгорело
 	st, b = w.call("GET", "/gate/v1/members", admin, nil)
 	w.want(200, st, b)
@@ -248,7 +248,7 @@ func TestExpiredRejectedRevoked(t *testing.T) {
 	admin, _ := w.join("Админ", "admin", "")
 	p := newPhone()
 	claim := func(i NewInvite) (int, map[string]any) {
-		return w.call("POST", "/gate/v1/invites/claim", "", ClaimRequest{tokenOf(i.Link), i.Code, p.pub(), "x", "05-17"})
+		return w.call("POST", "/gate/v1/invites/claim", "", ClaimRequest{tokenOf(i.Link), i.Code, p.pub(), "x", "05-17", "", false})
 	}
 	a, _ := w.app.createInvite("console", InviteRequest{DisplayName: "A"}, false)
 	w.app.now = func() time.Time { return time.Now().Add(2 * time.Hour) }
@@ -395,11 +395,137 @@ func TestRateLimit(t *testing.T) {
 	w := newWorld(t)
 	w.app.limit = &Limiter{hits: map[string][]time.Time{}, max: 3, per: time.Minute}
 	for i := range 4 {
-		st, b := w.call("POST", "/gate/v1/invites/claim", "", ClaimRequest{"x", "1", newPhone().pub(), "x", "05-17"})
+		st, b := w.call("POST", "/gate/v1/invites/claim", "", ClaimRequest{"x", "1", newPhone().pub(), "x", "05-17", "", false})
 		if i < 3 {
 			w.want(410, st, b)
 		} else {
 			w.want(429, st, b)
 		}
+	}
+}
+
+func TestOwnName(t *testing.T) {
+	w := newWorld(t)
+	admin, _ := w.join("Админ", "admin", "")
+	inv, _ := w.app.createInvite("console", InviteRequest{DisplayName: "сосед Коля"}, false)
+	p := newPhone()
+	claim := func(code, birthday, name string) (int, map[string]any) {
+		return w.call("POST", "/gate/v1/invites/claim", "", ClaimRequest{tokenOf(inv.Link), code, p.pub(), "x", birthday, name, true})
+	}
+	wrong := "000000"
+	if inv.Code == wrong {
+		wrong = "111111"
+	}
+	st, b := claim(wrong, "", "Админ")
+	w.want(403, st, b) // без верного кода не видно, что имя занято
+	st, b = claim(inv.Code, "", "")
+	w.want(422, st, b)
+	if b["code"] != "name_required" {
+		t.Fatal(b)
+	}
+	for _, name := range []string{"админ", " Aдмин ", "А д м и н"} { // первая буква второго имени латинская
+		st, b = claim(inv.Code, "", name)
+		w.want(409, st, b)
+	}
+	for _, name := range []string{"   ", "\u200d", "Ко\u202eля", strings.Repeat("я", 41)} {
+		st, b = claim(inv.Code, "", name)
+		if st == 200 || st == 422 && b["code"] != "name_required" {
+			t.Fatalf("%q: %d %v", name, st, b)
+		}
+	}
+	st, b = claim(inv.Code, "", "Николай  Котов")
+	w.want(422, st, b)
+	if b["code"] != "birthday_required" {
+		t.Fatal(b)
+	}
+	st, c := claim(inv.Code, "05-17", "Николай  Котов")
+	w.want(200, st, c)
+	if c["displayName"] != "Николай Котов" {
+		t.Fatal(c)
+	}
+	st, b = w.call("GET", "/gate/v1/admin/claims", admin, nil)
+	w.want(200, st, b)
+	got := b["list"].([]any)[0].(map[string]any)
+	if got["chosenName"] != "Николай Котов" || got["note"] != "сосед Коля" || got["displayName"] != "Николай Котов (сосед Коля)" {
+		t.Fatal(got)
+	}
+	// Имя занято, пока заявка ждёт.
+	other, _ := w.app.createInvite("console", InviteRequest{}, false)
+	st, b = w.call("POST", "/gate/v1/invites/claim", "", ClaimRequest{tokenOf(other.Link), other.Code, newPhone().pub(), "x", "05-17", "николай котов", true})
+	w.want(409, st, b)
+	id := c["claimId"].(string)
+	st, b = w.call("POST", "/gate/v1/admin/claims/"+id+"/approve", admin, nil)
+	w.want(200, st, b)
+	st, cr := w.call("POST", "/gate/v1/claims/"+id+"/redeem", "", p.sign(id, "redeem", time.Now().Unix()))
+	w.want(200, st, cr)
+	if cr["displayName"] != "Николай Котов" {
+		t.Fatal(cr)
+	}
+	uid := cr["userId"].(string)
+	w.mu.Lock()
+	w.users["kolya"] = uid
+	w.mu.Unlock()
+
+	// Смена имени: занятое нельзя, своё в другом написании можно.
+	st, b = w.call("PUT", "/gate/v1/me/name", "kolya", map[string]string{"displayName": "АДМИН"})
+	w.want(409, st, b)
+	st, b = w.call("PUT", "/gate/v1/me/name", "kolya", map[string]string{"displayName": "николай котов"})
+	w.want(200, st, b)
+	st, b = w.call("PUT", "/gate/v1/me/name", "kolya", map[string]string{"displayName": "Кот 🐈"})
+	w.want(200, st, b)
+	if b["displayName"] != "Кот 🐈" || b["canRename"] != true {
+		t.Fatal(b)
+	}
+	st, b = w.call("GET", "/gate/v1/me", "kolya", nil)
+	w.want(200, st, b)
+	if b["displayName"] != "Кот 🐈" {
+		t.Fatal(b)
+	}
+	st, b = w.call("PUT", "/gate/v1/me/name", "", map[string]string{"displayName": "Кто-то"})
+	w.want(401, st, b)
+
+	// Второй телефон: имя не спрашивают, и берётся нынешнее, а не то, что было при приглашении.
+	second, _ := w.app.createInvite("console", InviteRequest{UserID: uid}, false)
+	st, b = w.call("PUT", "/gate/v1/me/name", "kolya", map[string]string{"displayName": "Коля"})
+	w.want(200, st, b)
+	p2 := newPhone()
+	st, c = w.call("POST", "/gate/v1/invites/claim", "", ClaimRequest{tokenOf(second.Link), second.Code, p2.pub(), "x", "", "", true})
+	w.want(200, st, c)
+	id = c["claimId"].(string)
+	st, b = w.call("POST", "/gate/v1/admin/claims/"+id+"/approve", admin, nil)
+	w.want(200, st, b)
+	st, cr = w.call("POST", "/gate/v1/claims/"+id+"/redeem", "", p2.sign(id, "redeem", time.Now().Unix()))
+	w.want(200, st, cr)
+	if cr["displayName"] != "Коля" || cr["userId"] != uid || cr["newDevice"] != true {
+		t.Fatal(cr)
+	}
+}
+
+// База, созданная прежней версией, открывается, и старое приложение без выбора имени входит как раньше.
+func TestOldDatabaseAndOldApp(t *testing.T) {
+	path := t.TempDir() + "/old.db"
+	s, err := openStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`ALTER TABLE claims DROP COLUMN display_name`); err != nil {
+		t.Fatal(err)
+	}
+	s.db.Close()
+	if s, err = openStore(path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`SELECT display_name FROM claims`); err != nil {
+		t.Fatal(err)
+	}
+	s.db.Close()
+
+	w := newWorld(t)
+	w.join("Админ", "admin", "")
+	inv, _ := w.app.createInvite("console", InviteRequest{DisplayName: "Тётя Оля"}, false)
+	st, b := w.call("POST", "/gate/v1/invites/claim", "", map[string]string{"token": tokenOf(inv.Link), "code": inv.Code, "publicKey": newPhone().pub(), "deviceModel": "x", "birthday": "05-17"})
+	w.want(200, st, b)
+	if b["displayName"] != "Тётя Оля" {
+		t.Fatal(b)
 	}
 }

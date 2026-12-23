@@ -16,19 +16,26 @@ public struct StoredSession: Codable, Sendable {
 }
 
 public enum MatrixError: LocalizedError, Sendable {
-    case notEncrypted, untrustedIdentity(String), noDevices, notReady
+    case notEncrypted, untrustedIdentity(String), noDevices, notReady, needsRecoveryKey, peerNotReady, emptyFile, fileTooBig
     public var errorDescription: String? {
         switch self {
         case .notEncrypted: "Этот чат не зашифрован, поэтому отправка запрещена."
         case let .untrustedIdentity(name): "Ключ безопасности изменился: \(name). Сверьте его голосом, прежде чем продолжать."
         case .noDevices: "У собеседника нет устройства, на которое можно позвонить."
         case .notReady: "Подключение ещё не готово. Попробуйте через несколько секунд."
+        case .emptyFile: "Файл пустой или его не удалось прочитать."
+        case .fileTooBig: "Файл больше 200 МБ. Такие пока не отправляются."
+        case .peerNotReady: "Собеседник ещё завершает вход, и прочитать сообщение он бы не смог. Попробуйте через минуту."
+        case .needsRecoveryKey: "На этом телефоне ещё нет ваших ключей. Сначала введите ключ восстановления со старого телефона."
         }
     }
 }
 
 public struct ChatSummary: Identifiable, Equatable, Sendable {
+    /// Комната, куда уйдёт новое сообщение.
     public let id: String
+    /// Все комнаты с этим человеком. Их сообщения показываются одной лентой.
+    public let rooms: [String]
     public let title: String
     public let peerID: String?
     public let preview: String
@@ -89,8 +96,13 @@ public final class MatrixSession: @unchecked Sendable {
     private var rooms: [Room] = []
     private var joining: Set<String> = []
     private var generation = 0
+    private var sendFailures = 0
+    /// У кого при прошлой проверке ещё не было ключа. Меняется только в `queue`.
+    private var newcomers: Set<String> = []
     private let queue = DispatchQueue(label: "ryadom.rooms")
     private let pins: PinStore
+    /// Подпись телефона и резервная копия ключей настраиваются по сети и при плохой связи занимают минуты.
+    private let encryptionReady: Task<Void, Never>
 
     public var onChats: (@Sendable ([ChatSummary]) -> Void)?
     public var onLink: (@Sendable (LinkState) -> Void)?
@@ -102,6 +114,8 @@ public final class MatrixSession: @unchecked Sendable {
         pins = PinStore(file: folder.appendingPathComponent("pins.json"))
         userID = try client.userId()
         deviceID = try client.deviceId()
+        let encryption = client.encryption()
+        encryptionReady = Task { await encryption.waitForE2eeInitializationTasks() }
     }
 
     // MARK: Вход
@@ -116,7 +130,7 @@ public final class MatrixSession: @unchecked Sendable {
             .sqliteStore(config: SqliteStoreBuilder(dataPath: data.path, cachePath: cache.path)
                 .highEntropyPassphrase(passphrase: storeKey, base64Variant: .padded))
             .crossProcessLockConfig(crossProcessLockConfig: .multiProcess(holderName: process.rawValue))
-            .requestConfig(config: .init(retryLimit: 3, timeout: 30000, maxConcurrentRequests: nil, maxRetryTime: nil))
+            .requestConfig(config: .init(retryLimit: 6, timeout: 30000, maxConcurrentRequests: nil, maxRetryTime: nil))
             .dmRoomDefinition(dmRoomDefinition: .twoMembers)
             // Ключи получают только устройства, подписанные владельцем. Подставленное
             // сервером устройство не сможет ни прочитать сообщение, ни подделать его.
@@ -131,21 +145,27 @@ public final class MatrixSession: @unchecked Sendable {
         return builder.setSessionDelegate(sessionDelegate: delegate)
     }
 
-    /// Первый вход с одноразовым паролем от сервера приглашений.
+    /// Первый вход с одноразовым паролем от сервера приглашений. Возвращается сразу после входа:
+    /// шифрование достраивается в фоне, а если связь оборвалась, то при следующем запуске.
     public static func login(_ credentials: Credentials, deviceName: String, root: URL, storeKey: Data,
                              load: @escaping @Sendable () throws -> StoredSession,
                              save: @escaping @Sendable (StoredSession) -> Void) async throws -> (MatrixSession, StoredSession) {
         guard let server = URL(string: credentials.homeserver) else { throw URLError(.badURL) }
-        let storeID = UUID().uuidString
-        let client = try await builder(server: server, directory: root.appendingPathComponent(storeID), storeKey: storeKey, process: .app,
+        let storeID = UUID().uuidString, folder = root.appendingPathComponent(storeID)
+        let client: Client
+        do {
+            client = try await builder(server: server, directory: folder, storeKey: storeKey, process: .app,
                                        delegate: SessionDelegate(load: load, save: save)).build()
-        try await client.login(username: credentials.userId, password: credentials.password, initialDeviceName: deviceName, deviceId: nil)
+            try await client.login(username: credentials.userId, password: credentials.password, initialDeviceName: deviceName, deviceId: nil)
+        } catch {
+            try? FileManager.default.removeItem(at: folder) // следующая попытка начнёт с новой базы
+            throw error
+        }
         let s = try client.session()
         let stored = StoredSession(accessToken: s.accessToken, refreshToken: s.refreshToken, userID: s.userId, deviceID: s.deviceId,
                                    server: server, storeKey: storeKey, storeID: storeID)
         save(stored)
-        await client.encryption().waitForE2eeInitializationTasks()
-        return (try MatrixSession(client: client, folder: root.appendingPathComponent(storeID)), stored)
+        return (try MatrixSession(client: client, folder: folder), stored)
     }
 
     public static func restore(_ stored: StoredSession, root: URL, process: Process, roomID: String? = nil,
@@ -165,20 +185,37 @@ public final class MatrixSession: @unchecked Sendable {
 
     // MARK: Ключи
 
-    /// Подписан ли этот телефон ключом владельца. Пока нет, семья его сообщениям не доверяет.
+    /// Подписан ли этот телефон ключом владельца. Пока нет, собеседники его сообщениям не доверяют.
     public func isDeviceTrusted() async -> Bool {
-        await client.encryption().waitForE2eeInitializationTasks()
+        await encryptionReady.value
         return client.encryption().verificationState() == .verified
     }
 
     private final class Progress: EnableRecoveryProgressListener { func onUpdate(status _: EnableRecoveryProgress) {} }
 
     /// Создаёт ключ восстановления. Он нужен, чтобы новый телефон прочитал старую переписку.
-    public func createRecoveryKey() async throws -> String {
-        try await client.encryption().enableRecovery(waitForBackupsToUpload: false, key: nil, progressListener: Progress())
+    /// Прерванную попытку можно повторять: недоделанное на сервере заменяется.
+    /// - Parameter replacing: заменить ключ, если на сервере он уже есть, а на телефоне не сохранился.
+    /// - Returns: `nil`, если ключ уже есть, а заменять его не просили.
+    public func createRecoveryKey(replacing: Bool) async throws -> String? {
+        await encryptionReady.value
+        let encryption = client.encryption()
+        switch encryption.recoveryState() {
+        case .enabled: return replacing ? try await encryption.resetRecoveryKey() : nil
+        case .incomplete: throw MatrixError.needsRecoveryKey
+        case .disabled, .unknown: break
+        }
+        do {
+            return try await encryption.enableRecovery(waitForBackupsToUpload: false, key: nil, progressListener: Progress())
+        } catch RecoveryError.BackupExistsOnServer where encryption.recoveryState() == .disabled {
+            // Копия создана, но ответ сервера потерялся. Ключа от неё нет ни у кого, поэтому создаём заново.
+            try await encryption.disableRecovery()
+            return try await encryption.enableRecovery(waitForBackupsToUpload: false, key: nil, progressListener: Progress())
+        }
     }
 
     public func recover(key: String) async throws {
+        await encryptionReady.value
         try await client.encryption().recover(recoveryKey: key.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
@@ -189,6 +226,23 @@ public final class MatrixSession: @unchecked Sendable {
         return pins.check(user, key) == false
     }
 
+    /// Сервер ответил, что ключей у человека ещё нет. Если ответа нет из-за связи, это не повод останавливать отправку.
+    func lacksKeys(_ user: String) async -> Bool {
+        guard user != userID else { return false }
+        do {
+            guard try await client.encryption().userIdentity(userId: user, fallbackToServer: true) != nil else {
+                queue.sync { _ = newcomers.insert(user) }
+                return true
+            }
+            // Ключ человека появляется чуть раньше, чем подпись его телефона, а без неё сообщение он не прочтёт.
+            if queue.sync(execute: { newcomers.contains(user) }) {
+                try? await Task.sleep(for: .seconds(5))
+                queue.sync { _ = newcomers.remove(user) }
+            }
+            return false
+        } catch { return false }
+    }
+
     public func acceptIdentity(of user: String) async throws {
         guard let key = try await fingerprint(of: user) else { throw MatrixError.notReady }
         pins.accept(user, key)
@@ -196,6 +250,29 @@ public final class MatrixSession: @unchecked Sendable {
 
     public func fingerprint(of user: String) async throws -> String? {
         try await client.encryption().userIdentity(userId: user, fallbackToServer: true)?.masterKey()
+    }
+
+    /// Код, который двое сравнивают при встрече. `nil`, пока у собеседника нет ключа.
+    public func safetyCode(with user: String) async throws -> [String]? {
+        guard let mine = try await fingerprint(of: userID), let theirs = try await fingerprint(of: user) else { return nil }
+        return SafetyCode.make((userID, mine), (user, theirs))
+    }
+
+    // MARK: Фото профиля
+
+    /// Фото профиля не переписка: оно лежит на сервере без сквозного шифрования, и его видят все контакты.
+    public func setPhoto(_ jpeg: Data?) async throws {
+        if let jpeg { try await client.uploadAvatar(mimeType: "image/jpeg", data: jpeg) } else { try await client.removeAvatar() }
+    }
+
+    /// Адрес фото. По нему видно, что человек поставил новое.
+    public func photoAddress(of user: String) async throws -> String? {
+        let address = try await client.getProfile(userId: user).avatarUrl
+        return address?.isEmpty == false ? address : nil
+    }
+
+    public func photo(at address: String) async throws -> Data {
+        try await client.getMediaContent(mediaSource: MediaSource.fromUrl(url: address), progressWatcher: nil)
     }
 
     // MARK: Синхронизация
@@ -216,18 +293,44 @@ public final class MatrixSession: @unchecked Sendable {
         func onMessage(message: ToDeviceMessage) { f(message) }
     }
 
+    private final class QueueObserver: SendQueueRoomErrorListener {
+        let f: @Sendable () -> Void
+        init(_ f: @escaping @Sendable () -> Void) { self.f = f }
+        func onError(roomId _: String, error _: ClientError) { f() }
+    }
+
+    /// После сетевой ошибки SDK останавливает отправку в этом чате и сам её не возобновляет.
+    private func resumeSending(after seconds: Double) {
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(seconds))
+            await self?.client.enableAllSendQueues(enable: true)
+        }
+    }
+
     public func start() async throws {
         if let sync { await sync.start(); return }
+        handles = [] // прошлая попытка могла оборваться на середине
         // Подписка на сигналы раньше синхронизации, иначе можно потерять предложение звонка.
         handles.append(client.subscribeToCustomToDeviceMessages(eventTypes: [CallSignal.eventType], listener: SignalObserver { [weak self] message in
             self?.receive(message)
         }))
         if let handle = try client.setDelegate(delegate: AuthDelegate { [weak self] in self?.onRevoked?() }) { handles.append(handle) }
+        handles.append(client.subscribeToSendQueueStatus(listener: QueueObserver { [weak self] in
+            guard let self else { return }
+            queue.async {
+                self.sendFailures += 1
+                self.resumeSending(after: min(3 * pow(1.7, Double(self.sendFailures - 1)), 60))
+            }
+        }))
         let service = try await client.syncService().withOfflineMode().withSharePos(enable: true).finish()
         sync = service
         handles.append(service.state(listener: StateObserver { [weak self] state in
             switch state {
-            case .running: self?.onLink?(.online)
+            case .running:
+                guard let self else { return }
+                queue.async { self.sendFailures = 0 }
+                resumeSending(after: 0)
+                onLink?(.online)
             case .offline, .error, .terminated: self?.onLink?(.offline)
             case .idle: self?.onLink?(.connecting)
             }
@@ -267,7 +370,7 @@ public final class MatrixSession: @unchecked Sendable {
             generation += 1
             let current = generation
             for room in snapshot where room.membership() == .invited && joining.insert(room.id()).inserted {
-                // Чужих на сервере нет, поэтому приглашения внутри семьи принимаются сами.
+                // Чужих на сервере нет, поэтому приглашения принимаются сами.
                 Task {
                     do { try await room.join() } catch { self.forgetJoin(room.id()) }
                 }
@@ -282,26 +385,87 @@ public final class MatrixSession: @unchecked Sendable {
         var chats: [ChatSummary] = []
         for room in rooms where room.membership() == .joined {
             guard let info = try? await room.roomInfo() else { continue }
-            var preview = "", date: Date?
-            switch await room.latestEvent() {
-            case let .remote(timestamp, _, isOwn, _, content):
-                preview = (isOwn ? "Вы: " : "") + ChatMessage.preview(content)
-                date = timestamp.date
-            case let .local(timestamp, _, _, content, _):
-                preview = "Вы: " + ChatMessage.preview(content)
-                date = timestamp.date
-            default: break
-            }
-            chats.append(ChatSummary(id: info.id, title: info.displayName ?? "Чат", peerID: info.isDm ? info.heroes.first?.userId : nil,
+            let last = await Self.lastMessage(room)
+            let preview = last.map { ($0.isOwn ? "Вы: " : "") + $0.text } ?? "", date = last?.date
+            chats.append(ChatSummary(id: info.id, rooms: [info.id], title: info.displayName ?? "Чат", peerID: peer(info),
                                      preview: preview, date: date, unread: Int(info.numUnreadMessages), isFavourite: info.isFavourite))
         }
-        let result = chats
+        let result = Self.joined(chats)
         queue.async { if number == self.generation { self.onChats?(result) } } // устаревший снимок не затирает новый
     }
 
+    /// Собеседник, если в комнате двое. Пометку личного чата SDK ставит позже, чем появляется комната, поэтому на неё не полагаемся.
+    private func peer(_ info: RoomInfo) -> String? {
+        guard info.isDm || info.rawName == nil && info.activeMembersCount == 2 else { return nil }
+        return info.heroes.first { $0.userId != userID }?.userId
+    }
+
+    /// Второй чат с тем же человеком появляется, если двое начали его одновременно. В списке это одна строка.
+    static func joined(_ chats: [ChatSummary]) -> [ChatSummary] {
+        chats.compactMap { chat in
+            guard let peer = chat.peerID else { return chat }
+            let same = chats.filter { $0.peerID == peer }
+            if same.count == 1 { return chat }
+            guard preferred(same.map { ($0.id, $0.date) }) == chat.id else { return nil }
+            return ChatSummary(id: chat.id, rooms: same.map(\.id).sorted(), title: chat.title, peerID: peer, preview: chat.preview, date: chat.date,
+                               unread: same.reduce(0) { $0 + $1.unread }, isFavourite: same.contains(where: \.isFavourite))
+        }
+    }
+
+    /// Служебные события, например создание чата, сообщением не считаются.
+    private static func lastMessage(_ room: Room) async -> (text: String, date: Date, isOwn: Bool)? {
+        switch await room.latestEvent() {
+        case let .remote(timestamp, _, isOwn, _, content):
+            guard case .msgLike = content else { return nil }
+            return (ChatMessage.preview(content), timestamp.date, isOwn)
+        case let .local(timestamp, _, _, content, _): return (ChatMessage.preview(content), timestamp.date, true)
+        default: return nil
+        }
+    }
+
+    /// Из нескольких чатов с одним человеком оба телефона должны выбрать один и тот же: где новее сообщение,
+    /// а при равенстве с меньшим номером. Версия Android выбирает так же.
+    static func preferred(_ rooms: [(id: String, date: Date?)]) -> String? {
+        rooms.min { a, b in
+            let first = a.date ?? .distantPast, second = b.date ?? .distantPast
+            return first == second ? a.id < b.id : first > second
+        }?.id
+    }
+
+    /// Сразу после принятия приглашения участники ещё не загружены. Не дождавшись их, мы создали бы второй чат.
+    private static func filledInfo(_ room: Room) async -> RoomInfo? {
+        for _ in 0 ..< 25 {
+            guard let info = try? await room.roomInfo() else { return nil }
+            if info.activeMembersCount > 0 { return info }
+            try? await Task.sleep(for: .milliseconds(200))
+        }
+        return nil
+    }
+
+    private func existingRoom(with user: String) async -> String? {
+        var found: [(id: String, date: Date?)] = []
+        for room in client.rooms() where room.membership() == .joined || room.membership() == .invited {
+            guard let info = await Self.filledInfo(room), info.activeMembersCount == 2, info.heroes.contains(where: { $0.userId == user }) else { continue }
+            if room.membership() == .invited { guard (try? await room.join()) != nil else { continue } }
+            found.append((room.id(), await Self.lastMessage(room)?.date))
+        }
+        return Self.preferred(found)
+    }
+
+    #if DEBUG
+    /// Вторая комната с тем же человеком: только для проверки склейки.
+    public func secondRoom(with user: String) async throws -> String { try await newRoom(with: user) }
+    public func hasJoined(_ room: String) -> Bool { (try? client.getRoom(roomId: room))??.membership() == .joined }
+    #endif
+
     /// Личный чат с человеком: существующий или новый, всегда зашифрованный.
     public func directRoom(with user: String) async throws -> String {
+        if let id = await existingRoom(with: user) { return id }
         if let room = try client.getDmRoom(userId: user), room.membership() != .left { return room.id() }
+        return try await newRoom(with: user)
+    }
+
+    private func newRoom(with user: String) async throws -> String {
         let id = try await client.createRoom(request: .init(
             name: nil, isEncrypted: true, isDirect: true, visibility: .private, preset: .trustedPrivateChat,
             invite: [user], historyVisibilityOverride: .invited))
@@ -309,10 +473,23 @@ public final class MatrixSession: @unchecked Sendable {
         return id
     }
 
-    public func chat(_ roomID: String) async throws -> ChatTimeline {
+    public func chat(_ roomID: String) async throws -> Dialog { try await chat([roomID]) }
+
+    public func chat(_ rooms: [String]) async throws -> Dialog {
+        var parts: [ChatTimeline] = []
+        for room in rooms { parts.append(try await timeline(room)) }
+        return Dialog(parts)
+    }
+
+    private func timeline(_ roomID: String) async throws -> ChatTimeline {
         guard let room = try client.getRoom(roomId: roomID) else { throw MatrixError.notReady }
         guard try await room.latestEncryptionState() == .encrypted else { throw MatrixError.notEncrypted }
         return try await ChatTimeline(room: room, session: self)
+    }
+
+    public func setFavourite(_ roomID: String, _ on: Bool) async throws {
+        guard let room = try client.getRoom(roomId: roomID) else { throw MatrixError.notReady }
+        try await room.setIsFavourite(isFavourite: on, tagOrder: nil)
     }
 
     // MARK: Push
@@ -328,7 +505,7 @@ public final class MatrixSession: @unchecked Sendable {
     public func notificationText(roomID: String, eventID: String) async throws -> (sender: String, room: String?, body: String)? {
         let notifications = try await client.notificationClient(processSetup: .multipleProcesses)
         guard case let .event(item) = try await notifications.getNotification(roomId: roomID, eventId: eventID) else { return nil }
-        let sender = item.senderInfo.displayName ?? "Семья"
+        let sender = item.senderInfo.displayName ?? "Рядом"
         guard case let .timeline(event) = item.event, case let .messageLike(content) = try event.content(),
               case let .roomMessage(type, _) = content else { return (sender, nil, "Новое сообщение") }
         return (sender, item.roomInfo.isDm ? nil : item.roomInfo.displayName, ChatMessage.text(of: type))

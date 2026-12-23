@@ -21,6 +21,7 @@ public struct CallMachine: Sendable {
         case applyOffer(sdp: String)        // установить предложение и создать ответ
         case applyAnswer(sdp: String)
         case addCandidates([CallSignal.Candidate])
+        case peerCamera(Bool)               // собеседник включил или выключил камеру
         case claimAnswer                    // сообщить серверу, что трубку взяли здесь
         case sendHangup
         case reportServer(ServerAction)
@@ -38,6 +39,9 @@ public struct CallMachine: Sendable {
     public private(set) var phase: Phase = .ringing
     /// Устройство собеседника, с которым идёт разговор. Остальные сигналы отбрасываются.
     public private(set) var peerDevice: String?
+
+    /// Собеседник позвонил с камерой.
+    public private(set) var offersVideo = false
 
     private var pendingOffer: String?
     private var answered = false
@@ -115,15 +119,17 @@ public struct CallMachine: Sendable {
         if let peerDevice, peerDevice != sender.deviceID { return [] }
 
         switch signal.body {
-        case let .offer(sdp, _, restart):
+        case let .offer(sdp, video, restart):
             guard direction == .incoming else { return [] }
             peerDevice = sender.deviceID
             if answered {
                 guard restart || !remoteReady else { return [] }
-                return acceptRemote(.applyOffer(sdp: sdp))
+                if !restart { offersVideo = video }
+                return acceptRemote(.applyOffer(sdp: sdp)) + (video && !restart ? [.peerCamera(true)] : [])
             }
             pendingOffer = sdp
-            return []
+            offersVideo = video
+            return video ? [.peerCamera(true)] : []
 
         case let .answer(sdp):
             guard direction == .outgoing else { return [] }
@@ -135,6 +141,8 @@ public struct CallMachine: Sendable {
             if remoteReady { return [.addCandidates(list)] }
             early += list
             return []
+
+        case let .camera(on): return [.peerCamera(on)]
 
         case .hangup:
             if direction == .outgoing && peerDevice == nil {
@@ -164,14 +172,17 @@ public struct CallHistoryItem: Codable, Identifiable, Equatable, Sendable {
     public let startedAt: Date
     public let duration: TimeInterval?
     public let reason: CallMachine.EndReason
+    /// Нет в записях, сделанных до появления видео.
+    public let isVideo: Bool?
     public var isMissed: Bool { direction == .incoming && reason == .missed }
 
-    public init(id: String, peer: String, direction: CallMachine.Direction, startedAt: Date, duration: TimeInterval?, reason: CallMachine.EndReason) {
+    public init(id: String, peer: String, direction: CallMachine.Direction, startedAt: Date, duration: TimeInterval?, reason: CallMachine.EndReason, isVideo: Bool = false) {
         self.id = id
         self.peer = peer
         self.direction = direction
         self.startedAt = startedAt
         self.duration = duration
         self.reason = reason
+        self.isVideo = isVideo
     }
 }

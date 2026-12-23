@@ -23,6 +23,7 @@ type App struct {
 	log      *slog.Logger
 	now      func() time.Time
 	redeemMu sync.Mutex
+	nameMu   sync.Mutex
 }
 
 type badRequest string
@@ -48,6 +49,10 @@ func (a *App) fail(w http.ResponseWriter, err error) {
 		code, status, msg = "invite_invalid", 410, err.Error()
 	case errors.Is(err, errBirthday):
 		code, status, msg = "birthday_required", 422, err.Error()
+	case errors.Is(err, errNameNeeded):
+		code, status, msg = "name_required", 422, err.Error()
+	case errors.Is(err, errNameTaken):
+		code, status, msg = "name_taken", 409, err.Error()
 	case errors.Is(err, errCode):
 		code, status, msg = "code_wrong", 403, err.Error()
 	case errors.Is(err, errSignature):
@@ -144,6 +149,10 @@ func (a *App) authed(admin bool, h func(session, http.ResponseWriter, *http.Requ
 	}
 }
 
+func (a *App) me(s session) any {
+	return map[string]any{"userId": s.UserID, "displayName": s.DisplayName, "role": s.Role, "deviceId": s.DeviceID, "familyName": a.cfg.FamilyName, "canRename": true}
+}
+
 func (a *App) reply(w http.ResponseWriter) func(any, error) {
 	return func(v any, err error) {
 		if err != nil {
@@ -215,7 +224,19 @@ func (a *App) routes() http.Handler {
 		return nil, a.completeClaim(r.Context(), r.PathValue("id"), s.UserID, s.DisplayName)
 	}))
 	m.HandleFunc("GET /gate/v1/me", a.authed(false, func(s session, _ http.ResponseWriter, _ *http.Request) (any, error) {
-		return map[string]any{"userId": s.UserID, "displayName": s.DisplayName, "role": s.Role, "deviceId": s.DeviceID, "familyName": a.cfg.FamilyName}, nil
+		return a.me(s), nil
+	}))
+	m.HandleFunc("PUT /gate/v1/me/name", a.authed(false, func(s session, w http.ResponseWriter, r *http.Request) (any, error) {
+		in, err := decode[struct {
+			DisplayName string `json:"displayName"`
+		}](w, r)
+		if err != nil {
+			return nil, err
+		}
+		if s.DisplayName, err = a.rename(r.Context(), s.UserID, in.DisplayName); err != nil {
+			return nil, err
+		}
+		return a.me(s), nil
 	}))
 	m.HandleFunc("GET /gate/v1/members", a.authed(false, func(session, http.ResponseWriter, *http.Request) (any, error) {
 		return a.store.members()

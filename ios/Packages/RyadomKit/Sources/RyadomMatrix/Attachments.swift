@@ -1,0 +1,146 @@
+import Foundation
+import MatrixRustSDK
+
+/// Фото, видео или файл в сообщении. Файл и миниатюра зашифрованы на телефоне отправителя,
+/// ключ лежит внутри зашифрованного сообщения, поэтому сервер хранит только шифротекст.
+public struct Attachment: Equatable, Hashable, Sendable {
+    public enum Kind: String, Sendable { case photo, video, audio, file }
+
+    public let kind: Kind
+    public let name: String
+    public let mimeType: String
+    public let size: Int64?
+    public let width, height: Int?
+    public let duration: TimeInterval?
+    public let caption: String?
+    /// Адрес вместе с ключом расшифровки. Не показывать и не писать в журналы.
+    let source: String
+    let thumbnail: String?
+
+    /// Имя для временных файлов и кеша.
+    public let id: String
+
+    init(_ kind: Kind, name: String, mime: String?, size: UInt64?, width: UInt64? = nil, height: UInt64? = nil, duration: TimeInterval? = nil,
+         caption: String?, source: MediaSource, thumbnail: MediaSource?) {
+        self.kind = kind
+        self.name = name
+        mimeType = mime ?? "application/octet-stream"
+        self.size = size.map { Int64(clamping: $0) }
+        self.width = width.map { Int(clamping: $0) }
+        self.height = height.map { Int(clamping: $0) }
+        self.duration = duration
+        self.caption = caption?.isEmpty == false ? caption : nil
+        self.source = source.toJson()
+        self.thumbnail = thumbnail?.toJson()
+        id = String(source.url().map { $0.isLetter || $0.isNumber ? $0 : "_" })
+    }
+
+    public init?(_ type: MessageType) {
+        switch type {
+        case let .image(c):
+            self.init(.photo, name: c.filename, mime: c.info?.mimetype ?? "image/jpeg", size: c.info?.size, width: c.info?.width, height: c.info?.height,
+                      caption: c.caption, source: c.source, thumbnail: c.info?.thumbnailSource)
+        case let .video(c):
+            self.init(.video, name: c.filename, mime: c.info?.mimetype ?? "video/mp4", size: c.info?.size, width: c.info?.width, height: c.info?.height,
+                      duration: c.info?.duration, caption: c.caption, source: c.source, thumbnail: c.info?.thumbnailSource)
+        case let .audio(c):
+            self.init(.audio, name: c.filename, mime: c.info?.mimetype, size: c.info?.size, duration: c.info?.duration, caption: c.caption, source: c.source, thumbnail: nil)
+        case let .file(c):
+            self.init(.file, name: c.filename, mime: c.info?.mimetype, size: c.info?.size, caption: c.caption, source: c.source, thumbnail: c.info?.thumbnailSource)
+        default: return nil
+        }
+    }
+
+    /// Имя без частей пути: его прислал другой человек.
+    public var safeName: String {
+        let clean = name.components(separatedBy: CharacterSet(charactersIn: "/\\:").union(.controlCharacters)).joined(separator: "_")
+        let trimmed = String(clean.drop { $0 == "." }.suffix(120))
+        return trimmed.isEmpty ? "файл" : trimmed
+    }
+}
+
+/// Готовый к отправке файл: уже сжатый и без сведений о месте съёмки.
+public struct Outgoing: Sendable {
+    public struct Thumbnail: Sendable {
+        public let jpeg: Data
+        public let width, height: Int
+        public init(jpeg: Data, width: Int, height: Int) {
+            self.jpeg = jpeg
+            self.width = width
+            self.height = height
+        }
+    }
+
+    public let kind: Attachment.Kind
+    public let file: URL
+    public let mimeType: String
+    public let width, height: Int?
+    public let duration: TimeInterval?
+    public let thumbnail: Thumbnail?
+
+    public init(kind: Attachment.Kind, file: URL, mimeType: String, width: Int? = nil, height: Int? = nil, duration: TimeInterval? = nil, thumbnail: Thumbnail? = nil) {
+        self.kind = kind
+        self.file = file
+        self.mimeType = mimeType
+        self.width = width
+        self.height = height
+        self.duration = duration
+        self.thumbnail = thumbnail
+    }
+
+    public static let limit: Int64 = 200 << 20
+    public var size: Int64 { ((try? file.resourceValues(forKeys: [.fileSizeKey]))?.fileSize).map(Int64.init) ?? 0 }
+}
+
+extension ChatTimeline {
+    /// Возвращается, когда SDK забрал файл в очередь: после этого исходный файл можно удалить.
+    public func send(_ item: Outgoing, caption: String? = nil, replyTo eventID: String? = nil) async throws {
+        guard item.size > 0 else { throw MatrixError.emptyFile }
+        guard item.size <= Outgoing.limit else { throw MatrixError.fileTooBig }
+        try await requireEncryption()
+        let params = UploadParameters(source: .file(filename: item.file.path), caption: caption?.isEmpty == false ? caption : nil, formattedCaption: nil,
+                                      mentions: nil, inReplyTo: eventID, extraContentJson: nil)
+        let size = UInt64(item.size), width = item.width.map(UInt64.init), height = item.height.map(UInt64.init)
+        let info = item.thumbnail.map { ThumbnailInfo(height: UInt64($0.height), width: UInt64($0.width), mimetype: "image/jpeg", size: UInt64($0.jpeg.count)) }
+        let picture = item.thumbnail.map { UploadSource.data(bytes: $0.jpeg, filename: "thumbnail.jpg") }
+        let handle: SendAttachmentJoinHandle = switch item.kind {
+        case .photo:
+            try timeline.sendImage(params: params, thumbnailSource: picture, imageInfo: .init(
+                height: height, width: width, mimetype: item.mimeType, size: size, thumbnailInfo: info, thumbnailSource: nil, blurhash: nil, isAnimated: nil))
+        case .video:
+            try timeline.sendVideo(params: params, thumbnailSource: picture, videoInfo: .init(
+                duration: item.duration, height: height, width: width, mimetype: item.mimeType, size: size, thumbnailInfo: info, thumbnailSource: nil, blurhash: nil))
+        case .audio, .file:
+            try timeline.sendFile(params: params, fileInfo: .init(mimetype: item.mimeType, size: size, thumbnailInfo: nil, thumbnailSource: nil))
+        }
+        try await handle.join()
+    }
+}
+
+extension MatrixSession {
+    private final class Watcher: ProgressWatcher {
+        let f: @Sendable (Double) -> Void
+        init(_ f: @escaping @Sendable (Double) -> Void) { self.f = f }
+        func transmissionProgress(progress: TransmissionProgress) {
+            if progress.total > 0 { f(Double(progress.current) / Double(progress.total)) }
+        }
+    }
+
+    /// Миниатюра, а если отправитель её не приложил, то само фото, когда оно небольшое.
+    public func preview(of item: Attachment) async throws -> Data? {
+        if let thumbnail = item.thumbnail { return try await client.getMediaContent(mediaSource: .fromJson(json: thumbnail), progressWatcher: nil) }
+        guard item.kind == .photo, item.size ?? .max < 12 << 20 else { return nil }
+        return try await client.getMediaContent(mediaSource: .fromJson(json: item.source), progressWatcher: nil)
+    }
+
+    /// Скачивает и расшифровывает файл в папку приложения.
+    public func download(_ item: Attachment, to folder: URL, progress: @escaping @Sendable (Double) -> Void = { _ in }) async throws -> URL {
+        let own = folder.appendingPathComponent(item.id, isDirectory: true), result = own.appendingPathComponent(item.safeName)
+        if FileManager.default.fileExists(atPath: result.path) { return result }
+        try FileManager.default.createDirectory(at: own, withIntermediateDirectories: true)
+        let handle = try await client.getMediaFile(mediaSource: .fromJson(json: item.source), filename: nil, mimeType: item.mimeType, useCache: false,
+                                                   tempDir: own.path, progressWatcher: Watcher(progress))
+        guard try handle.persist(path: result.path) else { throw MatrixError.notReady }
+        return result
+    }
+}

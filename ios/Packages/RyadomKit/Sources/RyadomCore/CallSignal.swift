@@ -20,6 +20,8 @@ public struct CallSignal: Codable, Equatable, Sendable {
         case offer(sdp: String, video: Bool, restart: Bool)
         case answer(sdp: String)
         case candidates([Candidate])
+        /// Камера отправителя включена или выключена. Старые версии этот сигнал пропускают.
+        case camera(on: Bool)
         case hangup
     }
 
@@ -36,7 +38,7 @@ public struct CallSignal: Codable, Equatable, Sendable {
         self.body = body
     }
 
-    private enum Keys: String, CodingKey { case v, call, device, ts, type, sdp, video, restart, candidates }
+    private enum Keys: String, CodingKey { case v, call, device, ts, type, sdp, video, restart, candidates, on }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
@@ -52,6 +54,7 @@ public struct CallSignal: Codable, Equatable, Sendable {
                           restart: try c.decodeIfPresent(Bool.self, forKey: .restart) ?? false)
         case "answer": body = .answer(sdp: try c.decode(String.self, forKey: .sdp))
         case "candidates": body = .candidates(try c.decode([Candidate].self, forKey: .candidates))
+        case "camera": body = .camera(on: try c.decode(Bool.self, forKey: .on))
         case "hangup": body = .hangup
         default: throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "неизвестный сигнал")
         }
@@ -75,6 +78,9 @@ public struct CallSignal: Codable, Equatable, Sendable {
         case let .candidates(list):
             try c.encode("candidates", forKey: .type)
             try c.encode(list, forKey: .candidates)
+        case let .camera(on):
+            try c.encode("camera", forKey: .type)
+            try c.encode(on, forKey: .on)
         case .hangup: try c.encode("hangup", forKey: .type)
         }
     }

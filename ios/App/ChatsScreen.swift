@@ -1,10 +1,13 @@
 import RyadomCore
 import RyadomMatrix
+import QuickLook
 import SwiftUI
 
 struct ChatsScreen: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.isWide) private var isWide
     @State private var search = ""
+    @State private var isWriting = false
 
     private var chats: [ChatSummary] {
         let sorted = model.chats.sorted {
@@ -15,28 +18,64 @@ struct ChatsScreen: View {
 
     var body: some View {
         @Bindable var model = model
-        NavigationStack(path: $model.chatPath) {
+        // На широком экране чат открывается справа, а не поверх списка.
+        NavigationStack(path: isWide ? .constant([]) : $model.chatPath) {
             List(chats) { chat in
-                NavigationLink(value: chat.id) { ChatRow(chat: chat) }
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
+                Button { model.chatPath = [chat.id] } label: { ChatRow(chat: chat) }
+                    .buttonStyle(RowButton(isSelected: isWide && chat.rooms.contains(model.chatPath.last ?? "")))
+                    .plainRow()
+                    .contextMenu { pin(chat) }
+                    .swipeActions(edge: .leading) { pin(chat).tint(Color.accent) }
             }
             .listStyle(.plain)
+            .environment(\.defaultMinListRowHeight, 0)
+            .contentMargins(.bottom, 80, for: .scrollContent) // последний чат не прячется под кнопкой
             .clearList()
             .overlay {
-                if model.chats.isEmpty {
-                    ContentUnavailableView {
-                        Label("Здесь будут чаты", systemImage: "bubble.left.and.bubble.right")
-                    } description: { Text("Откройте вкладку «Семья» и напишите первым.") } actions: {
-                        Button("Выбрать, кому написать") { model.tab = .contacts }.buttonStyle(BigButton()).padding(.horizontal, 32)
-                    }
+                if model.chats.isEmpty { empty } else if chats.isEmpty { ContentUnavailableView.search(text: search) }
+            }
+            .overlay(alignment: .bottomTrailing) {
+                if !model.contacts.isEmpty, search.isEmpty { newChat }
+            }
+            .navigationTitle("Чаты").toolbarTitleDisplayMode(.inlineLarge)
+            .toolbar {
+                if model.link == .offline {
+                    ToolbarItem(placement: .topBarTrailing) { Label("Нет сети", systemImage: "wifi.slash").labelStyle(.titleAndIcon).font(.footnote).foregroundStyle(Color.dim) }
                 }
             }
-            .navigationTitle("Чаты")
-            .toolbar { if model.link == .offline { ToolbarItem(placement: .topBarTrailing) { Label("Нет сети", systemImage: "wifi.slash").labelStyle(.titleAndIcon).font(.footnote) } } }
-            .searchable(text: $search, prompt: "Найти чат")
+            .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: "Поиск")
             .refreshable { await model.refresh() }
             .navigationDestination(for: String.self) { ChatScreen(roomID: $0) }
+            .sheet(isPresented: $isWriting) { NewChatSheet() }
+        }
+    }
+
+    private func pin(_ chat: ChatSummary) -> some View {
+        Button(chat.isFavourite ? "Открепить" : "Закрепить", systemImage: chat.isFavourite ? "pin.slash" : "pin") { Task { await model.setPinned(chat) } }
+    }
+
+    private var newChat: some View {
+        Button { isWriting = true } label: {
+            Image(systemName: "square.and.pencil").font(.system(size: 22)).foregroundStyle(.white)
+                .frame(width: 56, height: 56)
+                .background(Color.deep, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                .shadow(color: .deep.opacity(0.35), radius: 9, y: 5)
+        }
+        .buttonStyle(PressButton())
+        .accessibilityLabel("Новый чат")
+        .padding(18)
+    }
+
+    private var empty: some View {
+        ContentUnavailableView {
+            Label("Здесь будут чаты", systemImage: "bubble.left").symbolVariant(.none)
+        } description: {
+            Text(model.contacts.isEmpty ? "Сначала пригласите кого-нибудь на вкладке «Контакты»." : "Выберите, кому написать первым.")
+        } actions: {
+            Button(model.contacts.isEmpty ? "Открыть контакты" : "Написать") {
+                if model.contacts.isEmpty { model.tab = .contacts } else { isWriting = true }
+            }
+            .buttonStyle(BigButton()).frame(maxWidth: 280)
         }
     }
 }
@@ -45,31 +84,81 @@ private struct ChatRow: View {
     @Environment(AppModel.self) private var model
     let chat: ChatSummary
 
+    private var preview: Text {
+        let mine = "Вы: "
+        if chat.preview.isEmpty { return Text("Напишите первым").foregroundStyle(Color.dim) }
+        guard chat.preview.hasPrefix(mine) else { return Text(chat.preview).foregroundStyle(Color.dim) }
+        return Text(mine).foregroundStyle(Color.ink) + Text(chat.preview.dropFirst(mine.count)).foregroundStyle(Color.dim)
+    }
+
     var body: some View {
-        HStack(spacing: 14) {
-            Avatar(name: model.title(of: chat), id: chat.peerID ?? chat.id, size: 62)
-            VStack(alignment: .leading, spacing: 4) {
-                HStack {
-                    Text(model.title(of: chat)).font(.title3.weight(.semibold)).lineLimit(1)
-                    if chat.isFavourite { Image(systemName: "pin.fill").font(.caption).foregroundStyle(.secondary) }
-                    Spacer()
-                    if let date = chat.date {
-                        Text(date, format: Calendar.current.isDateInToday(date) ? .dateTime.hour().minute() : .dateTime.day().month(.abbreviated))
-                            .font(.subheadline).foregroundStyle(.secondary)
-                    }
+        HStack(spacing: 12) {
+            Avatar(name: model.title(of: chat), id: chat.peerID ?? chat.id)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text(model.title(of: chat)).font(.callout.weight(.semibold)).foregroundStyle(Color.ink).lineLimit(1)
+                    Spacer(minLength: 6)
+                    if let date = chat.date { Text(date.brief).font(.footnote.monospacedDigit()).foregroundStyle(Color.dim) }
                 }
-                HStack {
-                    Text(chat.preview.isEmpty ? "Напишите первым" : chat.preview).foregroundStyle(.secondary).lineLimit(2)
-                    Spacer()
+                HStack(spacing: 6) {
+                    preview.font(.subheadline).lineLimit(1)
+                    Spacer(minLength: 6)
                     if chat.unread > 0 {
-                        Text("\(chat.unread)").font(.subheadline.bold().monospacedDigit()).foregroundStyle(Color.onAccent)
-                            .padding(.horizontal, 9).padding(.vertical, 3).background(.accent, in: Capsule())
+                        Text("\(chat.unread)").font(.footnote.weight(.semibold).monospacedDigit()).foregroundStyle(.white)
+                            .padding(.horizontal, 7).frame(minWidth: 22, minHeight: 22).background(Color.deep, in: Capsule())
+                            .accessibilityLabel("Непрочитанных: \(chat.unread)")
+                    } else if chat.isFavourite {
+                        Image(systemName: "pin").font(.footnote).foregroundStyle(Color.dim).accessibilityLabel("Закреплён")
                     }
                 }
             }
         }
-        .padding(.vertical, 6)
+        .padding(.vertical, 9)
         .accessibilityElement(children: .combine)
+    }
+}
+
+extension Date {
+    /// Время сегодня, «вчера», а раньше число и месяц.
+    var brief: String {
+        if Calendar.current.isDateInToday(self) { return formatted(.dateTime.hour().minute().locale(.russian)) }
+        if Calendar.current.isDateInYesterday(self) { return "вчера" }
+        return formatted(.dateTime.day().month(.abbreviated).locale(.russian))
+    }
+}
+
+extension Locale { static let russian = Locale(identifier: "ru_RU") }
+
+struct NewChatSheet: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    @State private var search = ""
+
+    private var people: [Member] {
+        model.contacts.filter { search.isEmpty || $0.displayName.localizedCaseInsensitiveContains(search) }
+            .sorted { $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending }
+    }
+
+    var body: some View {
+        NavigationStack {
+            List(people) { member in
+                Button {
+                    dismiss()
+                    Task { await model.openChat(with: member) }
+                } label: {
+                    HStack(spacing: 12) {
+                        Avatar(name: member.displayName, id: member.userId, size: 42)
+                        Text(member.displayName).font(.callout.weight(.semibold)).foregroundStyle(Color.ink)
+                    }
+                    .padding(.vertical, 8)
+                }
+                .buttonStyle(RowButton()).plainRow()
+            }
+            .listStyle(.plain).clearList()
+            .navigationTitle("Кому написать").navigationBarTitleDisplayMode(.inline)
+            .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: "Найти контакт")
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Отмена") { dismiss() } } }
+        }
     }
 }
 
@@ -80,27 +169,51 @@ final class ChatModel {
     private(set) var changed: [String] = []
     var error: String?
     private var session: MatrixSession?
-    private var timeline: ChatTimeline?
+    private var timeline: Dialog?
     private var isLoadingOlder = false
 
-    func open(_ room: String, _ model: AppModel) async {
+    func open(_ rooms: [String], _ model: AppModel) async {
+        #if DEBUG
+        if Demo.isOn {
+            messages = Demo.messages
+            isReady = true
+            return
+        }
+        #endif
         do {
             let (matrix, _) = try await model.connect()
             // Сразу после запуска комната может ещё не загрузиться из базы.
             for attempt in 0 ..< 20 {
-                do { timeline = try await matrix.chat(room); break } catch MatrixError.notReady where attempt < 19 { try await Task.sleep(for: .milliseconds(250)) }
+                do { timeline = try await matrix.chat(rooms); break } catch MatrixError.notReady where attempt < 19 { try await Task.sleep(for: .milliseconds(250)) }
             }
             await timeline?.observe { list in Task { @MainActor [weak self] in self?.messages = list } }
-            isReady = true
+            isReady = true // писать можно сразу, старые сообщения подгрузятся следом
             session = matrix
+            loadOlder()
             changed = await timeline?.changedIdentities() ?? []
             await timeline?.markRead()
-        } catch is CancellationError {} catch { self.error = error.localizedDescription }
+        } catch is CancellationError {} catch { self.error = error.userText }
     }
 
-    func act(_ work: @escaping (ChatTimeline) async throws -> Void) {
+    func act(_ work: @escaping (Dialog) async throws -> Void, onError: @escaping () -> Void = {}) {
         guard let timeline else { return }
-        Task { do { try await work(timeline) } catch { self.error = error.localizedDescription } }
+        Task {
+            do { try await work(timeline) } catch {
+                self.error = error.userText
+                onError()
+            }
+        }
+    }
+
+    /// Файлы уходят по порядку, подпись и ответ у первого.
+    func send(_ files: [Outgoing], caption: String, replyTo: String?) {
+        guard let timeline else { return files.forEach(MediaPrep.discard) }
+        Task {
+            for (index, file) in files.enumerated() {
+                do { try await timeline.send(file, caption: index == 0 ? caption : nil, replyTo: index == 0 ? replyTo : nil) } catch { self.error = error.userText }
+                MediaPrep.discard(file) // очередь уже держит свою зашифрованную копию
+            }
+        }
     }
 
     func acceptKeys() {
@@ -109,7 +222,7 @@ final class ChatModel {
             do {
                 for user in changed { try await session.acceptIdentity(of: user) }
                 changed = []
-            } catch { self.error = error.localizedDescription }
+            } catch { self.error = error.userText }
         }
     }
 
@@ -125,56 +238,111 @@ final class ChatModel {
 
 struct ChatScreen: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var still
     @State private var chat = ChatModel()
     @State private var draft = ""
     @State private var replyTo: ChatMessage?
     @State private var editing: ChatMessage?
     @State private var toDelete: ChatMessage?
+    @State private var showsProfile = false
+    @State private var attach = AttachDraft()
+    @State private var preview: URL?
     @State private var sent = 0
     let roomID: String
 
-    private var summary: ChatSummary? { model.chats.first { $0.id == roomID } }
+    private var summary: ChatSummary? { model.chats.first { $0.rooms.contains(roomID) } }
     private var peer: Member? { summary?.peerID.flatMap { id in model.members.first { $0.userId == id } } }
+    private var title: String { summary.map(model.title(of:)) ?? "Чат" }
+    private var canSend: Bool { chat.isReady && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     var body: some View {
         ScrollView {
-            LazyVStack(spacing: 4) {
+            LazyVStack(spacing: 0) {
                 Color.clear.frame(height: 1).onAppear { chat.loadOlder() }
                 ForEach(Array(chat.messages.enumerated()), id: \.element.id) { index, message in
-                    if index == 0 || !Calendar.current.isDate(message.date, inSameDayAs: chat.messages[index - 1].date) {
-                        Text(message.date, format: .dateTime.day().month(.wide)).font(.subheadline.weight(.medium))
-                            .foregroundStyle(.secondary).padding(.vertical, 12)
-                    }
-                    Bubble(message: message, showsSender: peer == nil) { emoji in
+                    let isFirst = startsGroup(index), isLast = index == chat.messages.count - 1 || startsGroup(index + 1)
+                    if startsDay(index) { DayMark(date: message.date) }
+                    Bubble(message: message, showsSender: peer == nil && isFirst, isLast: isLast, menu: { menu(message) }, open: { open($0) },
+                           resend: { chat.act { try await $0.resend(message.id) } }, discard: { chat.act { try await $0.discard(message.id) } }) { emoji in
                         if let id = message.eventID { chat.act { try await $0.react(id, emoji: emoji) } }
                     }
-                        .contextMenu { menu(message) }
+                    .padding(.top, isFirst ? 10 : 3)
                 }
             }
-            .padding(.horizontal, 12)
-            .animation(.snappy(duration: 0.25), value: chat.messages.count)
+            .padding(.horizontal, 12).padding(.bottom, 8)
+            .frame(maxWidth: 824)
+            .frame(maxWidth: .infinity)
+            .animation(still ? nil : .snappy(duration: 0.22), value: chat.messages.count)
         }
         .defaultScrollAnchor(.bottom)
         .scrollDismissesKeyboard(.interactively)
-        .background(Backdrop())
+        .background(ChatWall())
         .safeAreaInset(edge: .bottom) { composer }
-        .navigationTitle(summary.map(model.title(of:)) ?? "Чат")
+        .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            ToolbarItem(placement: .principal) { header }
             if let peer {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button { model.calls.start(to: peer) } label: { Label("Позвонить", systemImage: "phone.fill") }
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button { model.calls.start(to: peer, video: true) } label: { Label("Видеозвонок", systemImage: "video").symbolVariant(.none) }
+                    Button { model.calls.start(to: peer) } label: { Label("Позвонить", systemImage: "phone").symbolVariant(.none) }
                 }
             }
         }
         .toolbar(.hidden, for: .tabBar)
-        .task(id: roomID) { await chat.open(roomID, model) }
+        .task(id: summary?.rooms ?? [roomID]) { await chat.open(summary?.rooms ?? [roomID], model) }
         .onChange(of: chat.messages.last?.id) { chat.act { await $0.markRead() } }
         .sensoryFeedback(.impact(weight: .light), trigger: sent)
+        .quickLookPreview($preview)
+        .sheet(isPresented: $attach.isShown, onDismiss: attach.cancel) {
+            AttachSheet(draft: attach) { files, caption in
+                chat.send(files, caption: caption, replyTo: replyTo?.eventID)
+                replyTo = nil
+                sent += 1
+            }
+        }
+        .sheet(isPresented: $showsProfile) {
+            if let peer {
+                NavigationStack {
+                    ProfileScreen(member: peer)
+                        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Закрыть") { showsProfile = false } } }
+                }
+            }
+        }
         .confirmationDialog("Удалить сообщение у всех?", isPresented: Binding(get: { toDelete != nil }, set: { if !$0 { toDelete = nil } }), titleVisibility: .visible) {
             Button("Удалить у всех", role: .destructive) { if let id = toDelete?.eventID { chat.act { try await $0.delete(id) } } }
         }
         .alert("Рядом", isPresented: Binding(get: { chat.error != nil }, set: { if !$0 { chat.error = nil } })) { Button("Понятно") {} } message: { Text(chat.error ?? "") }
+    }
+
+    private func open(_ item: Attachment) {
+        Task { do { if let file = try await MediaStore.shared.file(item) { preview = file } } catch { chat.error = error.userText } }
+    }
+
+    private func startsDay(_ index: Int) -> Bool {
+        index == 0 || !Calendar.current.isDate(chat.messages[index].date, inSameDayAs: chat.messages[index - 1].date)
+    }
+
+    /// Сообщения одного человека подряд стоят плотнее.
+    private func startsGroup(_ index: Int) -> Bool { startsDay(index) || chat.messages[index].sender != chat.messages[index - 1].sender }
+
+    private var header: some View {
+        Button { showsProfile = peer != nil } label: {
+            HStack(spacing: 10) {
+                Avatar(name: title, id: summary?.peerID ?? roomID, size: 36)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(title).font(.callout.weight(.semibold)).foregroundStyle(Color.ink).lineLimit(1)
+                    if model.link != .online {
+                        Text(model.link == .offline ? "нет сети" : "соединяем…").font(.caption).foregroundStyle(Color.dim)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint(peer == nil ? "" : "Открыть профиль")
     }
 
     @ViewBuilder
@@ -184,11 +352,15 @@ struct ChatScreen: View {
                 ForEach(["❤️", "👍", "😂", "😮"], id: \.self) { emoji in Button(emoji) { chat.act { try await $0.react(id, emoji: emoji) } } }
             }
             Button("Ответить", systemImage: "arrowshape.turn.up.left") { replyTo = message; editing = nil }
-            Button("Скопировать", systemImage: "doc.on.doc") { UIPasteboard.general.string = message.text }
+            if message.attachment == nil || message.attachment?.caption != nil {
+                Button("Скопировать", systemImage: "doc.on.doc") { UIPasteboard.general.string = message.text }
+            }
             if message.isOwn {
-                Button("Изменить", systemImage: "pencil") { editing = message; replyTo = nil; draft = message.text }
+                if message.attachment == nil { Button("Изменить", systemImage: "pencil") { editing = message; replyTo = nil; draft = message.text } }
                 Button("Удалить у всех", systemImage: "trash", role: .destructive) { toDelete = message }
             }
+        } else if message.eventID == nil, message.attachment != nil {
+            Button("Отменить отправку", systemImage: "xmark.circle", role: .destructive) { chat.act { try await $0.discard(message.id) } }
         }
     }
 
@@ -196,35 +368,51 @@ struct ChatScreen: View {
         VStack(spacing: 8) {
             if let user = chat.changed.first {
                 VStack(alignment: .leading, spacing: 10) {
-                    Label("Ключ безопасности изменился: \(model.name(of: user))", systemImage: "exclamationmark.shield.fill").font(.headline)
+                    Label("Ключ безопасности изменился: \(model.name(of: user))", systemImage: "exclamationmark.shield").font(.headline)
                     Text("Отправка остановлена. Позвоните этому человеку обычным звонком и спросите, менял ли он телефон.").font(.subheadline)
                     Button("Да, это точно он") { chat.acceptKeys() }.font(.headline).frame(minHeight: 44)
                 }
-                .padding(16).frame(maxWidth: .infinity, alignment: .leading).card()
+                .padding(16).frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.panel, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
             }
-            if let context = editing ?? replyTo {
-                HStack {
-                    VStack(alignment: .leading) {
-                        Text(editing != nil ? "Изменить сообщение" : "Ответ: " + model.name(of: context.sender)).font(.subheadline.bold()).foregroundStyle(.accent)
-                        Text(context.text).lineLimit(1).font(.subheadline)
+            VStack(spacing: 0) {
+                if let context = editing ?? replyTo {
+                    HStack(spacing: 10) {
+                        Image(systemName: editing != nil ? "pencil" : "arrowshape.turn.up.left").foregroundStyle(Color.link)
+                        VStack(alignment: .leading, spacing: 0) {
+                            Text(editing != nil ? "Изменить сообщение" : model.name(of: context.sender)).font(.footnote.weight(.semibold)).foregroundStyle(Color.link)
+                            Text(context.text).lineLimit(1).font(.footnote).foregroundStyle(Color.dim)
+                        }
+                        Spacer(minLength: 0)
+                        Button { if editing != nil { draft = "" }; editing = nil; replyTo = nil } label: {
+                            Image(systemName: "xmark").font(.footnote.weight(.semibold)).foregroundStyle(Color.dim).frame(width: 44, height: 40)
+                        }
+                        .accessibilityLabel("Отменить")
                     }
-                    Spacer()
-                    Button { if editing != nil { draft = "" }; editing = nil; replyTo = nil } label: { Label("Отменить", systemImage: "xmark").labelStyle(.iconOnly).frame(width: 44, height: 44) }
+                    .padding(.leading, 14).padding(.top, 4)
                 }
-                .padding(.leading, 18).glass(RoundedRectangle(cornerRadius: 22, style: .continuous))
-            }
-            GlassGroup(spacing: 10) {
-                HStack(alignment: .bottom, spacing: 10) {
+                HStack(alignment: .bottom, spacing: 0) {
+                    if editing == nil { AttachButton(draft: attach).disabled(!chat.isReady) }
                     TextField("Сообщение", text: $draft, axis: .vertical)
-                        .lineLimit(1 ... 6).font(.title3)
-                        .padding(.horizontal, 20).padding(.vertical, 13)
-                        .glass(RoundedRectangle(cornerRadius: 26, style: .continuous))
-                    RoundButton(icon: editing == nil ? "arrow.up" : "checkmark", title: "Отправить", size: 52, tint: .accent, foreground: .onAccent, action: send)
-                        .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !chat.isReady)
+                        .lineLimit(1 ... 6).font(.callout).foregroundStyle(Color.ink)
+                        .padding(.leading, editing == nil ? 2 : 14).padding(.trailing, 6).padding(.vertical, 11)
+                        .frame(minHeight: 44)
+                    Button(action: send) {
+                        Image(systemName: editing == nil ? "arrow.up" : "checkmark").font(.system(size: 18, weight: .semibold)).foregroundStyle(.white)
+                            .frame(width: 44, height: 44)
+                            .background(Color.deep, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    }
+                    .buttonStyle(PressButton())
+                    .accessibilityLabel("Отправить")
+                    .disabled(!canSend)
                 }
+                .padding(4)
             }
+            .glass(RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .animation(still ? nil : .snappy(duration: 0.2), value: (editing ?? replyTo)?.id)
         }
-        .padding(.horizontal, 12).padding(.bottom, 8)
+        .padding(.horizontal, 10).padding(.bottom, 8)
+        .frame(maxWidth: 836)
     }
 
     private func send() {
@@ -232,7 +420,8 @@ struct ChatScreen: View {
         guard !text.isEmpty else { return }
         if let id = editing?.eventID { chat.act { try await $0.edit(id, text: text) } } else {
             let reply = replyTo?.eventID
-            chat.act { try await $0.send(text, replyTo: reply) }
+            // Неотправленный текст возвращается в поле, если там ещё не начали новый.
+            chat.act({ try await $0.send(text, replyTo: reply) }, onError: { if draft.isEmpty { draft = text } })
         }
         draft = ""
         editing = nil
@@ -241,64 +430,154 @@ struct ChatScreen: View {
     }
 }
 
-private struct Bubble: View {
+private struct DayMark: View {
+    let date: Date
+    private var text: String {
+        if Calendar.current.isDateInToday(date) { return "Сегодня" }
+        if Calendar.current.isDateInYesterday(date) { return "Вчера" }
+        let isThisYear = Calendar.current.isDate(date, equalTo: .now, toGranularity: .year)
+        let style = Date.FormatStyle.dateTime.day().month(.wide).locale(.russian)
+        return date.formatted(isThisYear ? style : style.year())
+    }
+    var body: some View {
+        Text(text).font(.footnote.weight(.medium)).foregroundStyle(Color.ink)
+            .padding(.horizontal, 12).padding(.vertical, 4)
+            .background(Color.panel.opacity(0.85), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .padding(.top, 14).padding(.bottom, 2)
+    }
+}
+
+struct Bubble<Menu: View>: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var still
+    @AppStorage(LookKey.textSize) private var textSize = 16.0
+    @ScaledMetric(relativeTo: .callout) private var systemScale = 1.0
     let message: ChatMessage
     let showsSender: Bool
+    let isLast: Bool
+    @ViewBuilder let menu: Menu
+    let open: (Attachment) -> Void
+    let resend: () -> Void
+    let discard: () -> Void
     let react: (String) -> Void
 
+    private var time: String { message.date.formatted(.dateTime.hour().minute().locale(.russian)) }
+    private var shape: UnevenRoundedRectangle {
+        UnevenRoundedRectangle(topLeadingRadius: 18, bottomLeadingRadius: isLast && !message.isOwn ? 6 : 18,
+                               bottomTrailingRadius: isLast && message.isOwn ? 6 : 18, topTrailingRadius: 18, style: .continuous)
+    }
+
     var body: some View {
-        HStack {
-            if message.isOwn { Spacer(minLength: 48) }
-            VStack(alignment: message.isOwn ? .trailing : .leading, spacing: 4) {
-                VStack(alignment: .leading, spacing: 6) {
-                    if showsSender, !message.isOwn { Text(model.name(of: message.sender)).font(.subheadline.bold()).foregroundStyle(.accent) }
-                    if let quote = message.quote {
-                        HStack(spacing: 8) {
-                            Capsule().frame(width: 3)
-                            VStack(alignment: .leading) {
-                                Text(model.name(of: quote.sender)).font(.subheadline.bold())
-                                Text(quote.text).font(.subheadline).lineLimit(2)
-                            }
-                        }
-                        .fixedSize(horizontal: false, vertical: true).opacity(0.85)
+        VStack(alignment: message.isOwn ? .trailing : .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 5) {
+                if showsSender, !message.isOwn { Text(model.name(of: message.sender)).font(.footnote.weight(.semibold)).foregroundStyle(Avatar.color(message.sender)) }
+                if let quote = message.quote {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(model.name(of: quote.sender)).font(.footnote.weight(.semibold)).foregroundStyle(Color.link)
+                        Text(quote.text).font(.footnote).foregroundStyle(Color.ink).lineLimit(1)
                     }
-                    Text(message.text).font(.title3).italic(!message.isContent).opacity(message.isContent ? 1 : 0.7)
-                    HStack(spacing: 5) {
-                        if message.isEdited { Text("изменено") }
-                        Text(message.date, format: .dateTime.hour().minute())
-                        if message.isOwn { StatusMark(status: message.status) }
-                    }
-                    .font(.caption).opacity(0.75)
+                    .padding(.horizontal, 10).padding(.vertical, 5)
+                    .background(Color.highlight, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
-                .padding(.horizontal, 15).padding(.vertical, 10)
-                .foregroundStyle(message.isOwn ? .white : .primary)
-                .background(message.isOwn ? Color.bubbleOwn : .bubbleOther, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-                if case let .failed(reason) = message.status { Text(reason).font(.footnote).foregroundStyle(Color.callEnd) }
-                if !message.reactions.isEmpty {
-                    HStack(spacing: 6) {
-                        ForEach(message.reactions) { r in
-                            Button { react(r.emoji) } label: { Text(r.count > 1 ? "\(r.emoji) \(r.count)" : r.emoji) }
-                                .buttonStyle(.plain).padding(.horizontal, 9).padding(.vertical, 4)
-                                .background(r.isMine ? Color.accent.opacity(0.25) : Color.bubbleOther, in: Capsule())
+                if let attachment = message.attachment {
+                    AttachmentView(item: attachment, upload: message.progress, isSending: message.status == .sending)
+                        .contentShape(Rectangle())
+                        .onTapGesture { if message.eventID != nil { open(attachment) } }
+                        .accessibilityAddTraits(.isButton)
+                        .padding(.horizontal, isPicture ? -8 : 0).padding(.top, isPicture ? -4 : 0)
+                        .overlay(alignment: .bottomTrailing) {
+                            if attachment.caption == nil { if isPicture { pictureTime } else { meta.offset(y: 4) } }
                         }
-                    }
-                }
+                    if let caption = attachment.caption { words(caption).frame(maxWidth: isPicture ? attachment.shownSize.width - 16 : nil, alignment: .leading) }
+                } else { words(message.text) }
+                if !message.reactions.isEmpty { reactions }
             }
-            if !message.isOwn { Spacer(minLength: 48) }
+            .padding(.horizontal, 12).padding(.top, 8).padding(.bottom, isPicture && message.attachment?.caption == nil && message.reactions.isEmpty ? 4 : 7)
+            .background(message.isOwn ? Color.bubbleOwn : .bubbleOther, in: shape)
+            .shadow(color: .black.opacity(0.06), radius: 0.8, y: 1)
+            .contentShape(.contextMenuPreview, shape)
+            .contextMenu { menu }
+            if case let .failed(reason) = message.status {
+                Text(reason).font(.footnote).foregroundStyle(Color.danger).multilineTextAlignment(.trailing)
+                HStack(spacing: 20) {
+                    Button("Повторить", action: resend)
+                    Button("Убрать", action: discard)
+                }
+                .font(.footnote.weight(.semibold)).foregroundStyle(Color.link).frame(minHeight: 32)
+            }
         }
-        .padding(.vertical, 2)
+        .frame(maxWidth: 520, alignment: message.isOwn ? .trailing : .leading)
+        .padding(message.isOwn ? .leading : .trailing, 36)
+        .frame(maxWidth: .infinity, alignment: message.isOwn ? .trailing : .leading)
+        .transition(still ? .opacity : .opacity.combined(with: .offset(y: 14)))
+    }
+
+    /// Время стоит в последней строке справа, а если не помещается, на своей строке.
+    /// Место под него держит невидимый хвост из неразрывных пробелов и тех же знаков.
+    private func words(_ text: String) -> some View {
+        let tail = "\u{2003}" + (message.isEdited ? "изменено " : "") + time + (message.isOwn ? "\u{2003}\u{00A0}" : "")
+        let font = Font.system(size: textSize * systemScale)
+        return (Text(text).font(message.isContent ? font : font.italic()).foregroundStyle(message.isContent ? Color.ink : .dim)
+            + Text(tail.replacingOccurrences(of: " ", with: "\u{00A0}")).font(.caption.monospacedDigit()).foregroundStyle(.clear))
+            .accessibilityLabel(text)
+            .overlay(alignment: .bottomTrailing) { meta }
+    }
+
+    private var meta: some View {
+        HStack(spacing: 3) {
+            if message.isEdited { Text("изменено") }
+            Text(time)
+            if message.isOwn { StatusMark(status: message.status) }
+        }
+        .font(.caption.monospacedDigit()).foregroundStyle(message.isOwn ? Color.bubbleOwnDim : .dim)
+        .lineLimit(1).fixedSize()
+    }
+
+    private var isPicture: Bool { message.attachment?.kind == .photo || message.attachment?.kind == .video }
+
+    /// Время прямо на фото, если подписи нет.
+    private var pictureTime: some View {
+        HStack(spacing: 3) {
+            Text(time)
+            if message.isOwn { StatusMark(status: message.status, tint: .white) }
+        }
+        .font(.caption.monospacedDigit()).foregroundStyle(.white)
+        .padding(.horizontal, 8).padding(.vertical, 3).background(.black.opacity(0.45), in: Capsule())
+        .padding(.bottom, 8)
+    }
+
+    private var reactions: some View {
+        HStack(spacing: 4) {
+            ForEach(message.reactions) { reaction in
+                Button { react(reaction.emoji) } label: {
+                    Text(reaction.count > 1 ? "\(reaction.emoji) \(reaction.count)" : reaction.emoji).font(.footnote.weight(.medium))
+                        .foregroundStyle(reaction.isMine ? .white : Color.ink)
+                        .padding(.horizontal, 9).frame(height: 28)
+                        .background(reaction.isMine ? Color.deep : .highlight, in: Capsule())
+                }
+                .buttonStyle(PressButton())
+                .accessibilityLabel("\(reaction.emoji), \(reaction.count)")
+            }
+        }
+        .padding(.top, 1)
     }
 }
 
 private struct StatusMark: View {
     let status: ChatMessage.Status
+    var tint = Color.tick
     var body: some View {
         switch status {
         case .sending: Image(systemName: "clock").accessibilityLabel("Отправляется")
-        case .sent: Image(systemName: "checkmark").accessibilityLabel("Отправлено")
-        case .read: Image(systemName: "eye.fill").accessibilityLabel("Прочитано")
-        case .failed: Image(systemName: "exclamationmark.triangle.fill").accessibilityLabel("Не отправлено")
+        case .sent: Image(systemName: "checkmark").foregroundStyle(tint).accessibilityLabel("Отправлено")
+        case .read:
+            HStack(spacing: -7) {
+                Image(systemName: "checkmark")
+                Image(systemName: "checkmark")
+            }
+            .foregroundStyle(tint)
+            .accessibilityElement(children: .ignore).accessibilityLabel("Прочитано")
+        case .failed: Image(systemName: "exclamationmark.triangle").foregroundStyle(Color.danger).accessibilityLabel("Не отправлено")
         }
     }
 }
