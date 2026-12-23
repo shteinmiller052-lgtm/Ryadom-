@@ -8,15 +8,18 @@ concurrency: { group: "ios-${{ github.ref }}", cancel-in-progress: true }
 jobs:
   build:
     runs-on: macos-26-intel # очередь на macos-26 (Apple Silicon) не двигалась; Xcode тот же
-    timeout-minutes: 30
+    timeout-minutes: 60
     defaults: { run: { working-directory: ios } }
     steps:
       - uses: actions/checkout@v5
       - name: Проект Xcode
         run: |
           xcodebuild -version
-          command -v xcodegen || brew install --quiet xcodegen
-          xcodegen generate
+          # Готовый файл с проверкой суммы: brew на Intel собирает XcodeGen из исходников 10 минут.
+          curl -fsSLo "$RUNNER_TEMP/xcodegen.zip" https://github.com/yonaskolb/XcodeGen/releases/download/2.45.4/xcodegen.zip
+          echo "090ec29491aad50aec10631bf6e62253fed733c50f3aab0f5ffc86bc170bdbef  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
+          "$RUNNER_TEMP/xcodegen/bin/xcodegen" generate
       - uses: actions/cache@v4
         with:
           path: ios/build/packages
@@ -35,10 +38,27 @@ jobs:
             echo "::endgroup::"
           done
           [[ -z ${failed:-} ]]
+      - name: Запуск в симуляторе
+        run: |
+          set -o pipefail
+          id=$(xcrun simctl list devices available -j | jq -r '[.devices | to_entries | sort_by(.key) | reverse[] | select(.key | contains("iOS")) | .value[] | select(.name | startswith("iPhone"))][0].udid')
+          xcrun simctl list devices available | grep "$id"
+          xcodebuild test -project Ryadom.xcodeproj -scheme RyadomTrial -configuration Debug -destination "id=$id" \
+            -derivedDataPath build/sim -clonedSourcePackagesDirPath build/packages -resultBundlePath build/ui.xcresult \
+            CODE_SIGN_IDENTITY=- ONLY_ACTIVE_ARCH=YES > build/sim.log 2>&1 || {
+              grep -E "error:|fatal|crash" build/sim.log | sort -u | head -40; tail -30 build/sim.log; failed=1; }
+          grep -E "Test Case|Executed" build/sim.log || true
+          xcrun xcresulttool export attachments --path build/ui.xcresult --output-path build/screens || true
+          [[ -z ${failed:-} ]]
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with: { name: Screens, path: ios/build/screens, retention-days: 30, if-no-files-found: ignore }
       - name: IPA для пробной установки
         run: |
           mkdir -p build/ipa/Payload
           cp -R build/RyadomTrial/Build/Products/Release-iphoneos/Ryadom.app build/ipa/Payload/
           cd build/ipa && zip -qry Ryadom-trial.ipa Payload && ls -la
+          plutil -p Payload/Ryadom.app/Info.plist | grep -E 'CFBundleIdentifier|Version|URLSchemes|UsageDescription|DisplayName'
+          lipo -archs Payload/Ryadom.app/Ryadom; ls Payload/Ryadom.app Payload/Ryadom.app/Frameworks
       - uses: actions/upload-artifact@v5
         with: { name: Ryadom-trial, path: ios/build/ipa/Ryadom-trial.ipa, retention-days: 30 }

@@ -144,7 +144,7 @@ struct DevicesScreen: View {
                     }
                 }
             } footer: { Text("Отключённый телефон сразу теряет доступ. Переписка на нём удалится, когда он выйдет в сеть.") }
-            if let member {
+            if member != nil {
                 Section {
                     Button("Пригласить новый телефон") { isInviting = true }
                     Button("Удалить из семьи", role: .destructive) { isRemoving = true }

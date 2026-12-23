@@ -97,6 +97,17 @@ targets:
       PRODUCT_BUNDLE_IDENTIFIER: $(APP_ID).trial
       SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) FREE_SIGNING
 
+  LaunchTests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    dependencies: [{ target: RyadomTrial }]
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: $(APP_ID).uitests
+      GENERATE_INFOPLIST_FILE: YES
+
 schemes:
   Ryadom: { build: { targets: { Ryadom: all } } }
-  RyadomTrial: { build: { targets: { RyadomTrial: all } } }
+  RyadomTrial:
+    build: { targets: { RyadomTrial: all, LaunchTests: [test] } }
+    test: { targets: [LaunchTests] }

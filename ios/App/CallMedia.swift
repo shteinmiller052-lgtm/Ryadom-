@@ -71,7 +71,7 @@ final class CallMedia: NSObject {
         connection.close()
     }
 
-    private func makeSDP(_ body: @escaping (@escaping (RTCSessionDescription?, Error?) -> Void) -> Void) async throws -> RTCSessionDescription {
+    private func makeSDP(_ body: @escaping (@escaping @Sendable (RTCSessionDescription?, Error?) -> Void) -> Void) async throws -> RTCSessionDescription {
         try await withCheckedThrowingContinuation { continuation in
             body { sdp, error in
                 if let sdp { continuation.resume(returning: sdp) } else { continuation.resume(throwing: error ?? CocoaError(.featureUnsupported)) }
@@ -79,7 +79,7 @@ final class CallMedia: NSObject {
         }
     }
 
-    private func apply(_ body: @escaping (@escaping (Error?) -> Void) -> Void) async throws {
+    private func apply(_ body: @escaping (@escaping @Sendable (Error?) -> Void) -> Void) async throws {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             body { error in
                 if let error { continuation.resume(throwing: error) } else { continuation.resume() }
