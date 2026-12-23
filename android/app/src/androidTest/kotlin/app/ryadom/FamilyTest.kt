@@ -11,6 +11,7 @@ import android.os.ParcelFileDescriptor
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
+import androidx.test.uiautomator.StaleObjectException
 import androidx.test.uiautomator.BySelector
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.UiObject2
@@ -108,7 +109,6 @@ class FamilyTest {
     }
 
     private fun launch() {
-        shell("cmd deviceidle whitelist +${app.packageName}")
         app.startActivity(Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
@@ -190,8 +190,13 @@ class FamilyTest {
             shot("ask-${kind.name.lowercase()}")
             tap("Продолжить")
             val allow = if (app.model.permissions.question(kind) != null) By.res(Pattern.compile(".*:id/permission_allow(_foreground_only)?_button")) else By.res("android:id/button1")
-            find(allow, "вопрос системы: ${kind.title}", 60).click()
-            waitFor("разрешено: ${kind.title}") { app.model.permissions.isGranted(kind) }
+            // Первое нажатие может попасть в кнопку прошлого вопроса, если система ещё не обновила экран.
+            waitFor("разрешено: ${kind.title}", 60) {
+                instrumentation.uiAutomation.clearCache()
+                try { device.findObject(allow)?.click() } catch (_: StaleObjectException) { }
+                delay(1000)
+                app.model.permissions.isGranted(kind)
+            }
         }
         text("Пригласить человека", 60)
         shot("family-empty")
