@@ -49,7 +49,7 @@ fun ContactsScreen(model: AppModel, activity: MainActivity, space: PaddingValues
     var isInviting by remember { mutableStateOf(false) }
     val isAdmin = model.me?.isAdmin == true
     LazyColumn(Modifier.fillMaxSize(), contentPadding = space, verticalArrangement = Arrangement.spacedBy(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        item { Header(model.me?.familyName ?: "Семья", model) }
+        item { Header("Контакты", model) }
         item { SetupCard(model) }
         items(model.pendingClaims, { it.id }) { ClaimCard(model, it) }
         items(model.contacts, { it.userId }) { MemberCard(model, activity, it) }
@@ -130,8 +130,8 @@ fun InviteDialog(model: AppModel, member: Member?, onClose: () -> Unit) {
                     if (member != null) {
                         Text("${member.displayName} сможет войти с нового телефона. Старый продолжит работать, пока вы его не отключите.")
                     } else {
-                        Text("Каждое приглашение только для одного человека. Как его называть в семье?")
-                        BigField(name, { name = it }, "Например, бабушка Нина", singleLine = true)
+                        Text("Каждое приглашение только для одного человека. Под каким именем его увидят остальные?")
+                        BigField(name, { name = it }, "Например, Нина Петровна", singleLine = true)
                     }
                     error?.let { Problem(it) }
                     BigButton(if (isBusy) "Создаём…" else "Создать приглашение", enabled = !isBusy && (member != null || name.isNotBlank())) {

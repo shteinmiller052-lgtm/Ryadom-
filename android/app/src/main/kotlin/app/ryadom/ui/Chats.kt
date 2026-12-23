@@ -72,7 +72,7 @@ fun ChatsScreen(model: AppModel, space: PaddingValues) {
         items(chats, { it.id }) { ChatRow(model, it) }
         if (model.chats.isEmpty()) item {
             Column(Modifier.padding(vertical = 32.dp), Arrangement.spacedBy(20.dp)) {
-                Text("Здесь будут чаты. Откройте вкладку «Семья» и напишите первым.")
+                Text("Здесь будут чаты. Откройте вкладку «Контакты» и напишите первым.")
                 BigButton("Выбрать, кому написать") { model.tab = AppModel.Tab.Contacts }
             }
         }

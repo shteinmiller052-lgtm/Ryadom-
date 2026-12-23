@@ -34,7 +34,7 @@ class Notices(private val context: Context) {
             },
             NotificationChannel(MESSAGES, "Сообщения", NotificationManager.IMPORTANCE_HIGH),
             NotificationChannel(MISSED, "Пропущенные звонки", NotificationManager.IMPORTANCE_DEFAULT),
-            NotificationChannel(CLAIMS, "Просьбы войти в семью", NotificationManager.IMPORTANCE_HIGH),
+            NotificationChannel(CLAIMS, "Просьбы войти", NotificationManager.IMPORTANCE_HIGH),
             NotificationChannel(ONGOING, "Идёт разговор", NotificationManager.IMPORTANCE_DEFAULT).apply { setSound(null, null) },
             NotificationChannel(LINK, "Соединение с сервером", NotificationManager.IMPORTANCE_MIN).apply { setShowBadge(false) },
         ))

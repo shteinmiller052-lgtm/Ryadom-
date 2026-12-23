@@ -66,6 +66,6 @@ class MainActivity : FragmentActivity() {
                 if (code == BiometricPrompt.ERROR_NO_DEVICE_CREDENTIAL) done()
             }
         })
-        prompt.authenticate(BiometricPrompt.PromptInfo.Builder().setTitle("Открыть семейный чат").setAllowedAuthenticators(BIOMETRIC_WEAK or DEVICE_CREDENTIAL).build())
+        prompt.authenticate(BiometricPrompt.PromptInfo.Builder().setTitle("Открыть «Рядом»").setAllowedAuthenticators(BIOMETRIC_WEAK or DEVICE_CREDENTIAL).build())
     }
 }

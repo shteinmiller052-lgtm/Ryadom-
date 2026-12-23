@@ -94,7 +94,7 @@ private fun TabBar(model: AppModel, modifier: Modifier) {
     Row(modifier.navigationBarsPadding().padding(horizontal = 14.dp, vertical = 10.dp).widthIn(max = 560.dp).glass(RoundedCornerShape(34.dp)).padding(6.dp)) {
         TabItem(model, Tab.Chats, "Чаты", Glyphs.Chat, model.unread)
         TabItem(model, Tab.Calls, "Звонки", Glyphs.Phone, 0)
-        TabItem(model, Tab.Contacts, "Семья", Glyphs.People, model.pendingClaims.size)
+        TabItem(model, Tab.Contacts, "Контакты", Glyphs.People, model.pendingClaims.size)
         TabItem(model, Tab.Settings, "Настройки", Icons.Filled.Settings, 0)
     }
 }

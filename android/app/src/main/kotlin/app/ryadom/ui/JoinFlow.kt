@@ -49,7 +49,7 @@ fun JoinFlow(model: AppModel) = Backdrop {
             }
             Stage.Revoked -> {
                 Title("Доступ этого телефона отозван")
-                Text("Переписка с него удалена. Если это ошибка, позвоните администратору семьи и попросите новое приглашение.")
+                Text("Переписка с него удалена. Если это ошибка, позвоните администратору и попросите новое приглашение.")
                 BigButton("Понятно") { model.restart() }
             }
             Stage.NeedsRecovery -> Recovery(model)
@@ -122,7 +122,7 @@ private fun EnterBirthday(isBusy: Boolean, error: String?, submit: (Birthday) ->
     val birthday = month?.let { m -> day.toIntOrNull()?.let { Birthday.of(it, m, year.toIntOrNull()) } }?.takeIf { isYearFine }
 
     Title("Когда вас поздравлять?")
-    Text("День рождения увидит только семья. Год можно не указывать.")
+    Text("День рождения увидят только ваши контакты. Год можно не указывать.")
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         BigField(day, { new -> day = new.filter(Char::isDigit).take(2) }, "День", Modifier.weight(.8f), number, singleLine = true)
         Box(Modifier.weight(1.4f)) {
@@ -166,7 +166,7 @@ private fun Recovery(model: AppModel) {
     var error by remember { mutableStateOf<String?>(null) }
     var isBusy by remember { mutableStateOf(false) }
     Title("Подтвердите новый телефон")
-    Text("Введите ключ восстановления. Он есть на старом телефоне: Настройки, «Ключ восстановления». Без него семья не сможет писать на этот телефон.")
+    Text("Введите ключ восстановления. Он есть на старом телефоне: Настройки, «Ключ восстановления». Без него никто не сможет писать на этот телефон.")
     BigField(key, { key = it; error = null }, "Ключ восстановления", keyboard = LinkKeyboard, style = TextStyle(fontSize = 19.sp, lineHeight = 27.sp, fontFamily = FontFamily.Monospace))
     error?.let { Problem(it) }
     BigButton(if (isBusy) "Проверяем…" else "Подтвердить", enabled = key.isNotBlank() && !isBusy) {

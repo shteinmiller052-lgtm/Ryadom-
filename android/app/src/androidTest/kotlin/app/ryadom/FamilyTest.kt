@@ -241,12 +241,13 @@ class FamilyTest {
         waitFor("пропущенный в уведомлениях") { notifications().any { "Пропущенный звонок" in it } }
 
         // Глубокий сон: у приложения остаётся только своя служба соединения
+        shell("dumpsys deviceidle enable all") // в образе без Google глубокий сон выключен
         shell("dumpsys battery unplug")
         device.sleep()
         val doze = shell("dumpsys deviceidle force-idle")
         assertTrue(doze, "forced in to" in doze)
         runBlocking { chat.send("Сообщение во сне") }
-        waitFor("сообщение дошло в глубоком сне", 90) { notifications().any { "Сообщение во сне" in it } }
+        waitFor("сообщение дошло в глубоком сне", 120) { notifications().any { "Сообщение во сне" in it } }
         shell("dumpsys deviceidle unforce")
         shell("dumpsys battery reset")
         device.wakeUp()

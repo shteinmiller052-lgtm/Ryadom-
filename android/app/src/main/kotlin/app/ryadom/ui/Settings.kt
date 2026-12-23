@@ -230,7 +230,7 @@ private fun Devices(model: AppModel, member: Member?, space: PaddingValues) {
         item { Secondary("Отключённый телефон сразу теряет доступ. Переписка на нём удалится, когда он выйдет в сеть.") }
         if (member != null) {
             item { BigButton("Пригласить новый телефон") { isInviting = true } }
-            item { BigButton("Удалить из семьи", danger = true) { isRemoving = true } }
+            item { BigButton("Удалить из контактов", danger = true) { isRemoving = true } }
         }
     }
     if (isInviting) InviteDialog(model, member) { isInviting = false }
@@ -239,7 +239,7 @@ private fun Devices(model: AppModel, member: Member?, space: PaddingValues) {
             model.act { if (member != null) it.gate.revokeDeviceOf(member.userId, device.deviceId) else it.gate.revokeDevice(device.deviceId); load(it) }
         }
     }
-    if (isRemoving && member != null) Confirm("Удалить ${member.displayName}?", "Человек потеряет доступ на всех телефонах. Отменить это нельзя, можно только пригласить заново.", "Удалить из семьи", { isRemoving = false }) {
+    if (isRemoving && member != null) Confirm("Удалить ${member.displayName}?", "Человек потеряет доступ на всех телефонах. Отменить это нельзя, можно только пригласить заново.", "Удалить из контактов", { isRemoving = false }) {
         model.act { it.gate.removeMember(member.userId); model.settingsPath.clear(); model.refresh() }
     }
 }

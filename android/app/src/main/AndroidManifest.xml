@@ -55,7 +55,7 @@
         <service android:name=".ConnectionService" android:exported="false" android:foregroundServiceType="specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Постоянное соединение с семейным сервером: сообщения и звонки приходят без сервисов Google" />
+                android:value="Постоянное соединение со своим сервером: сообщения и звонки приходят без сервисов Google" />
         </service>
         <service android:name=".CallService" android:exported="false" android:foregroundServiceType="phoneCall|microphone" />
         <receiver android:name=".WakeReceiver" android:exported="false">

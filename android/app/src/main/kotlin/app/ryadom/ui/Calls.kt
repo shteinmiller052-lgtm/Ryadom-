@@ -46,7 +46,7 @@ fun CallsScreen(model: AppModel, activity: MainActivity, space: PaddingValues) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = space, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         item { Header("Звонки", model) { FilterChip(onlyMissed, { onlyMissed = !onlyMissed }, { Text("Пропущенные", fontSize = 16.sp) }) } }
         items(items, { it.id }) { HistoryRow(model, activity, it) }
-        if (items.isEmpty()) item { Text(if (onlyMissed) "Пропущенных нет." else "Звонков пока не было. Позвонить можно из вкладки «Семья».", Modifier.padding(vertical = 24.dp)) }
+        if (items.isEmpty()) item { Text(if (onlyMissed) "Пропущенных нет." else "Звонков пока не было. Позвонить можно из вкладки «Контакты».", Modifier.padding(vertical = 24.dp)) }
     }
 }
 
