@@ -346,7 +346,7 @@ final class AppModel {
     }
 
     func setPinned(_ chat: ChatSummary) async {
-        do { try await connect().0.setFavourite(chat.id, !chat.isFavourite) } catch { alert = error.userText }
+        do { for room in chat.rooms { try await connect().0.setFavourite(room, !chat.isFavourite) } } catch { alert = error.userText }
     }
 
     /// Своё фото профиля. Его видят все контакты.

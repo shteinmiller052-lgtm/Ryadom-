@@ -44,7 +44,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
 
     func userNotificationCenter(_: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
         let room = notification.request.content.userInfo["room_id"] as? String
-        if room != nil, model.chatPath.last == room { return [] } // этот чат и так открыт
+        if let room, let open = model.chatPath.last, open == room || model.chats.contains(where: { $0.rooms.contains(room) && $0.rooms.contains(open) }) { return [] } // этот чат и так открыт
         return [.banner, .sound, .badge]
     }
 

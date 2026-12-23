@@ -4,7 +4,7 @@ import Foundation
 // Образцы для снимков экранов в проверке. В сборку для людей не попадают.
 extension ChatSummary {
     public init(sample id: String, peer: String, preview: String, date: Date, unread: Int = 0, isFavourite: Bool = false) {
-        self.init(id: id, title: "", peerID: peer, preview: preview, date: date, unread: unread, isFavourite: isFavourite)
+        self.init(id: id, rooms: [id], title: "", peerID: peer, preview: preview, date: date, unread: unread, isFavourite: isFavourite)
     }
 }
 

@@ -56,6 +56,42 @@ final class Phone: @unchecked Sendable {
     }
 }
 
+/// Дубль, в котором обе комнаты уже с сообщениями: так вышло у первых пользователей.
+func twoChats(_ papa: Phone, _ mama: Phone, first: String, rooms: [String]) async throws {
+    print("— Два непустых чата с одним человеком")
+    let extra = try await papa.matrix.secondRoom(with: mama.matrix.userID)
+    try await wait("вторая комната принята") { mama.matrix.hasJoined(extra) }
+    let old1 = try await papa.matrix.chat(first), new1 = try await mama.matrix.chat(extra), seen1 = Box<[ChatMessage]>([]), seen2 = Box<[ChatMessage]>([])
+    try await old1.send("Раз, первый чат")
+    try await wait("первое сообщение дошло") { mama.chats.get.contains { $0.preview == "Раз, первый чат" } }
+    try await new1.send("Два, второй чат")
+    func rows(_ p: Phone, _ q: Phone) -> [ChatSummary] { p.chats.get.filter { $0.peerID == q.matrix.userID } }
+    let all = Set(rooms + [extra])
+    func isWhole(_ p: Phone, _ q: Phone) -> Bool {
+        guard let row = rows(p, q).first, rows(p, q).count == 1 else { return false }
+        return Set(row.rooms) == all && row.preview.hasSuffix("Два, второй чат")
+    }
+    try await wait("у обоих одна строка на все комнаты") { isWhole(papa, mama) && isWhole(mama, papa) }
+    try check("непрочитанное из всех комнат", rows(mama, papa)[0].unread >= 1 && rows(papa, mama)[0].unread >= 1)
+    let whole1 = try await papa.matrix.chat(rows(papa, mama)[0].rooms), whole2 = try await mama.matrix.chat(rows(mama, papa)[0].rooms)
+    await whole1.observe { seen1.set($0) }
+    await whole2.observe { seen2.set($0) }
+    let ends = try await (whole1.loadOlder(), whole2.loadOlder())
+    try await Task.sleep(for: .seconds(2))
+    print("  начало загружено: \(ends); у папы \(seen1.get.map(\.text)), у мамы \(seen2.get.map(\.text))")
+    let both = ["Раз, первый чат", "Два, второй чат"]
+    try await wait("в ленте сообщения обеих комнат по порядку") { seen1.get.map(\.text) == both && seen2.get.map(\.text) == both }
+    try await whole1.send("Ответ на первое", replyTo: seen1.get[0].eventID)
+    try await wait("ответ виден с цитатой") { seen2.get.last?.quote?.text == both[0] }
+    try await whole2.react(seen2.get[0].eventID!, emoji: "❤️")
+    try await whole2.react(seen2.get[1].eventID!, emoji: "👍")
+    try await wait("реакции попали в свои комнаты") { seen1.get[0].reactions.first?.emoji == "❤️" && seen1.get[1].reactions.first?.emoji == "👍" }
+    try await whole2.send("Просто новое")
+    try await wait("новое видно обоим последним") { seen1.get.last?.text == "Просто новое" && seen2.get.last?.text == "Просто новое" && seen1.get.count == 4 }
+    await whole1.markRead(); await whole2.markRead()
+    try await wait("прочитано во всех комнатах") { rows(mama, papa).first?.unread == 0 && rows(papa, mama).first?.unread == 0 }
+}
+
 func run() async throws {
     let args = CommandLine.arguments
     let invite = InviteLink(args[1])!, code = args[2], root = URL(fileURLWithPath: args[3]), pushLog = args[4]
@@ -176,6 +212,8 @@ func run() async throws {
     print("  \(rooms) -> \(again1), \(again2)")
     try check("оба выбрали один чат (создано: \(Set(rooms).count))", again1 == again2)
     try await wait("пустой дубль не показан") { papa.chats.get.filter { $0.peerID == mama.matrix.userID }.count == 1 && mama.chats.get.filter { $0.peerID == papa.matrix.userID }.count == 1 }
+
+    try await twoChats(papa, mama, first: again1, rooms: rooms)
     await papa.matrix.stop()
 
     print("— Сообщения")

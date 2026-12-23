@@ -32,7 +32,10 @@ public enum MatrixError: LocalizedError, Sendable {
 }
 
 public struct ChatSummary: Identifiable, Equatable, Sendable {
+    /// Комната, куда уйдёт новое сообщение.
     public let id: String
+    /// Все комнаты с этим человеком. Их сообщения показываются одной лентой.
+    public let rooms: [String]
     public let title: String
     public let peerID: String?
     public let preview: String
@@ -384,14 +387,29 @@ public final class MatrixSession: @unchecked Sendable {
             guard let info = try? await room.roomInfo() else { continue }
             let last = await Self.lastMessage(room)
             let preview = last.map { ($0.isOwn ? "Вы: " : "") + $0.text } ?? "", date = last?.date
-            chats.append(ChatSummary(id: info.id, title: info.displayName ?? "Чат", peerID: info.isDm ? info.heroes.first?.userId : nil,
+            chats.append(ChatSummary(id: info.id, rooms: [info.id], title: info.displayName ?? "Чат", peerID: peer(info),
                                      preview: preview, date: date, unread: Int(info.numUnreadMessages), isFavourite: info.isFavourite))
         }
-        // Второй чат с тем же человеком появляется, если двое начали его одновременно. Пустой не показываем.
-        let result = chats.filter { chat in
-            chat.date != nil || chat.peerID == nil || Self.preferred(chats.filter { $0.peerID == chat.peerID }.map { ($0.id, $0.date) }) == chat.id
-        }
+        let result = Self.joined(chats)
         queue.async { if number == self.generation { self.onChats?(result) } } // устаревший снимок не затирает новый
+    }
+
+    /// Собеседник, если в комнате двое. Пометку личного чата SDK ставит позже, чем появляется комната, поэтому на неё не полагаемся.
+    private func peer(_ info: RoomInfo) -> String? {
+        guard info.isDm || info.rawName == nil && info.activeMembersCount == 2 else { return nil }
+        return info.heroes.first { $0.userId != userID }?.userId
+    }
+
+    /// Второй чат с тем же человеком появляется, если двое начали его одновременно. В списке это одна строка.
+    static func joined(_ chats: [ChatSummary]) -> [ChatSummary] {
+        chats.compactMap { chat in
+            guard let peer = chat.peerID else { return chat }
+            let same = chats.filter { $0.peerID == peer }
+            if same.count == 1 { return chat }
+            guard preferred(same.map { ($0.id, $0.date) }) == chat.id else { return nil }
+            return ChatSummary(id: chat.id, rooms: same.map(\.id).sorted(), title: chat.title, peerID: peer, preview: chat.preview, date: chat.date,
+                               unread: same.reduce(0) { $0 + $1.unread }, isFavourite: same.contains(where: \.isFavourite))
+        }
     }
 
     /// Служебные события, например создание чата, сообщением не считаются.
@@ -434,10 +452,20 @@ public final class MatrixSession: @unchecked Sendable {
         return Self.preferred(found)
     }
 
+    #if DEBUG
+    /// Вторая комната с тем же человеком: только для проверки склейки.
+    public func secondRoom(with user: String) async throws -> String { try await newRoom(with: user) }
+    public func hasJoined(_ room: String) -> Bool { (try? client.getRoom(roomId: room))??.membership() == .joined }
+    #endif
+
     /// Личный чат с человеком: существующий или новый, всегда зашифрованный.
     public func directRoom(with user: String) async throws -> String {
         if let id = await existingRoom(with: user) { return id }
         if let room = try client.getDmRoom(userId: user), room.membership() != .left { return room.id() }
+        return try await newRoom(with: user)
+    }
+
+    private func newRoom(with user: String) async throws -> String {
         let id = try await client.createRoom(request: .init(
             name: nil, isEncrypted: true, isDirect: true, visibility: .private, preset: .trustedPrivateChat,
             invite: [user], historyVisibilityOverride: .invited))
@@ -445,7 +473,15 @@ public final class MatrixSession: @unchecked Sendable {
         return id
     }
 
-    public func chat(_ roomID: String) async throws -> ChatTimeline {
+    public func chat(_ roomID: String) async throws -> Dialog { try await chat([roomID]) }
+
+    public func chat(_ rooms: [String]) async throws -> Dialog {
+        var parts: [ChatTimeline] = []
+        for room in rooms { parts.append(try await timeline(room)) }
+        return Dialog(parts)
+    }
+
+    private func timeline(_ roomID: String) async throws -> ChatTimeline {
         guard let room = try client.getRoom(roomId: roomID) else { throw MatrixError.notReady }
         guard try await room.latestEncryptionState() == .encrypted else { throw MatrixError.notEncrypted }
         return try await ChatTimeline(room: room, session: self)

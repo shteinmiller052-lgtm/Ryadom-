@@ -54,7 +54,7 @@ public struct ChatMessage: Identifiable, Equatable, Sendable {
     }
 }
 
-/// Открытый чат: лента, отправка, ответы, реакции, правка и удаление.
+/// Одна комната: лента, отправка, ответы, реакции, правка и удаление.
 public final class ChatTimeline: @unchecked Sendable {
     private final class Observer: TimelineListener {
         let f: @Sendable ([TimelineDiff]) -> Void
@@ -146,7 +146,7 @@ public final class ChatTimeline: @unchecked Sendable {
             var progress: Double?
             if case let .notSentYet(upload?) = event.localSendState, upload.progress.total > 0 { progress = Double(upload.progress.current) / Double(upload.progress.total) }
             messages.append(ChatMessage(
-                id: item.uniqueId().id, eventID: eventID, sender: event.sender, isOwn: event.isOwn, text: text, date: event.timestamp.date,
+                id: roomID + item.uniqueId().id, eventID: eventID, sender: event.sender, isOwn: event.isOwn, text: text, date: event.timestamp.date,
                 isEdited: edited, isContent: isContent, quote: quote,
                 reactions: event.reactions.map { r in .init(emoji: r.key, count: r.senders.count, isMine: r.senders.contains { $0.senderId == me }) },
                 attachment: attachment, progress: progress, status: status))
@@ -215,7 +215,7 @@ public final class ChatTimeline: @unchecked Sendable {
     }
 
     private func sendHandle(_ id: String) throws -> SendHandle {
-        let event = queue.sync { items.first { $0.uniqueId().id == id }?.asEvent() }
+        let event = queue.sync { items.first { roomID + $0.uniqueId().id == id }?.asEvent() }
         guard let handle = event?.lazyProvider.getSendHandle() else { throw MatrixError.notReady }
         return handle
     }

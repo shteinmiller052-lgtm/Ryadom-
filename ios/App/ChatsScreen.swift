@@ -22,7 +22,7 @@ struct ChatsScreen: View {
         NavigationStack(path: isWide ? .constant([]) : $model.chatPath) {
             List(chats) { chat in
                 Button { model.chatPath = [chat.id] } label: { ChatRow(chat: chat) }
-                    .buttonStyle(RowButton(isSelected: isWide && model.chatPath.last == chat.id))
+                    .buttonStyle(RowButton(isSelected: isWide && chat.rooms.contains(model.chatPath.last ?? "")))
                     .plainRow()
                     .contextMenu { pin(chat) }
                     .swipeActions(edge: .leading) { pin(chat).tint(Color.accent) }
@@ -169,10 +169,10 @@ final class ChatModel {
     private(set) var changed: [String] = []
     var error: String?
     private var session: MatrixSession?
-    private var timeline: ChatTimeline?
+    private var timeline: Dialog?
     private var isLoadingOlder = false
 
-    func open(_ room: String, _ model: AppModel) async {
+    func open(_ rooms: [String], _ model: AppModel) async {
         #if DEBUG
         if Demo.isOn {
             messages = Demo.messages
@@ -184,7 +184,7 @@ final class ChatModel {
             let (matrix, _) = try await model.connect()
             // Сразу после запуска комната может ещё не загрузиться из базы.
             for attempt in 0 ..< 20 {
-                do { timeline = try await matrix.chat(room); break } catch MatrixError.notReady where attempt < 19 { try await Task.sleep(for: .milliseconds(250)) }
+                do { timeline = try await matrix.chat(rooms); break } catch MatrixError.notReady where attempt < 19 { try await Task.sleep(for: .milliseconds(250)) }
             }
             await timeline?.observe { list in Task { @MainActor [weak self] in self?.messages = list } }
             isReady = true // писать можно сразу, старые сообщения подгрузятся следом
@@ -195,7 +195,7 @@ final class ChatModel {
         } catch is CancellationError {} catch { self.error = error.userText }
     }
 
-    func act(_ work: @escaping (ChatTimeline) async throws -> Void, onError: @escaping () -> Void = {}) {
+    func act(_ work: @escaping (Dialog) async throws -> Void, onError: @escaping () -> Void = {}) {
         guard let timeline else { return }
         Task {
             do { try await work(timeline) } catch {
@@ -250,7 +250,7 @@ struct ChatScreen: View {
     @State private var sent = 0
     let roomID: String
 
-    private var summary: ChatSummary? { model.chats.first { $0.id == roomID } }
+    private var summary: ChatSummary? { model.chats.first { $0.rooms.contains(roomID) } }
     private var peer: Member? { summary?.peerID.flatMap { id in model.members.first { $0.userId == id } } }
     private var title: String { summary.map(model.title(of:)) ?? "Чат" }
     private var canSend: Bool { chat.isReady && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -290,7 +290,7 @@ struct ChatScreen: View {
             }
         }
         .toolbar(.hidden, for: .tabBar)
-        .task(id: roomID) { await chat.open(roomID, model) }
+        .task(id: summary?.rooms ?? [roomID]) { await chat.open(summary?.rooms ?? [roomID], model) }
         .onChange(of: chat.messages.last?.id) { chat.act { await $0.markRead() } }
         .sensoryFeedback(.impact(weight: .light), trigger: sent)
         .quickLookPreview($preview)
