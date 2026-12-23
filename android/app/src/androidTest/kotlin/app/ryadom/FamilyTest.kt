@@ -318,6 +318,26 @@ class FamilyTest {
         row.longClick()
         tap("Закрепить")
         waitFor("чат закреплён") { model.chats.single().isFavourite }
+
+        // Третий человек входит, пока приложение открыто на другой вкладке: имя и чат появляются сами
+        val katya = Phone(app)
+        runBlocking {
+            val invite = admin.gate.createInvite("Катя")
+            val request = GateClient(server).claim(InviteLink.parse(invite.link)!!, invite.code, katya.key, "Xiaomi 14", Birthday(3, 9))
+            admin.gate.decide(request.claimId, true)
+            katya.signIn(request, server)
+        }
+        waitFor("новый контакт появился сам", 40) { model.contacts.any { it.displayName == "Катя" } }
+        val hers = runBlocking { katya.matrix.chat(katya.matrix.directRoom(admin.matrix.userId)).also { it.open(); it.send("Я тоже здесь") } }
+        text("Я тоже здесь")
+        text("Катя")
+        shot("newcomer")
+        text("Я тоже здесь").click()
+        field().text = "Добро пожаловать"
+        label("Отправить").click()
+        waitFor("ответ у Кати") { hers.messages.value.any { it.text == "Добро пожаловать" && it.isContent } }
+        label("Назад").click()
+        runBlocking { katya.matrix.close() }
         tap("Звонки")
         text("Пропущенный")
         shot("calls")

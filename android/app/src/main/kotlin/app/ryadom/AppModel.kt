@@ -106,6 +106,9 @@ class AppModel(val app: RyadomApplication) {
     private val creatingKey = Mutex()
     private var polling: Job? = null
     private var watching: Job? = null
+    private var freshening: Job? = null
+    /** Собеседники, которых не нашли в списке и о ком уже спросили сервер. */
+    private val asked = mutableSetOf<String>()
     private var messages = NewMessages()
     private var isVisible = false
     private var hiddenAt = 0L
@@ -181,14 +184,18 @@ class AppModel(val app: RyadomApplication) {
         matrix.onRevoked = { scope.launch { wipe(revoked = true) } }
         watching?.cancel()
         watching = scope.launch {
-            launch { matrix.link.collect { link = it } }
+            launch { matrix.link.collect { link = it; if (it == LinkState.Online && isSignedIn) scope.launch { refresh() } } }
             launch { matrix.chats.collect { if (it != null) show(it) } }
         }
         return Services(matrix, GateClient(server) { checkNotNull(vault.load()).accessToken }).also { services = it }
     }
 
     private fun show(list: List<ChatSummary>) {
+        // Лишний пустой чат с тем же человеком исчез: остаёмся в главном.
+        chats.firstOrNull { it.id == openRoom }?.peerId?.let { peer -> if (list.none { it.id == openRoom }) list.firstOrNull { it.peerId == peer }?.let { openRoom = it.id } }
         chats = list
+        // Написал тот, кого в списке ещё нет: он вошёл недавно.
+        if (list.mapNotNull { it.peerId }.filter { !isMember(it) }.any(asked::add)) scope.launch { refresh() }
         val result = messages.update(list, openRoom.takeIf { isVisible && !isLocked })
         result.clear.forEach(notices::clearRoom)
         for (n in result.show) {
@@ -315,14 +322,13 @@ class AppModel(val app: RyadomApplication) {
     suspend fun refresh() {
         try {
             val gate = connect().gate
-            coroutineScope {
+            val (self, all) = coroutineScope {
                 val a = async { gate.me() }
                 val b = async { gate.members() }
-                me = a.await()
-                members = b.await()
+                a.await() to b.await()
             }
-            save("me", Me.serializer(), checkNotNull(me))
-            save("members", MEMBERS, members)
+            if (self != me) { me = self; save("me", Me.serializer(), self) }
+            if (all != members) { members = all; save("members", MEMBERS, all) }
             if (me?.isAdmin == true) {
                 val known = pendingClaims.map { it.id }.toSet()
                 pendingClaims = gate.pendingClaims()
@@ -363,12 +369,15 @@ class AppModel(val app: RyadomApplication) {
         if (isSignedIn) {
             ConnectionService.start(app)
             openRoom?.let(notices::clearRoom)
-            scope.launch { refresh() }
         }
+        freshening?.cancel()
+        // Новые люди и имена появляются без перезапуска.
+        freshening = scope.launch { while (true) { if (isSignedIn) refresh(); delay(15_000) } }
     }
 
     fun becameHidden() {
         isVisible = false
+        freshening?.cancel()
         hiddenAt = System.currentTimeMillis()
     }
 
@@ -401,6 +410,7 @@ class AppModel(val app: RyadomApplication) {
         openRoom = null
         pages.clear()
         photos.clear()
+        asked.clear()
         isLocked = false
         lockEnabled = false
     }

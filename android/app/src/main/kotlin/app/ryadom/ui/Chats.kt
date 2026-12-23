@@ -193,7 +193,12 @@ fun ChatScreen(model: AppModel, activity: MainActivity, roomId: String) {
         if (text.isEmpty() || timeline == null) return
         val edit = editing?.eventId
         val reply = replyTo?.eventId
-        act { if (edit != null) it.edit(edit, text) else it.send(text, reply) }
+        act {
+            try { if (edit != null) it.edit(edit, text) else it.send(text, reply) } catch (e: Exception) {
+                if (edit == null && draft.isEmpty()) draft = text // не ушло: текст возвращается в поле
+                throw e
+            }
+        }
         draft = ""; editing = null; replyTo = null
         haptic.performHapticFeedback(HapticFeedbackType.Confirm)
     }
@@ -232,7 +237,9 @@ fun ChatScreen(model: AppModel, activity: MainActivity, roomId: String) {
                             onReact = { emoji -> message.eventId?.let { id -> act { it.react(id, emoji) } } },
                             onReply = { replyTo = message; editing = null },
                             onEdit = { editing = message; replyTo = null; draft = message.text },
-                            onDelete = { toDelete = message })
+                            onDelete = { toDelete = message },
+                            onRetry = { act { it.retry(message.id) } },
+                            onDiscard = { act { it.discard(message.id) } })
                     }
                 }
             }
@@ -297,7 +304,7 @@ fun ChatScreen(model: AppModel, activity: MainActivity, roomId: String) {
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
-private fun Bubble(model: AppModel, message: ChatMessage, showsSender: Boolean, isLast: Boolean, onReact: (String) -> Unit, onReply: () -> Unit, onEdit: () -> Unit, onDelete: () -> Unit) {
+private fun Bubble(model: AppModel, message: ChatMessage, showsSender: Boolean, isLast: Boolean, onReact: (String) -> Unit, onReply: () -> Unit, onEdit: () -> Unit, onDelete: () -> Unit, onRetry: () -> Unit = {}, onDiscard: () -> Unit = {}) {
     val context = LocalContext.current
     val p = Theme.colors
     var hasMenu by remember { mutableStateOf(false) }
@@ -338,7 +345,13 @@ private fun Bubble(model: AppModel, message: ChatMessage, showsSender: Boolean, 
                 }
             }
         }
-        (message.status as? ChatMessage.Status.Failed)?.let { Text(it.reason, fontSize = 13.sp, lineHeight = 18.sp, color = Danger) }
+        (message.status as? ChatMessage.Status.Failed)?.let {
+            Text(it.reason, fontSize = 13.sp, lineHeight = 18.sp, color = Danger)
+            Row {
+                TextButton(onDiscard) { Text("Убрать", color = p.secondary) }
+                TextButton(onRetry) { Text("Отправить ещё раз", color = p.link) }
+            }
+        }
     }
 }
 

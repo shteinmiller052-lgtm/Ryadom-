@@ -123,7 +123,8 @@ class ChatTimeline internal constructor(private val room: Room, private val time
             val quote = (like.inReplyTo?.event() as? EmbeddedEventDetails.Ready)?.let { ChatMessage.Quote(it.sender, ChatMessage.preview(it.content)) }
             val status = when (val s = event.localSendState) {
                 is EventSendState.NotSentYet -> ChatMessage.Status.Sending
-                is EventSendState.SendingFailed -> ChatMessage.Status.Failed(explain(s.error))
+                // Сетевая ошибка: сообщение остаётся в очереди и уйдёт само.
+                is EventSendState.SendingFailed -> if (s.isRecoverable) ChatMessage.Status.Sending else ChatMessage.Status.Failed(explain(s.error))
                 is EventSendState.Sent, null -> ChatMessage.Status.Sent
             }
             result += ChatMessage(
@@ -156,6 +157,8 @@ class ChatTimeline internal constructor(private val room: Room, private val time
      */
     private suspend fun requireEncryption() {
         if (room.encryptionState() != EncryptionState.ENCRYPTED) throw MatrixError.NotEncrypted()
+        // Сообщение, отправленное раньше ключей, собеседник не прочитал бы уже никогда.
+        if (room.activeHumanMemberIdsNoSync().any { session.hasNoKeys(it) }) throw MatrixError.PeerNotReady()
         changedIdentities().firstOrNull()?.let {
             throw MatrixError.UntrustedIdentity(runCatching { room.memberDisplayName(it) }.getOrNull() ?: "собеседник")
         }
@@ -174,6 +177,18 @@ class ChatTimeline internal constructor(private val room: Room, private val time
         requireEncryption()
         timeline.edit(EventOrTransactionId.EventId(eventId), EditedContent.RoomMessage(content(text)))
     }
+
+    // Неотправленное сообщение задерживает все следующие, пока его не повторят или не уберут.
+
+    suspend fun retry(id: String) {
+        requireEncryption()
+        handleOf(id)?.tryResend()
+    }
+
+    suspend fun discard(id: String) { handleOf(id)?.abort(null) }
+
+    @Synchronized
+    private fun handleOf(id: String) = items.firstOrNull { it.uniqueId().id == id }?.asEvent()?.lazyProvider?.getSendHandle()
 
     suspend fun delete(eventId: String) = timeline.redactEvent(EventOrTransactionId.EventId(eventId), null)
     suspend fun react(eventId: String, emoji: String) { timeline.toggleReaction(EventOrTransactionId.EventId(eventId), emoji) }

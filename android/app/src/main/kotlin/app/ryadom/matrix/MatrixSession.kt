@@ -14,6 +14,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -28,6 +29,7 @@ import uniffi.matrix_sdk_common.BackgroundTaskFailureReason
 import org.matrix.rustcomponents.sdk.Client
 import org.matrix.rustcomponents.sdk.ClientBuilder
 import org.matrix.rustcomponents.sdk.ClientDelegate
+import org.matrix.rustcomponents.sdk.ClientException
 import org.matrix.rustcomponents.sdk.ClientSessionDelegate
 import org.matrix.rustcomponents.sdk.CreateRoomParameters
 import org.matrix.rustcomponents.sdk.CrossProcessLockConfig
@@ -41,6 +43,7 @@ import org.matrix.rustcomponents.sdk.RecoveryState
 import org.matrix.rustcomponents.sdk.RequestConfig
 import org.matrix.rustcomponents.sdk.Room
 import org.matrix.rustcomponents.sdk.RoomHistoryVisibility
+import org.matrix.rustcomponents.sdk.RoomInfo
 import org.matrix.rustcomponents.sdk.RoomList
 import org.matrix.rustcomponents.sdk.RoomListEntriesDynamicFilterKind
 import org.matrix.rustcomponents.sdk.RoomListEntriesListener
@@ -48,6 +51,7 @@ import org.matrix.rustcomponents.sdk.RoomListEntriesUpdate
 import org.matrix.rustcomponents.sdk.RoomListEntriesWithDynamicAdaptersResult
 import org.matrix.rustcomponents.sdk.RoomPreset
 import org.matrix.rustcomponents.sdk.RoomVisibility
+import org.matrix.rustcomponents.sdk.SendQueueRoomErrorListener
 import org.matrix.rustcomponents.sdk.Session
 import org.matrix.rustcomponents.sdk.SlidingSyncVersion
 import org.matrix.rustcomponents.sdk.SlidingSyncVersionBuilder
@@ -56,6 +60,7 @@ import org.matrix.rustcomponents.sdk.SyncService
 import org.matrix.rustcomponents.sdk.SyncServiceState
 import org.matrix.rustcomponents.sdk.SyncServiceStateObserver
 import org.matrix.rustcomponents.sdk.TaskHandle
+import org.matrix.rustcomponents.sdk.TimelineItemContent
 import org.matrix.rustcomponents.sdk.ToDeviceMessage
 import org.matrix.rustcomponents.sdk.ToDeviceMessageListener
 import org.matrix.rustcomponents.sdk.VerificationState
@@ -92,6 +97,7 @@ interface SessionStore {
 sealed class MatrixError(message: String) : Exception(message) {
     class NotEncrypted : MatrixError("Этот чат не зашифрован, поэтому отправка запрещена.")
     class UntrustedIdentity(name: String) : MatrixError("Ключ безопасности изменился: $name. Сверьте его голосом, прежде чем продолжать.")
+    class PeerNotReady : MatrixError("Собеседник ещё завершает вход, и зашифровать для него сообщение пока нельзя. Попробуйте через минуту.")
     class NoDevices : MatrixError("У собеседника нет устройства, на которое можно позвонить.")
     class NeedsRecoveryKey : MatrixError("Сначала введите прежний ключ восстановления: без него старая переписка не откроется.")
     class NotReady : MatrixError("Подключение ещё не готово. Попробуйте через несколько секунд.")
@@ -106,6 +112,7 @@ class MatrixSession private constructor(internal val client: Client, folder: Fil
     private val pins = PinStore(File(folder, "pins.json"))
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val starting = Mutex()
+    private val opening = Mutex()
     private var sync: SyncService? = null
 
     // Ссылки держат подписки SDK живыми.
@@ -222,6 +229,9 @@ class MatrixSession private constructor(internal val client: Client, folder: Fil
         return !pins.check(user, key)
     }
 
+    /** Сервер ответил, что ключей у человека ещё нет. Без сети ответа тоже нет, и это не помеха: сообщение подождёт в очереди. */
+    suspend fun hasNoKeys(user: String): Boolean = user != userId && runCatching { fingerprint(user) == null }.getOrDefault(false)
+
     suspend fun acceptIdentity(user: String) = pins.accept(user, fingerprint(user) ?: throw MatrixError.NotReady())
 
     /** Код для сверки при встрече. `null`, пока ключи одного из двоих ещё не готовы. */
@@ -247,9 +257,13 @@ class MatrixSession private constructor(internal val client: Client, folder: Fil
             override fun didReceiveAuthError(isSoftLogout: Boolean) { onRevoked?.invoke() }
             override fun onBackgroundTaskErrorReport(taskName: String, error: BackgroundTaskFailureReason) {}
         })?.let { handles += it }
+        handles += client.subscribeToSendQueueStatus(object : SendQueueRoomErrorListener {
+            override fun onError(roomId: String, error: ClientException) = resumeSending(after = 5000)
+        })
         val service = client.syncService().withOfflineMode().withSharePos(true).finish()
         handles += service.state(object : SyncServiceStateObserver {
             override fun onUpdate(state: SyncServiceState) {
+                if (state == SyncServiceState.RUNNING) resumeSending(after = 0)
                 _link.value = when (state) {
                     SyncServiceState.RUNNING -> LinkState.Online
                     SyncServiceState.IDLE -> LinkState.Connecting
@@ -270,6 +284,11 @@ class MatrixSession private constructor(internal val client: Client, folder: Fil
         )))
         service.start()
         sync = service
+    }
+
+    /** После сетевой ошибки SDK выключает отправку в этом чате и сам её не включает: без этого сообщения стояли бы до перезапуска. */
+    private fun resumeSending(after: Long) {
+        scope.launch { delay(after); runCatching { client.enableAllSendQueues(true) } }
     }
 
     suspend fun stop() { sync?.stop() }
@@ -310,14 +329,14 @@ class MatrixSession private constructor(internal val client: Client, folder: Fil
     }
 
     private suspend fun publish(rooms: List<Room>) {
-        _chats.value = rooms.filter { it.membership() == Membership.JOINED }.mapNotNull { room ->
-            val info = runCatching { room.roomInfo() }.getOrNull() ?: return@mapNotNull null
+        val all = rooms.filter { it.membership() == Membership.JOINED }.mapNotNull { room ->
+            val info = runCatching { room.roomInfo() }.getOrNull()?.takeUnless(::isArriving) ?: return@mapNotNull null
             var preview = ""
             var date: Long? = null
             var sender: String? = null
             var isContent = false
             when (val last = room.latestEvent()) {
-                is LatestEventValue.Remote -> {
+                is LatestEventValue.Remote -> if (last.content is TimelineItemContent.MsgLike) {
                     preview = (if (last.isOwn) "Вы: " else "") + ChatMessage.preview(last.content)
                     date = last.timestamp.toLong()
                     sender = last.sender.takeUnless { _ -> last.isOwn }
@@ -329,20 +348,45 @@ class MatrixSession private constructor(internal val client: Client, folder: Fil
                 }
                 else -> {}
             }
-            ChatSummary(info.id, info.displayName ?: "Чат", if (info.isDm) info.heroes.firstOrNull()?.userId else null,
+            ChatSummary(info.id, info.displayName ?: "Чат", peer(info),
                 preview, date, info.numUnreadMessages.toInt(), info.isFavourite, sender, isContent)
         }
+        // Двое открыли чат одновременно, и получилось две комнаты: пустую лишнюю не показываем.
+        _chats.value = all.filter { c -> c.date != null || c.peerId == null || c.id == all.filter { it.peerId == c.peerId }.preferred({ it.date }, { it.id })?.id }
+    }
+
+    /** Приглашение уже принято, а состав комнаты с сервера ещё не пришёл. */
+    private fun isArriving(info: RoomInfo) = info.membership == Membership.JOINED && info.activeMembersCount == 0uL
+
+    /** Собеседник, если в комнате двое. Пометку личного чата SDK ставит позже, чем комната появляется, поэтому на неё не полагаемся. */
+    private fun peer(info: RoomInfo): String? =
+        if (info.rawName == null && info.activeMembersCount == 2uL) info.heroes.firstOrNull { it.userId != userId }?.userId else null
+
+    /** Служебные события не считаются: у создателя комнаты и у приглашённого последним видно разное. */
+    private suspend fun lastMessage(room: Room): Long? = when (val last = room.latestEvent()) {
+        is LatestEventValue.Remote -> last.timestamp.toLong().takeIf { _ -> last.content is TimelineItemContent.MsgLike }
+        is LatestEventValue.Local -> last.timestamp.toLong()
+        else -> null
     }
 
     /** Личный чат с человеком: существующий или новый, всегда зашифрованный. */
-    suspend fun directRoom(user: String): String {
-        client.getDmRoom(user)?.let { if (it.membership() != Membership.LEFT) return it.id() }
+    suspend fun directRoom(user: String): String = opening.withLock { // второе нажатие не создаёт второй чат
+        suspend fun known() = client.rooms().filter { it.membership() == Membership.JOINED || it.membership() == Membership.INVITED }.map { it to it.roomInfo() }
+        var found = known()
+        // Чат от этого человека мог появиться только что: без этой паузы рядом возник бы второй.
+        withTimeoutOrNull(5000) { while (found.any { isArriving(it.second) }) { delay(100); found = known() } }
+        val chats = found.filter { (room, info) -> peer(info) == user || room.membership() == Membership.INVITED && info.inviter?.userId == user }
+            .map { it.first to lastMessage(it.first) }
+        chats.preferred({ it.second }, { it.first.id() })?.let { (room, _) ->
+            if (room.membership() == Membership.INVITED) room.join()
+            return room.id()
+        }
         val id = client.createRoom(CreateRoomParameters(
             name = null, isEncrypted = true, isDirect = true, visibility = RoomVisibility.Private, preset = RoomPreset.TRUSTED_PRIVATE_CHAT,
             invite = listOf(user), historyVisibilityOverride = RoomHistoryVisibility.Invited,
         ))
         client.awaitRoomRemoteEcho(id)
-        return id
+        id
     }
 
     suspend fun setPinned(roomId: String, on: Boolean) = (client.getRoom(roomId) ?: throw MatrixError.NotReady()).setIsFavourite(on, null)
@@ -369,6 +413,13 @@ class MatrixSession private constructor(internal val client: Client, folder: Fil
         onSignal?.invoke(signal, SignalSender(info.senderId, device, info.shieldState == ShieldState.None))
     }
 }
+
+/**
+ * Какой из нескольких чатов с одним человеком главный: где писали последним, а если не писали нигде, с меньшим номером.
+ * Правило одно на iPhone и Android, поэтому оба собеседника выбирают один и тот же чат.
+ */
+private fun <T> List<T>.preferred(date: (T) -> Long?, id: (T) -> String): T? =
+    maxWithOrNull { a, b -> compareValues(date(a) ?: 0, date(b) ?: 0).let { if (it != 0) it else id(b).compareTo(id(a)) } }
 
 /** Ключи собеседников, увиденные при первом общении. */
 internal class PinStore(private val file: File) {

@@ -31,5 +31,5 @@ RYADOM_KEYSTORE=/путь/ryadom.jks RYADOM_KEYSTORE_PASSWORD=… RYADOM_BUILD=2
 ## Проверка
 
 - `./gradlew :core:test` — правила входа, сверки цифр и звонка, без Android.
-- `tools/linux-sdk.sh` и `:e2e:run` — шифрование и сообщения на настоящем сервере, без телефона.
+- `tools/linux-sdk.sh` и `:e2e:run` — шифрование и сообщения на настоящем сервере, без телефона. С четвёртым аргументом `newcomers` проверяет вход третьего и четвёртого человека, один чат на двоих и обрыв связи (команды в `RYADOM_NET_DOWN` и `RYADOM_NET_UP`).
 - `tools/emulator-test.sh папка` — само приложение в эмуляторе: вход, переписка, звонки в обе стороны, глубокий сон. Это же делает GitHub Actions при каждом изменении в `android/`.

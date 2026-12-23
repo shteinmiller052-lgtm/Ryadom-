@@ -184,8 +184,98 @@ suspend fun run(args: Array<String>) {
     check("новый телефон работает", phone2.gate.members().any { it.userId == mama.matrix.userId })
 }
 
+/** Сообщение, застигнутое обрывом, и всё, что написано после него, уходят сами, когда связь вернулась. */
+suspend fun outage(a: Phone, b: Phone) {
+    val down = System.getenv("RYADOM_NET_DOWN") ?: return println("— Обрыв связи пропущен: не заданы RYADOM_NET_DOWN и RYADOM_NET_UP")
+    val up = System.getenv("RYADOM_NET_UP")!!
+    fun sh(command: String) = check(command, ProcessBuilder("sh", "-c", command).start().waitFor() == 0)
+    println("— Обрыв связи")
+    val room = a.matrix.directRoom(b.matrix.userId)
+    val x = a.matrix.chat(room).also { it.open() }
+    val y = b.matrix.chat(room).also { it.open() }
+    sh(down)
+    x.send("в обрыв")
+    delay(45_000) // SDK успевает исчерпать свои повторы
+    println("  без связи: " + x.messages.value.last().status)
+    sh(up)
+    wait("связь вернулась", 90) { a.matrix.link.value == LinkState.Online && b.matrix.link.value == LinkState.Online }
+    x.send("после обрыва")
+    wait("оба сообщения дошли", 60) { listOf("в обрыв", "после обрыва").all { t -> y.messages.value.any { it.text == t } } }
+}
+
+/** Новый человек появляется, когда остальные уже переписываются, и ему пишут, не дожидаясь, пока он всё настроит. */
+suspend fun newcomers(args: Array<String>) {
+    val invite = InviteLink.parse(args[0])!!
+    val root = File(args[2])
+    val open = GateClient(invite.server)
+    val day = Birthday(8, 3)
+    val admin = Phone("Миша", root)
+    admin.signIn(open.claim(invite, args[1], admin.key, "iPhone", day), invite.server)
+    admin.matrix.start()
+
+    suspend fun approve(name: String): Pair<Phone, ClaimResult> {
+        val phone = Phone(name, root)
+        val new = admin.gate.createInvite(name)
+        val claim = open.claim(InviteLink.parse(new.link)!!, new.code, phone.key, "Android", day)
+        admin.gate.decide(claim.claimId, true)
+        return phone to claim
+    }
+    suspend fun ChatTimeline.sees(text: String) = messages.value.any { it.text == text && it.isContent }
+    suspend fun talk(who: String, a: Phone, b: Phone) {
+        val room = a.matrix.directRoom(b.matrix.userId)
+        wait("$who: чат виден обоим") { b.matrix.chats.value.orEmpty().any { it.id == room } }
+        check("$who: у обоих это один и тот же чат", b.matrix.directRoom(a.matrix.userId) == room)
+        val x = a.matrix.chat(room).also { it.open() }
+        val y = b.matrix.chat(room).also { it.open() }
+        x.send("туда"); y.send("обратно")
+        wait("$who: сообщения дошли в обе стороны") { y.sees("туда") && x.sees("обратно") }
+        val id = UUID.randomUUID().toString()
+        a.matrix.send(CallSignal(id, a.matrix.deviceId, CallSignal.Body.Offer("O")), b.matrix.userId, null)
+        wait("$who: звонок дошёл") { b.signals.any { it.first.callId == id && it.second.isTrusted } }
+    }
+
+    println("— Второй")
+    val (second, c2) = approve("Второй")
+    second.signIn(c2, invite.server); second.matrix.start()
+    talk("второй", admin, second)
+
+    outage(admin, second)
+
+    println("— Третий, ему пишут во время входа")
+    val earlier = admin.gate.members().map { it.userId }.toSet()
+    val (third, c3) = approve("Третий")
+    coroutineScope {
+        val entering = async { third.signIn(c3, invite.server); third.matrix.start() }
+        var id: String? = null
+        while (id == null) { id = admin.gate.members().firstOrNull { it.userId !in earlier }?.userId; delay(20) }
+        val room = admin.matrix.directRoom(id)
+        val chat = admin.matrix.chat(room).also { it.open() }
+        wait("сообщение принято, как только у третьего появились ключи") { try { chat.send("сразу"); true } catch (_: MatrixError.PeerNotReady) { false } }
+        entering.await()
+        check("второй видит третьего в списке", second.gate.members().any { it.userId == id })
+        wait("третий вошёл в чат") { third.matrix.chats.value.orEmpty().any { it.id == room } }
+        val theirs = third.matrix.chat(room).also { it.open() }
+        wait("сообщение ушло") { chat.messages.value.any { it.text == "сразу" && it.status in listOf(ChatMessage.Status.Sent, ChatMessage.Status.Read) } }
+        wait("третий прочитал то, что ему написали во время входа") { theirs.messages.value.any { it.text == "сразу" } }
+        talk("третий", admin, third)
+    }
+    talk("второй и третий", second, third)
+
+    println("— Четвёртый, оба открывают чат одновременно")
+    val (fourth, c4) = approve("Четвёртый")
+    fourth.signIn(c4, invite.server); fourth.matrix.start()
+    coroutineScope {
+        val a = async { admin.matrix.directRoom(fourth.matrix.userId) }
+        val b = async { fourth.matrix.directRoom(admin.matrix.userId) }
+        a.await(); b.await()
+    }
+    wait("оба выбирают один чат") { admin.matrix.directRoom(fourth.matrix.userId) == fourth.matrix.directRoom(admin.matrix.userId) }
+    wait("в списке у каждого один чат с другим") { listOf(admin to fourth, fourth to admin).all { (x, y) -> x.matrix.chats.value.orEmpty().count { it.peerId == y.matrix.userId } == 1 } }
+    talk("четвёртый", admin, fourth)
+}
+
 fun main(args: Array<String>) {
-    val ok = runBlocking { runCatching { run(args) } }
+    val ok = runBlocking { runCatching { if (args.getOrNull(3) == "newcomers") newcomers(args) else run(args) } }
     ok.exceptionOrNull()?.let { println("СБОЙ: $it"); if (it !is Failure) it.printStackTrace() } ?: println("ВСЁ ПРОШЛО")
     exitProcess(if (ok.isSuccess) 0 else 1)
 }
