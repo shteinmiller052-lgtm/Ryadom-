@@ -79,6 +79,15 @@ class FamilyTest {
         }
     }
 
+    /** Занятый эмулятор иногда пропускает просьбу открыть шторку. */
+    private fun openShade(text: String): UiObject2 {
+        repeat(4) {
+            device.openNotification()
+            device.wait(Until.findObject(By.textContains(text)), 8000)?.let { return it }
+        }
+        return text(text, 5)
+    }
+
     private fun notifications() = app.getSystemService(NotificationManager::class.java).activeNotifications
         .map { "${it.notification.extras.getCharSequence("android.title")} ${it.notification.extras.getCharSequence("android.text")}" }
 
@@ -221,8 +230,7 @@ class FamilyTest {
         device.pressHome()
         runBlocking { chat.send("Привет, сынок! Как вы там?") }
         waitFor("уведомление с текстом") { notifications().any { "Привет, сынок" in it } }
-        device.openNotification()
-        text("Привет, сынок")
+        openShade("Привет, сынок")
         shot("notification")
         text("Привет, сынок").click()
 
@@ -305,8 +313,7 @@ class FamilyTest {
         }
         waitFor("телефон зазвонил") { notifications().any { "Мама" in it } && model.calls.current?.isIncomingRinging == true }
         shot("incoming-banner")
-        device.openNotification()
-        text("Мама").click()
+        openShade("Мама").click()
         label("Ответить")
         shot("incoming")
         label("Ответить").click()
