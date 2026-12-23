@@ -61,6 +61,7 @@ final class AppModel {
     var invite: InviteLink?
     var alert: String?
     var tab = Tab.chats
+    let permissions = Permissions()
     var chatPath: [String] = []
 
     enum Tab: Hashable { case chats, contacts, calls, settings }
@@ -255,7 +256,6 @@ final class AppModel {
         stage = credentials.newDevice ? .needsRecovery : .main
         calls.startVoIPPush()
         await refresh()
-        await askForNotifications()
     }
 
     /// Сообщает серверу, что телефон вошёл: тот заменяет одноразовый пароль.
@@ -360,13 +360,6 @@ final class AppModel {
 
     // MARK: Уведомления
 
-    func askForNotifications() async {
-        _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])
-        #if !FREE_SIGNING
-        UIApplication.shared.registerForRemoteNotifications()
-        #endif
-    }
-
     func received(alertToken token: String) {
         alertToken = token
         Task { try? await upload(token) }
@@ -453,6 +446,10 @@ final class AppModel {
         case "contacts", "claim": tab = .contacts
         case "calls": tab = .calls
         case "settings": tab = .settings
+        case "permissions":
+            stage = .main
+            Task { await permissions.check() }
+            return
         case "video": calls.startDemo(to: members[1], video: true)
         case "call": calls.startDemo(to: members[1])
         case "welcome": stage = .welcome; return

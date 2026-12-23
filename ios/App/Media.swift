@@ -241,16 +241,23 @@ struct AttachButton: View {
     @State private var showsPhotos = false
     @State private var showsFiles = false
     @State private var showsCamera = false
+    @State private var isForbidden = false
 
     var body: some View {
         Menu {
             Button("Фото или видео", systemImage: "photo.on.rectangle") { showsPhotos = true }
-            if UIImagePickerController.isSourceTypeAvailable(.camera) { Button("Снять", systemImage: "camera") { showsCamera = true } }
+            if UIImagePickerController.isSourceTypeAvailable(.camera) { Button("Снять", systemImage: "camera") {
+                Task { if await AVCaptureDevice.requestAccess(for: .video) { showsCamera = true } else { isForbidden = true } }
+            } }
             Button("Файл", systemImage: "doc") { showsFiles = true }
         } label: {
             Image(systemName: "paperclip").font(.system(size: 20)).foregroundStyle(Color.dim).frame(width: 44, height: 44).contentShape(Rectangle())
         }
         .accessibilityLabel("Прикрепить")
+        .alert("Камера запрещена", isPresented: $isForbidden) {
+            Button("Открыть настройки") { Permissions.openSettings() }
+            Button("Не сейчас", role: .cancel) {}
+        } message: { Text("Включите её в настройках, чтобы снимать прямо в чате.") }
         .photosPicker(isPresented: $showsPhotos, selection: $picked, maxSelectionCount: 10, selectionBehavior: .ordered, matching: .any(of: [.images, .videos]))
         .onChange(of: picked) { _, new in
             guard !new.isEmpty else { return }

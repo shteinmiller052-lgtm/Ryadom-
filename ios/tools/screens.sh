@@ -30,11 +30,11 @@ limit 120 xcrun simctl install "$phone" $app; say "установлено: $?"
 xcrun simctl status_bar "$phone" override --time 9:41 || true
 shoot "$phone" light-call light call 30 # первый запуск самый медленный
 sleep 5; xcrun simctl io "$phone" screenshot $out/light-call-later.png
-for s in ${SCREENS:-claim chat video attach profile}; do shoot "$phone" light-$s light $s 16; done
+for s in ${SCREENS:-chat}; do shoot "$phone" light-$s light $s 16; done
 
 # Настоящие нажатия: отправка и завершение звонка у края кнопок.
 xctest=$(ls build/sim/Build/Products/*.xctestrun | head -1)
-limit 420 xcodebuild test-without-building -xctestrun "$xctest" -destination "id=$phone" -only-testing:LaunchTests/LaunchTests/testTapsNearEdges \
+limit 700 xcodebuild test-without-building -xctestrun "$xctest" -destination "id=$phone" -only-testing:LaunchTests/LaunchTests/testTapsNearEdges -only-testing:LaunchTests/LaunchTests/testPermissions \
   -resultBundlePath build/taps.xcresult > $out/taps.log 2>&1; taps=$?; say "нажатия: $taps"
 grep -E "error:|Test Case|Executed" $out/taps.log
 limit 60 xcrun xcresulttool export attachments --path build/taps.xcresult --output-path $out/taps > /dev/null 2>&1

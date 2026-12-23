@@ -15,6 +15,7 @@ struct RyadomApp: App {
                 .onOpenURL { delegate.model.open($0) }
                 .onChange(of: phase) { _, new in
                     delegate.model.entered(new)
+                    if new == .active, delegate.model.stage == .main { Task { await delegate.model.permissions.check() } }
                     delegate.callWindow?.update()
                 }
         }
@@ -137,8 +138,15 @@ struct RootView: View {
         .preferredColorScheme(theme.scheme)
         .animation(still ? nil : .smooth(duration: 0.22), value: model.stage)
         .animation(still ? nil : .smooth(duration: 0.22), value: model.isLocked)
-        .alert("Рядом", isPresented: Binding(get: { model.alert != nil || model.calls.notice != nil }, set: { if !$0 { model.alert = nil; model.calls.notice = nil } })) {
-            Button("Понятно") {}
+        .task(id: model.stage) { if model.stage == .main { await model.permissions.check() } }
+        .fullScreenCover(isPresented: Binding(get: { model.stage == .main && !model.isLocked && !model.permissions.steps.isEmpty }, set: { _ in })) {
+            PermissionsScreen(permissions: model.permissions).preferredColorScheme(theme.scheme)
+        }
+        .alert("Рядом", isPresented: Binding(get: { model.alert != nil || model.calls.notice != nil }, set: { if !$0 { model.alert = nil; model.calls.notice = nil; model.calls.isForbidden = false } })) {
+            if model.calls.isForbidden {
+                Button("Открыть настройки") { Permissions.openSettings() }
+                Button("Не сейчас", role: .cancel) {}
+            } else { Button("Понятно") {} }
         } message: { Text(model.alert ?? model.calls.notice ?? "") }
     }
 }

@@ -65,6 +65,8 @@ final class CallCenter: NSObject {
     private(set) var history: [CallHistoryItem] = SharedStore.read([CallHistoryItem].self, "calls.json") ?? []
     /// Последняя ошибка для экрана: звонок не должен исчезать молча.
     var notice: String?
+    /// Звонку помешал запрет микрофона или камеры: рядом с объяснением нужна кнопка в настройки.
+    var isForbidden = false
     private(set) var hasVoIPToken = false
 
     @ObservationIgnored private let provider: CXProvider
@@ -128,11 +130,13 @@ final class CallCenter: NSObject {
         #endif
         Task {
             guard await AVAudioApplication.requestRecordPermission() else {
-                notice = "Разрешите микрофон в Настройках iPhone, чтобы вас было слышно."
+                isForbidden = true
+                notice = "Микрофон запрещён, и вас не будет слышно. Включите его в настройках."
                 return
             }
             if video, await !AVCaptureDevice.requestAccess(for: .video) {
-                notice = "Разрешите камеру в Настройках iPhone, чтобы звонить с видео."
+                isForbidden = true
+                notice = "Камера запрещена. Включите её в настройках, чтобы звонить с видео."
                 return
             }
             guard current == nil else { return }
@@ -308,7 +312,7 @@ final class CallCenter: NSObject {
         Task {
             let on = !call.isCameraOn
             if on, await !AVCaptureDevice.requestAccess(for: .video) {
-                call.hint = "Разрешите камеру в Настройках iPhone"
+                call.hint = "Камера запрещена. Включите её в настройках после разговора." // смена разрешения закрывает приложение и оборвала бы звонок
                 return
             }
             guard !call.machine.isEnded else { return }
