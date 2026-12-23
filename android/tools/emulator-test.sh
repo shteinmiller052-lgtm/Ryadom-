@@ -5,7 +5,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 shots=$(realpath -m "${1:?папка для снимков}"); api=${2:-36}; mkdir -p "$shots"
 work=$(mktemp -d); export ANDROID_AVD_HOME=$work/avd; mkdir -p "$work/avd"; tools=$ANDROID_HOME/cmdline-tools/latest/bin; adb=$ANDROID_HOME/platform-tools/adb
-image="system-images;android-$api;google_apis;x86_64"
+image="system-images;android-$api;default;x86_64" # образ без сервисов Google
 
 ../server/tests/up.sh "$work/stand" > "$work/stand.log" 2>&1 || { tail -40 "$work/stand.log"; exit 1; }
 
@@ -15,10 +15,11 @@ sudo dnsmasq --no-resolv --server=1.1.1.1 --address=/ryadom.test/10.0.2.2 --list
 
 (yes || true) | "$tools/sdkmanager" --install emulator platform-tools "$image" > "$work/sdk.log" 2>&1 || { tail -20 "$work/sdk.log"; exit 1; }
 echo no | "$tools/avdmanager" create avd --force -n ryadom -k "$image" -d pixel_6 > /dev/null
-"$ANDROID_HOME/emulator/emulator" -avd ryadom -no-window -no-audio -no-boot-anim -no-snapshot -memory 4096 -cores 4 \
+sed -i '/^disk.dataPartition.size/d' "$ANDROID_AVD_HOME/ryadom.avd/config.ini"; echo 'disk.dataPartition.size=3G' >> "$ANDROID_AVD_HOME/ryadom.avd/config.ini"
+"$ANDROID_HOME/emulator/emulator" -avd ryadom -no-window -no-audio -no-boot-anim -no-snapshot -memory 3072 -cores "$(nproc)" -no-metrics \
   -gpu swiftshader_indirect -dns-server "$host" > "$work/emulator.log" 2>&1 &
 trap '"$adb" emu kill || true' EXIT
-timeout 300 "$adb" wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 1; done' || { tail -30 "$work/emulator.log"; exit 1; }
+timeout 480 "$adb" wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 1; done' || { tail -30 "$work/emulator.log"; exit 1; }
 "$adb" shell "settings put system screen_off_timeout 1800000; settings put global window_animation_scale 0; settings put global transition_animation_scale 0; wm dismiss-keyguard"
 "$adb" shell "cmd locale set-device-locale ru-RU" || true
 
