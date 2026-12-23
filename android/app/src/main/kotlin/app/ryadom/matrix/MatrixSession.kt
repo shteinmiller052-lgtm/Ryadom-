@@ -113,6 +113,8 @@ class MatrixSession private constructor(internal val client: Client, folder: Fil
     internal val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val starting = Mutex()
     private val opening = Mutex()
+    /** Кто входил у нас на глазах и когда у него ещё не было ключей. */
+    private val entering = ConcurrentHashMap<String, Long>()
     private var sync: SyncService? = null
 
     // Ссылки держат подписки SDK живыми.
@@ -230,7 +232,13 @@ class MatrixSession private constructor(internal val client: Client, folder: Fil
     }
 
     /** Сервер ответил, что ключей у человека ещё нет. Без сети ответа тоже нет, и это не помеха: сообщение подождёт в очереди. */
-    suspend fun hasNoKeys(user: String): Boolean = user != userId && runCatching { fingerprint(user) == null }.getOrDefault(false)
+    suspend fun hasNoKeys(user: String): Boolean {
+        if (user == userId) return false
+        val now = System.currentTimeMillis()
+        if (runCatching { fingerprint(user) == null }.getOrDefault(false)) { entering[user] = now; return true }
+        // Ключ человека появляется чуть раньше подписи его телефона, а без подписи сообщение ему не зашифровать.
+        return now - (entering[user] ?: return false) < 5000
+    }
 
     suspend fun acceptIdentity(user: String) = pins.accept(user, fingerprint(user) ?: throw MatrixError.NotReady())
 
