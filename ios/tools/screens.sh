@@ -10,7 +10,7 @@ phone=$(pick iPhone); say "iPhone $phone"
 (limit 420 xcrun simctl bootstatus "$phone" -b > $out/boot.log 2>&1; say "симулятор готов: $?") &
 boot=$!
 
-limit 660 xcodebuild build -project Ryadom.xcodeproj -scheme RyadomTrial -configuration Debug -destination 'generic/platform=iOS Simulator' \
+limit 900 xcodebuild build -project Ryadom.xcodeproj -scheme RyadomTrial -configuration Debug -destination 'generic/platform=iOS Simulator' \
   -derivedDataPath build/sim -clonedSourcePackagesDirPath build/packages -skipPackagePluginValidation \
   CODE_SIGN_IDENTITY=- ARCHS=x86_64 ONLY_ACTIVE_ARCH=NO ENABLE_DEBUG_DYLIB=NO \
   'OTHER_LDFLAGS=$(inherited) -Wl,-undefined,dynamic_lookup -Wl,-no_fixup_chains' > build/sim.log 2>&1
@@ -30,9 +30,9 @@ shoot() { # устройство, имя файла, тема, экран
 
 limit 120 xcrun simctl install "$phone" $app; say "установлено: $?"
 xcrun simctl status_bar "$phone" override --time 9:41 || true
-shoot "$phone" light-chats light chats 30 # первый запуск самый медленный
-for s in chat contacts claim safety me crop appearance invite settings call; do shoot "$phone" light-$s light $s 9; done
-for s in chats call; do shoot "$phone" dark-$s dark $s 9; done
+shoot "$phone" light-call light call 30 # первый запуск самый медленный
+sleep 5; xcrun simctl io "$phone" screenshot $out/light-call-later.png
+for s in ${SCREENS:-chats chat claim crop me safety invite settings}; do shoot "$phone" light-$s light $s 9; done
 cp ~/Library/Logs/DiagnosticReports/Ryadom* $out/ 2>/dev/null
 
 say "готово"; ls $out | head -60
