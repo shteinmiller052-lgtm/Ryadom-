@@ -63,8 +63,15 @@ class FamilyTest {
         device.currentPackageName + " " + Regex("(?:text|content-desc)=\"([^\"]+)\"").findAll(xml).map { it.groupValues[1] }.toList()
     }
 
-    private fun find(what: BySelector, name: String, seconds: Int = 90): UiObject2 =
-        device.wait(Until.findObject(what), seconds * 1000L) ?: run { shot("fail"); throw AssertionError("Нет на экране: $name. Видно: ${visible()}") }
+    private fun find(what: BySelector, name: String, seconds: Int = 90): UiObject2 {
+        val end = System.currentTimeMillis() + seconds * 1000
+        while (System.currentTimeMillis() < end) {
+            device.wait(Until.findObject(what), 5000)?.let { return it }
+            instrumentation.uiAutomation.clearCache() // система иногда отдаёт прежний экран, хотя на телефоне уже новый
+        }
+        shot("fail")
+        throw AssertionError("Нет на экране: $name. Видно: ${visible()}")
+    }
 
     private fun text(text: String, seconds: Int = 90) = find(By.textContains(text), text, seconds)
     private fun tap(text: String, seconds: Int = 90) = find(By.text(text), text, seconds).click()
