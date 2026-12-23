@@ -4,7 +4,7 @@ on:
   push: { paths: ["ios/**", ".github/workflows/ios.yml"] }
   workflow_dispatch:
 permissions: { contents: read }
-concurrency: { group: "ios-${{ github.ref }}", cancel-in-progress: true }
+concurrency: { group: "ios-${{ github.sha }}", cancel-in-progress: false }
 jobs:
   build:
     # Метка в сообщении коммита экономит минуты Mac, когда нужны только снимки экранов.

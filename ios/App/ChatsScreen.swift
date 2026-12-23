@@ -1,5 +1,6 @@
 import RyadomCore
 import RyadomMatrix
+import QuickLook
 import SwiftUI
 
 struct ChatsScreen: View {
@@ -204,6 +205,17 @@ final class ChatModel {
         }
     }
 
+    /// Файлы уходят по порядку, подпись и ответ у первого.
+    func send(_ files: [Outgoing], caption: String, replyTo: String?) {
+        guard let timeline else { return files.forEach(MediaPrep.discard) }
+        Task {
+            for (index, file) in files.enumerated() {
+                do { try await timeline.send(file, caption: index == 0 ? caption : nil, replyTo: index == 0 ? replyTo : nil) } catch { self.error = error.userText }
+                MediaPrep.discard(file) // очередь уже держит свою зашифрованную копию
+            }
+        }
+    }
+
     func acceptKeys() {
         guard let session else { return }
         Task {
@@ -233,6 +245,8 @@ struct ChatScreen: View {
     @State private var editing: ChatMessage?
     @State private var toDelete: ChatMessage?
     @State private var showsProfile = false
+    @State private var attach = AttachDraft()
+    @State private var preview: URL?
     @State private var sent = 0
     let roomID: String
 
@@ -248,7 +262,7 @@ struct ChatScreen: View {
                 ForEach(Array(chat.messages.enumerated()), id: \.element.id) { index, message in
                     let isFirst = startsGroup(index), isLast = index == chat.messages.count - 1 || startsGroup(index + 1)
                     if startsDay(index) { DayMark(date: message.date) }
-                    Bubble(message: message, showsSender: peer == nil && isFirst, isLast: isLast, menu: { menu(message) },
+                    Bubble(message: message, showsSender: peer == nil && isFirst, isLast: isLast, menu: { menu(message) }, open: { open($0) },
                            resend: { chat.act { try await $0.resend(message.id) } }, discard: { chat.act { try await $0.discard(message.id) } }) { emoji in
                         if let id = message.eventID { chat.act { try await $0.react(id, emoji: emoji) } }
                     }
@@ -278,6 +292,14 @@ struct ChatScreen: View {
         .task(id: roomID) { await chat.open(roomID, model) }
         .onChange(of: chat.messages.last?.id) { chat.act { await $0.markRead() } }
         .sensoryFeedback(.impact(weight: .light), trigger: sent)
+        .quickLookPreview($preview)
+        .sheet(isPresented: $attach.isShown, onDismiss: attach.cancel) {
+            AttachSheet(draft: attach) { files, caption in
+                chat.send(files, caption: caption, replyTo: replyTo?.eventID)
+                replyTo = nil
+                sent += 1
+            }
+        }
         .sheet(isPresented: $showsProfile) {
             if let peer {
                 NavigationStack {
@@ -290,6 +312,10 @@ struct ChatScreen: View {
             Button("Удалить у всех", role: .destructive) { if let id = toDelete?.eventID { chat.act { try await $0.delete(id) } } }
         }
         .alert("Рядом", isPresented: Binding(get: { chat.error != nil }, set: { if !$0 { chat.error = nil } })) { Button("Понятно") {} } message: { Text(chat.error ?? "") }
+    }
+
+    private func open(_ item: Attachment) {
+        Task { do { if let file = try await MediaStore.shared.file(item) { preview = file } } catch { chat.error = error.userText } }
     }
 
     private func startsDay(_ index: Int) -> Bool {
@@ -325,11 +351,15 @@ struct ChatScreen: View {
                 ForEach(["❤️", "👍", "😂", "😮"], id: \.self) { emoji in Button(emoji) { chat.act { try await $0.react(id, emoji: emoji) } } }
             }
             Button("Ответить", systemImage: "arrowshape.turn.up.left") { replyTo = message; editing = nil }
-            Button("Скопировать", systemImage: "doc.on.doc") { UIPasteboard.general.string = message.text }
+            if message.attachment == nil || message.attachment?.caption != nil {
+                Button("Скопировать", systemImage: "doc.on.doc") { UIPasteboard.general.string = message.text }
+            }
             if message.isOwn {
-                Button("Изменить", systemImage: "pencil") { editing = message; replyTo = nil; draft = message.text }
+                if message.attachment == nil { Button("Изменить", systemImage: "pencil") { editing = message; replyTo = nil; draft = message.text } }
                 Button("Удалить у всех", systemImage: "trash", role: .destructive) { toDelete = message }
             }
+        } else if message.eventID == nil, message.attachment != nil {
+            Button("Отменить отправку", systemImage: "xmark.circle", role: .destructive) { chat.act { try await $0.discard(message.id) } }
         }
     }
 
@@ -360,10 +390,11 @@ struct ChatScreen: View {
                     }
                     .padding(.leading, 14).padding(.top, 4)
                 }
-                HStack(alignment: .bottom, spacing: 4) {
+                HStack(alignment: .bottom, spacing: 0) {
+                    if editing == nil { AttachButton(draft: attach).disabled(!chat.isReady) }
                     TextField("Сообщение", text: $draft, axis: .vertical)
                         .lineLimit(1 ... 6).font(.callout).foregroundStyle(Color.ink)
-                        .padding(.leading, 14).padding(.vertical, 11)
+                        .padding(.leading, editing == nil ? 2 : 14).padding(.trailing, 6).padding(.vertical, 11)
                         .frame(minHeight: 44)
                     Button(action: send) {
                         Image(systemName: editing == nil ? "arrow.up" : "checkmark").font(.system(size: 18, weight: .semibold)).foregroundStyle(.white)
@@ -424,6 +455,7 @@ struct Bubble<Menu: View>: View {
     let showsSender: Bool
     let isLast: Bool
     @ViewBuilder let menu: Menu
+    let open: (Attachment) -> Void
     let resend: () -> Void
     let discard: () -> Void
     let react: (String) -> Void
@@ -446,10 +478,20 @@ struct Bubble<Menu: View>: View {
                     .padding(.horizontal, 10).padding(.vertical, 5)
                     .background(Color.highlight, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
-                words
+                if let attachment = message.attachment {
+                    AttachmentView(item: attachment, upload: message.progress, isSending: message.status == .sending)
+                        .contentShape(Rectangle())
+                        .onTapGesture { if message.eventID != nil { open(attachment) } }
+                        .accessibilityAddTraits(.isButton)
+                        .padding(.horizontal, isPicture ? -8 : 0).padding(.top, isPicture ? -4 : 0)
+                        .overlay(alignment: .bottomTrailing) {
+                            if attachment.caption == nil { if isPicture { pictureTime } else { meta.offset(y: 4) } }
+                        }
+                    if let caption = attachment.caption { words(caption).frame(maxWidth: isPicture ? attachment.shownSize.width - 16 : nil, alignment: .leading) }
+                } else { words(message.text) }
                 if !message.reactions.isEmpty { reactions }
             }
-            .padding(.horizontal, 12).padding(.top, 8).padding(.bottom, 7)
+            .padding(.horizontal, 12).padding(.top, 8).padding(.bottom, isPicture && message.attachment?.caption == nil && message.reactions.isEmpty ? 4 : 7)
             .background(message.isOwn ? Color.bubbleOwn : .bubbleOther, in: shape)
             .shadow(color: .black.opacity(0.06), radius: 0.8, y: 1)
             .contentShape(.contextMenuPreview, shape)
@@ -471,21 +513,36 @@ struct Bubble<Menu: View>: View {
 
     /// Время стоит в последней строке справа, а если не помещается, на своей строке.
     /// Место под него держит невидимый хвост из неразрывных пробелов и тех же знаков.
-    private var words: some View {
+    private func words(_ text: String) -> some View {
         let tail = "\u{2003}" + (message.isEdited ? "изменено " : "") + time + (message.isOwn ? "\u{2003}\u{00A0}" : "")
         let font = Font.system(size: textSize * systemScale)
-        return (Text(message.text).font(message.isContent ? font : font.italic()).foregroundStyle(message.isContent ? Color.ink : .dim)
+        return (Text(text).font(message.isContent ? font : font.italic()).foregroundStyle(message.isContent ? Color.ink : .dim)
             + Text(tail.replacingOccurrences(of: " ", with: "\u{00A0}")).font(.caption.monospacedDigit()).foregroundStyle(.clear))
-            .accessibilityLabel(message.text)
-            .overlay(alignment: .bottomTrailing) {
-                HStack(spacing: 3) {
-                    if message.isEdited { Text("изменено") }
-                    Text(time)
-                    if message.isOwn { StatusMark(status: message.status) }
-                }
-                .font(.caption.monospacedDigit()).foregroundStyle(message.isOwn ? Color.bubbleOwnDim : .dim)
-                .lineLimit(1).fixedSize()
-            }
+            .accessibilityLabel(text)
+            .overlay(alignment: .bottomTrailing) { meta }
+    }
+
+    private var meta: some View {
+        HStack(spacing: 3) {
+            if message.isEdited { Text("изменено") }
+            Text(time)
+            if message.isOwn { StatusMark(status: message.status) }
+        }
+        .font(.caption.monospacedDigit()).foregroundStyle(message.isOwn ? Color.bubbleOwnDim : .dim)
+        .lineLimit(1).fixedSize()
+    }
+
+    private var isPicture: Bool { message.attachment?.kind == .photo || message.attachment?.kind == .video }
+
+    /// Время прямо на фото, если подписи нет.
+    private var pictureTime: some View {
+        HStack(spacing: 3) {
+            Text(time)
+            if message.isOwn { StatusMark(status: message.status, tint: .white) }
+        }
+        .font(.caption.monospacedDigit()).foregroundStyle(.white)
+        .padding(.horizontal, 8).padding(.vertical, 3).background(.black.opacity(0.45), in: Capsule())
+        .padding(.bottom, 8)
     }
 
     private var reactions: some View {
@@ -507,16 +564,17 @@ struct Bubble<Menu: View>: View {
 
 private struct StatusMark: View {
     let status: ChatMessage.Status
+    var tint = Color.tick
     var body: some View {
         switch status {
         case .sending: Image(systemName: "clock").accessibilityLabel("Отправляется")
-        case .sent: Image(systemName: "checkmark").foregroundStyle(Color.tick).accessibilityLabel("Отправлено")
+        case .sent: Image(systemName: "checkmark").foregroundStyle(tint).accessibilityLabel("Отправлено")
         case .read:
             HStack(spacing: -7) {
                 Image(systemName: "checkmark")
                 Image(systemName: "checkmark")
             }
-            .foregroundStyle(Color.tick)
+            .foregroundStyle(tint)
             .accessibilityElement(children: .ignore).accessibilityLabel("Прочитано")
         case .failed: Image(systemName: "exclamationmark.triangle").foregroundStyle(Color.danger).accessibilityLabel("Не отправлено")
         }

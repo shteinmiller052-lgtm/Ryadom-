@@ -79,6 +79,10 @@ final class AppModel {
     func title(of chat: ChatSummary) -> String { chat.peerID.map(name(of:)) ?? chat.title }
 
     init() {
+        MediaStore.shared.session = { [weak self] in
+            guard let self else { throw MatrixError.notReady }
+            return try await self.connect().0
+        }
         PhotoStore.shared.address = { [weak self] user in
             guard let self else { throw MatrixError.notReady }
             return try await self.connect().0.photoAddress(of: user)
@@ -420,6 +424,7 @@ final class AppModel {
         if let folder { try? FileManager.default.removeItem(at: SharedStore.root.appendingPathComponent(folder)) }
         for file in ["me.json", "members.json", "names.json", "calls.json"] { try? FileManager.default.removeItem(at: SharedStore.root.appendingPathComponent(file)) }
         PhotoStore.shared.wipe()
+        MediaStore.shared.wipe()
         chats = []
         members = []
         me = nil

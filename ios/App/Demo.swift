@@ -60,6 +60,9 @@ enum Demo {
         .init(sample: "3", from: "@anna", isOwn: false, "Ничего себе! А у нас только дождь", date: ago(40)),
         .init(sample: "4", from: "@anna", isOwn: false, "Мы взяли билеты: вылетаем из Бостона первого вечером, с пересадкой, и второго утром уже будем в Казани.", date: ago(39), reactions: [.init(sample: "❤️", isMine: true), .init(sample: "👍", count: 2)]),
         .init(sample: "5", from: "@anna", isOwn: false, "Встретите нас?", date: ago(38), isEdited: true),
+        .init(sample: "p", from: "@anna", isOwn: false, "Вид из нашего окна", date: ago(37), attachment: .init(sample: .photo, "a.jpg", size: 1_200_000, width: 1600, height: 1200, caption: "Вид из нашего окна")),
+        .init(sample: "v", from: "@misha", isOwn: true, "Видео", date: ago(30), attachment: .init(sample: .video, "b.mp4", size: 9_000_000, width: 1280, height: 720, duration: 34)),
+        .init(sample: "f", from: "@anna", isOwn: false, "Билеты", date: ago(20), attachment: .init(sample: .file, "Билеты Бостон Казань.pdf", size: 418_000)),
         .init(sample: "6", from: "@misha", isOwn: true, "Конечно! Уже считаем дни", date: ago(5), quote: .init(sampleFrom: "@anna", "Встретите нас?"), reactions: [.init(sample: "❤️")]),
         .init(sample: "7", from: "@misha", isOwn: true, "Папа греет машину", date: ago(4), status: .sent),
     ]

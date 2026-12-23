@@ -41,6 +41,8 @@ targetTemplates:
         UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         UIBackgroundModes: [audio, voip, remote-notification]
         NSMicrophoneUsageDescription: Чтобы собеседник слышал вас во время звонка.
+        NSCameraUsageDescription: Чтобы снимать фото и видео для переписки и показывать вас во время видеозвонка.
+        NSPhotoLibraryAddUsageDescription: Чтобы сохранять присланные фото и видео в медиатеку.
         NSFaceIDUsageDescription: Чтобы переписку на этом телефоне открывали только вы.
         NSLocalNetworkUsageDescription: Чтобы звонить напрямую тем, кто в одной сети Wi-Fi с вами.
 
