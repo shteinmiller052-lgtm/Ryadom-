@@ -153,7 +153,7 @@ struct DevicesScreen: View {
             if member != nil {
                 Section {
                     Button("Пригласить новый телефон") { isInviting = true }
-                    Button("Удалить из семьи", role: .destructive) { isRemoving = true }
+                    Button("Удалить из круга", role: .destructive) { isRemoving = true }
                 }
             }
         }
@@ -165,7 +165,7 @@ struct DevicesScreen: View {
             Button("Отключить", role: .destructive) { if let id = target?.id { act { if let member { try await $0.revokeDevice(id, of: member.userId) } else { try await $0.revokeDevice(id) } } } }
         }
         .confirmationDialog("Удалить \(member?.displayName ?? "")?", isPresented: $isRemoving, titleVisibility: .visible) {
-            Button("Удалить из семьи", role: .destructive) { act(thenClose: true) { if let member { try await $0.removeMember(member.userId) } } }
+            Button("Удалить из круга", role: .destructive) { act(thenClose: true) { if let member { try await $0.removeMember(member.userId) } } }
         } message: { Text("Человек потеряет доступ на всех телефонах. Отменить это нельзя, можно только пригласить заново.") }
     }
 

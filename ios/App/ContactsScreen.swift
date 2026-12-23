@@ -26,7 +26,7 @@ struct ContactsScreen: View {
                 .padding(16)
             }
             .background(Backdrop())
-            .navigationTitle(model.me?.familyName ?? "Семья")
+            .navigationTitle("Контакты")
             .refreshable { await model.refresh() }
             .task(id: model.me?.isAdmin) {
                 guard model.me?.isAdmin == true else { return }
@@ -87,7 +87,7 @@ private struct ClaimCard: View {
 struct InviteSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
-    /// Заполнен, если приглашается новый телефон того, кто уже в семье.
+    /// Заполнен, если приглашается новый телефон того, кто уже есть в контактах.
     var member: Member?
     @State private var name = ""
     @State private var invite: NewInvite?
@@ -114,7 +114,7 @@ struct InviteSheet: View {
         if let member {
             Text("\(member.displayName) сможет войти с нового телефона. Старый продолжит работать, пока вы его не отключите.").font(.title3)
         } else {
-            Text("Каждое приглашение только для одного человека. Как его называть в семье?").font(.title3)
+            Text("Каждое приглашение только для одного человека. Как его назвать в контактах?").font(.title3)
             TextField("Например, бабушка Нина", text: $name).font(.title2).padding(18).card()
         }
         if let error { Text(error).foregroundStyle(Color.callEnd) }

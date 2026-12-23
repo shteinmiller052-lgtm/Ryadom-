@@ -28,7 +28,7 @@ struct CallsScreen: View {
                 .listRowBackground(Color.clear).listRowSeparator(.hidden)
             }
             .listStyle(.plain).clearList()
-            .overlay { if items.isEmpty { ContentUnavailableView(onlyMissed ? "Пропущенных нет" : "Звонков пока не было", systemImage: "phone", description: Text("Позвонить можно из вкладки «Семья».")) } }
+            .overlay { if items.isEmpty { ContentUnavailableView(onlyMissed ? "Пропущенных нет" : "Звонков пока не было", systemImage: "phone", description: Text("Позвонить можно из вкладки «Контакты».")) } }
             .navigationTitle("Звонки")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {

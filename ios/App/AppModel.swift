@@ -359,7 +359,7 @@ final class AppModel {
     func unlock() async {
         let context = LAContext()
         // Если Face ID не сработал, подойдёт код-пароль телефона: никто не останется перед закрытой дверью.
-        if (try? await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Открыть семейный чат")) == true { isLocked = false }
+        if (try? await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Открыть переписку")) == true { isLocked = false }
     }
 
     func entered(_ phase: ScenePhase) {

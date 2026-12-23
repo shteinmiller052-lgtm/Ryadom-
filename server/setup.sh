@@ -7,7 +7,7 @@ umask 077
 if [[ ! -f .env ]]; then
   DOMAIN=${DOMAIN:-}; FAMILY_NAME=${FAMILY_NAME:-}; PUBLIC_IP=${PUBLIC_IP:-}
   [[ -n $DOMAIN ]] || read -rp "Домен (например example.ru): " DOMAIN
-  [[ -n $FAMILY_NAME ]] || read -rp "Название семьи (например Семья Ивановых): " FAMILY_NAME
+  [[ -n $FAMILY_NAME ]] || read -rp "Название вашего круга (например Рядом): " FAMILY_NAME
   [[ -n $PUBLIC_IP ]] || read -rp "Публичный IP этого сервера: " PUBLIC_IP
   [[ $DOMAIN =~ ^[a-z0-9.-]+\.[a-z0-9-]+$ ]] || { echo "Домен пишется строчными латинскими буквами"; exit 1; }
   [[ $PUBLIC_IP =~ ^[0-9.]+$ ]] || { echo "Нужен адрес IPv4"; exit 1; }

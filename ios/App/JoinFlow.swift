@@ -17,7 +17,7 @@ struct JoinFlow: View {
                     Button("Ввести другое приглашение") { model.restart() }.buttonStyle(BigButton())
                 case .revoked:
                     Text("Доступ этого телефона отозван").font(.largeTitle.bold())
-                    Text("Переписка с него удалена. Если это ошибка, позвоните администратору семьи и попросите новое приглашение.").font(.title3)
+                    Text("Переписка с него удалена. Если это ошибка, позвоните администратору и попросите новое приглашение.").font(.title3)
                     Button("Понятно") { model.restart() }.buttonStyle(BigButton())
                 case .needsRecovery: Recovery()
                 default:
@@ -118,7 +118,7 @@ private struct EnterBirthday: View {
 
     var body: some View {
         Text("Когда вас поздравлять?").font(.largeTitle.bold())
-        Text("День рождения увидит только семья. Год можно не указывать.").font(.title3)
+        Text("День рождения увидят только участники. Год можно не указывать.").font(.title3)
         HStack(spacing: 0) {
             Picker("День", selection: $day) { ForEach(1 ... 31, id: \.self) { Text("\($0)") } }
             Picker("Месяц", selection: $month) { ForEach(1 ... 12, id: \.self) { Text(Self.months[$0 - 1]) } }
@@ -174,7 +174,7 @@ private struct Recovery: View {
 
     var body: some View {
         Text("Подтвердите новый телефон").font(.largeTitle.bold())
-        Text("Введите ключ восстановления. Он есть на старом телефоне: Настройки, «Ключ восстановления». Без него семья не сможет писать на этот телефон.").font(.title3)
+        Text("Введите ключ восстановления. Он есть на старом телефоне: Настройки, «Ключ восстановления». Без него вам не смогут писать на этот телефон.").font(.title3)
         TextField("Ключ восстановления", text: $key, axis: .vertical)
             .textInputAutocapitalization(.never).autocorrectionDisabled()
             .font(.title3.monospaced()).padding(18).card()

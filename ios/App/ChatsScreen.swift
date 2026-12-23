@@ -27,7 +27,7 @@ struct ChatsScreen: View {
                 if model.chats.isEmpty {
                     ContentUnavailableView {
                         Label("Здесь будут чаты", systemImage: "bubble.left.and.bubble.right")
-                    } description: { Text("Откройте вкладку «Семья» и напишите первым.") } actions: {
+                    } description: { Text("Откройте вкладку «Контакты» и напишите первым.") } actions: {
                         Button("Выбрать, кому написать") { model.tab = .contacts }.buttonStyle(BigButton()).padding(.horizontal, 32)
                     }
                 }

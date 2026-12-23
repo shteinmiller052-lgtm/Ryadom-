@@ -150,7 +150,7 @@ final class CallCenter: NSObject {
     /// Вызывается и из VoIP push, и из синхронизации открытого приложения: кто успеет первым.
     private func ring(id: String, from: String, completion: @escaping () -> Void = {}) {
         let uuid = UUID(uuidString: id) ?? UUID()
-        let name = SharedStore.names[from] ?? "Семья"
+        let name = SharedStore.names[from] ?? "Рядом"
         let update = CXCallUpdate()
         update.remoteHandle = CXHandle(type: .generic, value: name)
         update.localizedCallerName = name

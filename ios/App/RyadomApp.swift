@@ -95,7 +95,7 @@ struct MainTabs: View {
             ChatsScreen().tabItem { Label("Чаты", systemImage: "bubble.left.and.bubble.right.fill") }
                 .badge(model.unread).tag(AppModel.Tab.chats)
             CallsScreen().tabItem { Label("Звонки", systemImage: "phone.fill") }.tag(AppModel.Tab.calls)
-            ContactsScreen().tabItem { Label("Семья", systemImage: "person.2.fill") }
+            ContactsScreen().tabItem { Label("Контакты", systemImage: "person.2.fill") }
                 .badge(model.pendingClaims.count).tag(AppModel.Tab.contacts)
             SettingsScreen().tabItem { Label("Настройки", systemImage: "gearshape.fill") }.tag(AppModel.Tab.settings)
         }

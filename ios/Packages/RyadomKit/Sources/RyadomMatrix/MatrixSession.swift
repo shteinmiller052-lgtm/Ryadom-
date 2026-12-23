@@ -357,7 +357,7 @@ public final class MatrixSession: @unchecked Sendable {
     public func notificationText(roomID: String, eventID: String) async throws -> (sender: String, room: String?, body: String)? {
         let notifications = try await client.notificationClient(processSetup: .multipleProcesses)
         guard case let .event(item) = try await notifications.getNotification(roomId: roomID, eventId: eventID) else { return nil }
-        let sender = item.senderInfo.displayName ?? "Семья"
+        let sender = item.senderInfo.displayName ?? "Рядом"
         guard case let .timeline(event) = item.event, case let .messageLike(content) = try event.content(),
               case let .roomMessage(type, _) = content else { return (sender, nil, "Новое сообщение") }
         return (sender, item.roomInfo.isDm ? nil : item.roomInfo.displayName, ChatMessage.text(of: type))
