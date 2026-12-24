@@ -310,7 +310,7 @@ final class LaunchTests: XCTestCase {
         row.tap()
         XCTAssertTrue(app.buttons["Убрать у себя"].waitForExistence(timeout: 30))
         shoot(app, "набор")
-        app.navigationBars.buttons.element(boundBy: 0).tap()
+        app.navigationBars["Набор"].buttons.element(boundBy: 0).tap()
         app.buttons.matching(NSPredicate(format: "label CONTAINS 'Кот и я'")).firstMatch.tap()
         XCTAssertTrue(app.buttons["Опубликовать"].waitForExistence(timeout: 30))
         shoot(app, "правка набора")

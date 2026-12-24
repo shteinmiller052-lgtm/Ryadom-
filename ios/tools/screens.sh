@@ -60,7 +60,8 @@ limit 900 xcodebuild test-without-building -xctestrun "$xctest" -destination "id
   -resultBundlePath build/again.xcresult > $out/again.log 2>&1; again=$?; say "повторы: $again"; kill $hang
 grep -E "error:|Test Case" $out/again.log
 limit 60 xcrun xcresulttool export attachments --path build/taps.xcresult --output-path $out/taps > /dev/null 2>&1
+limit 60 xcrun xcresulttool export attachments --path build/again.xcresult --output-path $out/again > /dev/null 2>&1
 cp ~/Library/Logs/DiagnosticReports/Ryadom* $out/ 2>/dev/null
 
 say "готово"; ls $out | head -60
-exit $taps
+exit $((taps + again))
