@@ -10,16 +10,16 @@ extension ChatSummary {
 }
 
 extension ChatMessage {
-    public init(sample id: String, from sender: String, isOwn: Bool, _ text: String, date: Date, quote: Quote? = nil, reactions: [Reaction] = [], attachment: Attachment? = nil, contact: ContactCard? = nil, isEdited: Bool = false, status: Status = .read) {
+    public init(sample id: String, from sender: String, isOwn: Bool, _ text: String, date: Date, quote: Quote? = nil, reactions: [Reaction] = [], attachment: Attachment? = nil, contact: ContactCard? = nil, gif: GifLink? = nil, isEdited: Bool = false, status: Status = .read) {
         self.init(id: id, eventID: "$" + id, sender: sender, isOwn: isOwn, text: text, date: date, isEdited: isEdited, isContent: true,
-                  quote: quote, reactions: reactions, attachment: attachment, contact: contact, event: nil, progress: nil, status: status)
+                  quote: quote, reactions: reactions, attachment: attachment, contact: contact, gif: gif, event: nil, progress: nil, status: status)
     }
 }
 
 extension ChatMessage {
     public init(sample id: String, from sender: String, _ event: GroupEvent, date: Date) {
         self.init(id: id, eventID: nil, sender: sender, isOwn: false, text: "", date: date, isEdited: false, isContent: false,
-                  quote: nil, reactions: [], attachment: nil, contact: nil, event: event, progress: nil, status: .sent)
+                  quote: nil, reactions: [], attachment: nil, contact: nil, gif: nil, event: event, progress: nil, status: .sent)
     }
 }
 

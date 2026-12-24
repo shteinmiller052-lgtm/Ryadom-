@@ -174,7 +174,7 @@ func (a *App) authed(admin bool, h func(session, http.ResponseWriter, *http.Requ
 
 func (a *App) me(s session) any {
 	return map[string]any{"userId": s.UserID, "displayName": s.DisplayName, "role": s.Role, "deviceId": s.DeviceID, "familyName": a.cfg.FamilyName, "canRename": true,
-		"username": s.Username, "canInvite": true, "canStickers": true}
+		"username": s.Username, "canInvite": true, "canStickers": true, "canGifs": a.cfg.KlipyKey != ""}
 }
 
 func (a *App) reply(w http.ResponseWriter) func(any, error) {
@@ -344,6 +344,13 @@ func (a *App) routes() http.Handler {
 		a.store.audit(s.UserID, "invite.revoke", r.PathValue("id"))
 		_, err := a.store.db.Exec(`UPDATE invites SET status='revoked' WHERE id=? AND created_by=? AND status='open'`, r.PathValue("id"), s.UserID)
 		return nil, err
+	}))
+	// Гифки ищет сам телефон: KLIPY запрещает вести запросы и картинки через чужой сервер. Отсюда берётся только ключ, чтобы его не было в открытом коде.
+	m.HandleFunc("GET /gate/v1/gifs", a.authed(false, func(session, http.ResponseWriter, *http.Request) (any, error) {
+		if a.cfg.KlipyKey == "" {
+			return nil, errNotFound
+		}
+		return map[string]string{"provider": "klipy", "key": a.cfg.KlipyKey}, nil
 	}))
 	m.HandleFunc("GET /gate/v1/turn", a.authed(false, func(s session, _ http.ResponseWriter, _ *http.Request) (any, error) {
 		account, _, _ := strings.Cut(strings.TrimPrefix(s.UserID, "@"), ":")

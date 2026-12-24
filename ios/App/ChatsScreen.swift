@@ -674,10 +674,14 @@ struct ChatScreen: View {
         }
     }
 
-    private var profileSheet: some View {
-        NavigationStack {
-            Group { if let peer { ProfileScreen(member: peer) } else { GroupScreen(roomID: roomID) } }
-                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Закрыть") { showsProfile = false } } }
+    @ViewBuilder private var profileSheet: some View {
+        if let peer {
+            ChatActionsSheet(member: peer, rooms: summary?.rooms ?? [roomID]) { showsProfile = false }
+        } else {
+            NavigationStack {
+                GroupScreen(roomID: roomID)
+                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Закрыть") { showsProfile = false } } }
+            }
         }
     }
 
@@ -707,6 +711,7 @@ struct ChatScreen: View {
         Button { showsProfile = peer != nil || isGroup } label: {
             HStack(spacing: 10) {
                 Avatar(name: title, id: summary?.peerID ?? roomID, size: 36)
+                    .overlay(alignment: .bottomTrailing) { if let peer { OnlineDot(user: peer.userId) } }
                 VStack(alignment: .leading, spacing: 0) {
                     Text(title).font(.callout.weight(.semibold)).foregroundStyle(Color.ink).lineLimit(1)
                     if model.link != .online {
@@ -720,7 +725,7 @@ struct ChatScreen: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityHint(isGroup ? "Открыть сведения о группе" : peer == nil ? "" : "Открыть профиль")
+        .accessibilityHint(isGroup ? "Открыть сведения о группе" : peer == nil ? "" : "Открыть действия чата")
     }
 
     @ViewBuilder
@@ -734,7 +739,7 @@ struct ChatScreen: View {
             }
             Button("Другая реакция", systemImage: "face.smiling") { reacting = message }
             Button("Ответить", systemImage: "arrowshape.turn.up.left") { replyTo = message; editing = nil }
-            if message.attachment == nil || message.attachment?.caption != nil {
+            if message.gif == nil, message.attachment == nil || message.attachment?.caption != nil {
                 Button("Скопировать", systemImage: "doc.on.doc") { UIPasteboard.general.string = message.contact.map { "@" + $0.username } ?? message.text }
             }
             if chat.canPin {
@@ -742,7 +747,7 @@ struct ChatScreen: View {
                 Button(isPinned ? "Открепить" : "Закрепить", systemImage: isPinned ? "pin.slash" : "pin") { pin(message, !isPinned) }
             }
             if message.isOwn {
-                if message.attachment == nil, message.contact == nil { Button("Изменить", systemImage: "pencil") { editing = message; replyTo = nil; draft = message.text } }
+                if message.attachment == nil, message.contact == nil, message.gif == nil { Button("Изменить", systemImage: "pencil") { editing = message; replyTo = nil; draft = message.text } }
                 Button("Удалить у всех", systemImage: "trash", role: .destructive) { toDelete = message }
             }
         } else if message.eventID == nil, message.attachment != nil {
@@ -761,7 +766,7 @@ struct ChatScreen: View {
                     withAnimation(still ? nil : .snappy(duration: 0.25)) { showsPanel = false }
                 })
             if showsPanel {
-                StickerPanel(type: { draft += $0; StickerBox.shared.used($0) }, erase: { if !draft.isEmpty { draft.removeLast() } }, send: send)
+                StickerPanel(type: { draft += $0; StickerBox.shared.used($0) }, erase: { if !draft.isEmpty { draft.removeLast() } }, send: send, sendGif: send)
                     .frame(height: 300)
                     .frame(maxWidth: .infinity)
                     .background(Color.canvas.ignoresSafeArea(edges: .bottom))
@@ -778,6 +783,13 @@ struct ChatScreen: View {
         #else
         false
         #endif
+    }
+
+    private func send(_ gif: GifLink) {
+        let reply = replyTo?.eventID
+        chat.act { try await $0.send(gif.body, replyTo: reply) }
+        replyTo = nil
+        sent += 1
     }
 
     private func send(_ sticker: StickerID) {
@@ -833,12 +845,12 @@ struct ChatScreen: View {
                     entry
                     if showsMic { mic } else { sendButton }
                 }
-                .padding(4)
             }
-            .glass(RoundedRectangle(cornerRadius: 20, style: .continuous))
+            // Одна строка даёт ровную капсулу высотой 44, как у поиска. С цитатой и длинным текстом поле растёт вверх.
+            .glass(RoundedRectangle(cornerRadius: 22, style: .continuous))
             .animation(still ? nil : .snappy(duration: 0.2), value: (editing ?? replyTo)?.id)
         }
-        .padding(.horizontal, 10).padding(.bottom, 8)
+        .padding(.horizontal, 12).padding(.bottom, 8)
         .frame(maxWidth: 836)
     }
 
@@ -847,7 +859,7 @@ struct ChatScreen: View {
             if editing == nil { AttachButton(draft: attach) { showsContacts = true }.disabled(!chat.isReady) }
             TextField("Сообщение", text: $draft, axis: .vertical)
                 .lineLimit(1 ... 6).font(.callout).foregroundStyle(Color.ink).focused($isTyping)
-                .padding(.leading, editing == nil ? 2 : 14).padding(.trailing, 6).padding(.vertical, 11)
+                .padding(.leading, editing == nil ? 2 : 16).padding(.trailing, 6).padding(.vertical, 11)
                 .frame(minHeight: 44)
             panelButton
         }
@@ -862,9 +874,9 @@ struct ChatScreen: View {
 
     private var sendButton: some View {
         Button { if recorder.state == .idle { send() } else { sendVoice() } } label: {
-            Image(systemName: editing == nil ? "arrow.up" : "checkmark").font(.system(size: 18, weight: .semibold)).foregroundStyle(.white)
-                .frame(width: 44, height: 44)
-                .background(Color.deep, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            Image(systemName: editing == nil ? "arrow.up" : "checkmark").font(.system(size: 17, weight: .semibold)).foregroundStyle(.white)
+                .frame(width: 36, height: 36).background(Color.deep, in: Circle())
+                .frame(width: 44, height: 44).contentShape(Rectangle())
         }
         .buttonStyle(PressButton())
         .accessibilityLabel("Отправить")
@@ -1014,9 +1026,11 @@ struct Bubble<Menu: View>: View {
     private var sticker: (id: StickerID, item: Attachment)? { message.attachment.flatMap { item in item.sticker.map { ($0, item) } } }
     private var bigEmoji: [String]? { message.isContent && message.attachment == nil && message.event == nil ? BigEmoji.parse(message.text) : nil }
 
+    private var isBare: Bool { sticker != nil || bigEmoji != nil || message.gif != nil }
+
     var body: some View {
         VStack(alignment: message.isOwn ? .trailing : .leading, spacing: 4) {
-            if sticker != nil || bigEmoji != nil { bare } else { filled }
+            if isBare { bare } else { filled }
             if case let .failed(reason) = message.status {
                 Text(reason).font(.footnote).foregroundStyle(Color.danger).multilineTextAlignment(.trailing)
                 HStack(spacing: 20) {
@@ -1032,13 +1046,13 @@ struct Bubble<Menu: View>: View {
         .transition(still ? .opacity : .opacity.combined(with: .offset(y: 14)))
     }
 
-    /// Стикеры и крупные эмодзи стоят прямо на фоне чата, без пузыря.
+    /// Стикеры, гифки и крупные эмодзи стоят прямо на фоне чата, без пузыря.
     private var bare: some View {
         VStack(alignment: message.isOwn ? .trailing : .leading, spacing: 3) {
             if showsSender && !message.isOwn || message.quote != nil {
                 VStack(alignment: .leading, spacing: 4) { heading }.padding(7).background(Color.panel, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             }
-            if let sticker { StickerMessage(id: sticker.id, item: sticker.item) } else if let bigEmoji { BigEmojiMessage(emoji: bigEmoji) }
+            if let gif = message.gif { GifMessage(link: gif) } else if let sticker { StickerMessage(id: sticker.id, item: sticker.item) } else if let bigEmoji { BigEmojiMessage(emoji: bigEmoji) }
             meta.padding(.horizontal, 8).padding(.vertical, 3).background(Color.panel.opacity(0.85), in: Capsule())
             if !message.reactions.isEmpty { reactions }
         }
@@ -1093,7 +1107,7 @@ struct Bubble<Menu: View>: View {
     }
 
     /// Под текстом есть реакции: тогда время стоит в их строке, а не в строке текста.
-    private var hasFooter: Bool { !message.reactions.isEmpty && (message.attachment == nil || message.attachment?.caption != nil) && sticker == nil && bigEmoji == nil }
+    private var hasFooter: Bool { !message.reactions.isEmpty && (message.attachment == nil || message.attachment?.caption != nil) && !isBare }
 
     /// Время стоит в последней строке справа, а если не помещается, на своей строке.
     /// Место под него держит невидимый хвост из тех же знаков. Галочки в нём заменяют цифры: пробелы в конце строки система не считает.

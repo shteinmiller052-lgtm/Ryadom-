@@ -22,6 +22,11 @@ func cards(_ from: Phone, _ to: Phone, about person: Member) async throws {
     try await chat.send(card.body)
     try await wait("такой же текст без разметки остался текстом") { theirs.get.last?.text == card.body && theirs.get.last?.contact == nil && theirs.get.last?.eventID != nil }
 
+    let gif = GifLink(width: 498, height: 280, address: "https://static.klipy.com/a/b.webp")
+    try await chat.send(gif?.body ?? "")
+    try await wait("гифка дошла") { gif != nil && theirs.get.last?.gif == gif && theirs.get.last?.text == "GIF" }
+    try await wait("в списке чатов она словом") { to.chats.get.contains { $0.peerID == sender && $0.preview == "GIF" } }
+
     guard let source: String = theirs.get.last(where: { $0.contact != nil })?.eventID else { return }
     try await inbox.send("ответ на карточку", replyTo: source)
     try await wait("цитата знает исходное сообщение") { mine.get.last?.quote?.eventID == source && mine.get.last?.quote?.text == card.body }

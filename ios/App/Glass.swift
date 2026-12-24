@@ -33,6 +33,7 @@ extension Color {
     static let bubbleOwnDim = adaptive(0x5D7F9E, 0xC3DDF5, strong: (0x36536D, 0xE6F2FD))
     static let tick = adaptive(0x2481CC, 0xA9D5FF)
     static let danger = hex(0xE5484D)
+    static let online = hex(0x34C759)
     /// Выбранная строка, реакции, цитаты.
     static let highlight = Color(uiColor: UIColor { ui(0x3390EC).withAlphaComponent($0.userInterfaceStyle == .dark ? 0.22 : 0.12) })
     static let pressed = Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.06) : UIColor(white: 0, alpha: 0.05) })
@@ -122,7 +123,7 @@ extension View {
 
     func clearList() -> some View { scrollContentBackground(.hidden).background(Backdrop()) }
 
-    /// Невысокая строка поиска под заголовком. Системная заметно выше и своей высоты менять не даёт.
+    /// Строка поиска под заголовком: такая же капсула, как поле сообщения.
     func searchField(_ text: Binding<String>) -> some View { modifier(SearchBar(text: text)) }
 
     /// Строка списка без разделителей на фоне экрана.
@@ -145,22 +146,21 @@ private struct SearchBar: ViewModifier {
 
     private var field: some View {
         HStack(spacing: 7) {
-            Image(systemName: "magnifyingglass").font(.system(size: 15, weight: .medium)).foregroundStyle(Color.dim).accessibilityHidden(true)
-            TextField("Найти", text: $text).font(.callout).foregroundStyle(Color.ink)
+            Image(systemName: "magnifyingglass").font(.system(size: 18, weight: .medium)).foregroundStyle(Color.ink).accessibilityHidden(true)
+            TextField("Найти", text: $text).font(.body).foregroundStyle(Color.ink)
                 .focused($isFocused).submitLabel(.search).autocorrectionDisabled()
                 .accessibilityAddTraits(.isSearchField)
             if !text.isEmpty {
-                Button { text = "" } label: { Image(systemName: "xmark.circle.fill").font(.system(size: 16)).foregroundStyle(Color.dim).frame(width: 36, height: 36).contentShape(Rectangle()) }
+                Button { text = "" } label: { Image(systemName: "xmark.circle.fill").font(.system(size: 16)).foregroundStyle(Color.dim).frame(width: 44, height: 44).contentShape(Rectangle()) }
                     .buttonStyle(.plain).accessibilityLabel("Очистить")
             }
         }
-        .padding(.leading, 12).padding(.trailing, text.isEmpty ? 12 : 0)
-        .frame(maxWidth: .infinity, minHeight: 36)
-        .background(Color.field, in: Capsule())
-        .padding(.vertical, 4)
+        .padding(.leading, 14).padding(.trailing, text.isEmpty ? 14 : 0)
+        .frame(maxWidth: .infinity, minHeight: 44)
+        .glass(Capsule())
         .contentShape(Rectangle())
         .onTapGesture { isFocused = true }
-        .padding(.horizontal, 16).padding(.bottom, 4)
+        .padding(.horizontal, 16).padding(.bottom, 8)
     }
 }
 

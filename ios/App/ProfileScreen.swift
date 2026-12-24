@@ -7,6 +7,8 @@ struct ProfileScreen: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     let member: Member
+    /// Закрывает весь лист, когда профиль открыт в нём не первым.
+    var close: (() -> Void)?
     @State private var isPicking = false
     private let photos = PhotoStore.shared
 
@@ -23,7 +25,7 @@ struct ProfileScreen: View {
                     action("Написать", "bubble.left") {
                         Task {
                             await model.openChat(with: member)
-                            dismiss()
+                            finish()
                         }
                     }
                     if model.canCall(member.userId) {
@@ -46,7 +48,6 @@ struct ProfileScreen: View {
                         InfoRow(icon: "gift", title: birthday.withYear, detail: birthdayNote(birthday.daysLeft()))
                     }
                     if let note = member.note, note != member.displayName { InfoRow(icon: "tag", title: "Приглашение для: \(note)", detail: "Пометку видите только вы") }
-                    if let chat = model.chats.first(where: { $0.peerID == member.userId }) { ChatContentRows(rooms: chat.rooms) }
                     NavigationLink { SafetyScreen(member: member) } label: {
                         InfoRow(icon: "checkmark.shield", title: "Сквозное шифрование", detail: "Сравните код безопасности при встрече")
                     }
@@ -57,7 +58,7 @@ struct ProfileScreen: View {
                         InfoRow(icon: "camera", title: isMine ? "Заменить фото для себя" : "Поставить фото для себя",
                                 detail: "Увидите только вы, у других ничего не изменится")
                     }
-                    ShareContactRow(member: member) { dismiss() }
+                    ShareContactRow(member: member, done: finish)
                     if isMine {
                         Button { photos.choose(nil, for: member.userId) } label: { InfoRow(icon: "trash", title: "Убрать фото для себя", tint: .danger) }
                     }
@@ -111,6 +112,8 @@ struct ProfileScreen: View {
         .frame(height: 320)
         .frame(maxWidth: .infinity)
     }
+
+    private func finish() { if let close { close() } else { dismiss() } }
 
     private func birthdayNote(_ days: Int) -> String {
         days == 0 ? "Сегодня день рождения" : "День рождения " + Birthday.left(days)

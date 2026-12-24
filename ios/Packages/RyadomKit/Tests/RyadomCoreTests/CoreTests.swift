@@ -33,6 +33,39 @@ final class CoreTests: XCTestCase {
         }
     }
 
+    func testGifLinks() throws {
+        let good = "GIF 498×280\nhttps://static2.klipy.com/a/b.webp"
+        let link = try XCTUnwrap(GifLink(body: good))
+        XCTAssertEqual([link.width, link.height], [498, 280])
+        XCTAssertEqual(link.body, good)
+        let odd = "GIF 1×4096\nhttps://static.klipy.com/a%20{b}.webp?x=1"
+        XCTAssertEqual(GifLink(body: odd)?.body, odd)
+        for bad in ["GIF 498×280\nhttps://static.klipy.com.evil.ru/a.webp", "GIF 498×280\nhttps://static.klipy.com@evil.ru/a.webp", "GIF 498×280\nhttp://static.klipy.com/a.webp",
+                    "GIF 498×280\nhttps://static.klipy.com:8443/a.webp", "GIF 498×280\nhttps://static.klipy.com/a.mp4", "GIF 0×280\nhttps://static.klipy.com/a.webp",
+                    good + "\nещё", good + "\n", good + " ", "GIF 498x280\nhttps://static.klipy.com/a.webp", "GIF 498×280\r\nhttps://static.klipy.com/a.webp",
+                    "GIF 4097×280\nhttps://static.klipy.com/a.webp", "GIF 498×280×1\nhttps://static.klipy.com/a.webp", "GIF ٤×280\nhttps://static.klipy.com/a.webp",
+                    "GIF 498×280\nhttps://evil.ru/https://static.klipy.com/a.webp", "GIF 498×280\nhttps://static3.klipy.com/a.webp", "GIF 498×280\nhttps://static.klipy.com\\@evil.ru/a.webp",
+                    "GIF 498×280\nhttps://static.klipy.com/a?b.webp", "GIF 498×280\nhttps://static.klipy.com/" + String(repeating: "a", count: 1024) + ".webp"] {
+            XCTAssertNil(GifLink(body: bad), bad)
+        }
+    }
+
+    func testGifAnswer() throws {
+        func file(_ name: String) -> String { #""\#(name)":{"webp":{"url":"https://static.klipy.com/\#(name).webp","width":100,"height":50,"size":1},"jpg":{"url":"x"}}"# }
+        let page = try GifBase.read(Data("""
+        {"result":true,"data":{"data":[{"slug":"a","title":"Кот","type":"gif","file":{\(file("hd")),\(file("sm"))}},{"type":"ad","content":1},
+        {"slug":"b","type":"gif","file":{\(file("md")),"sm":{"jpg":{}}}},{"slug":"c","type":"gif","file":{}},{"slug":"d","type":"gif","file":{"hd":{"webp":{"url":"https://evil.ru/a.webp","width":1,"height":1}}}}],
+        "current_page":1,"per_page":24,"has_next":true}}
+        """.utf8))
+        XCTAssertTrue(page.hasNext)
+        XCTAssertEqual(page.gifs.map(\.id), ["a", "b"])
+        XCTAssertEqual(page.gifs.map(\.small.url.lastPathComponent), ["sm.webp", "md.webp"])
+        XCTAssertEqual(page.gifs.map(\.large.url.lastPathComponent), ["hd.webp", "md.webp"])
+        XCTAssertEqual(GifBase.address(key: "k_1", page: 2, query: "кот + пёс&x=1")?.absoluteString,
+                       "https://api.klipy.com/api/v1/k_1/gifs/search?q=%D0%BA%D0%BE%D1%82%20%2B%20%D0%BF%D1%91%D1%81%26x%3D1&page=2&per_page=24&locale=ru&content_filter=medium&format_filter=webp,jpg")
+        XCTAssertNil(GifBase.address(key: "a/b", page: 1, query: ""))
+    }
+
     func testBigEmoji() {
         XCTAssertEqual(BigEmoji.parse(" 🔥 "), ["🔥"])
         XCTAssertEqual(BigEmoji.parse("❤🫶👨‍👩‍👧")?.count, 3)
@@ -185,12 +218,13 @@ final class CoreTests: XCTestCase {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "Europe/Moscow")!
         let now = calendar.date(from: DateComponents(year: 2026, month: 12, day: 24, hour: 21, minute: 30))!
-        func text(_ ago: TimeInterval) -> String? { Seen(userId: "@a", online: false, lastSeen: Int64(now.timeIntervalSince1970 - ago)).text(now: now, calendar: calendar) }
-        XCTAssertEqual(Seen(userId: "@a", online: true, lastSeen: 0).text(), "в сети")
+        func text(_ ago: TimeInterval, isShort: Bool = false) -> String? { Seen(userId: "@a", online: false, lastSeen: Int64(now.timeIntervalSince1970 - ago)).text(now: now, calendar: calendar, isShort: isShort) }
+        XCTAssertEqual(Seen(userId: "@a", online: true, lastSeen: 0).text(), "онлайн")
         XCTAssertNil(Seen(userId: "@a", online: false, lastSeen: 0).text())
         for (ago, expected) in [(-5.0, "только что"), (59, "только что"), (60, "1 минуту назад"), (180, "3 минуты назад"), (660, "11 минут назад"), (1320, "22 минуты назад"),
                                 (3599, "59 минут назад"), (25800, "сегодня в 14:20"), (112_200, "вчера в 14:20"), (3 * 86400, "21 декабря"), (365 * 86400, "24 декабря 2025")] {
             XCTAssertEqual(text(ago), "был(а) в сети " + expected)
+            XCTAssertEqual(text(ago, isShort: true), "был(а) " + expected)
         }
     }
 
