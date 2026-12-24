@@ -457,8 +457,7 @@ class FamilyTest {
         press { label("Назад") }
         text("Сообщение во сне")
         shot("chats")
-        val row = text("Сообщение во сне")
-        row.longClick()
+        steady { text("Сообщение во сне").longClick() }
         tap("Закрепить")
         waitFor("чат закреплён") { model.chats.single().isFavourite }
 

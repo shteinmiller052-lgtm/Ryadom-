@@ -330,7 +330,13 @@ fun ChatScreen(model: AppModel, activity: MainActivity, roomId: String) {
             }
             val nearTop by remember { derivedStateOf { list.layoutInfo.run { totalItemsCount > 0 && (visibleItemsInfo.lastOrNull()?.index ?: 0) >= totalItemsCount - 5 } } }
             LaunchedEffect(nearTop, messages.size) { if (nearTop) runCatching { timeline?.loadOlder() } }
-            LaunchedEffect(messages.lastOrNull()?.id) { if (messages.lastOrNull()?.isOwn == true || list.firstVisibleItemIndex <= 1) list.animateScrollToItem(0) }
+            // Кто читает последние сообщения, видит и новые, даже если их пришло несколько сразу. Кто листает старые, остаётся на месте.
+            var newest by remember { mutableStateOf<String?>(null) }
+            LaunchedEffect(messages.lastOrNull()?.id) {
+                val arrived = lines.indexOfFirst { it.id == newest }.coerceAtLeast(0)
+                newest = lines.firstOrNull()?.id
+                if (lines.firstOrNull()?.isOwn == true || list.firstVisibleItemIndex <= arrived + 1) list.animateScrollToItem(0)
+            }
         }
 
         CompositionLocalProvider(LocalGlass provides glass) {
