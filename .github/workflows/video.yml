@@ -4,7 +4,7 @@ on: { push: { paths: ["ios/tools/video-check/**", "ios/App/VideoSqueeze.swift", 
 permissions: { contents: read }
 jobs:
   check:
-    runs-on: macos-26
+    runs-on: macos-26-intel
     timeout-minutes: 12
     defaults: { run: { working-directory: ios } }
     steps:

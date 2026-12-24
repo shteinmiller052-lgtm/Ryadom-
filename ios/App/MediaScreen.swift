@@ -158,7 +158,7 @@ private final class MediaShelf {
         guard let list, !isLoading, !isWhole else { return }
         isLoading = true
         Task {
-            func count() -> Int { messages.count { $0.attachment.map(part.holds) == true } }
+            @MainActor func count() -> Int { messages.count { $0.attachment.map(part.holds) == true } }
             let before = count()
             for _ in 0 ..< 25 where !isWhole && count() < before + 18 {
                 guard let isStart = try? await list.loadOlder() else { try? await Task.sleep(for: .seconds(3)); break }

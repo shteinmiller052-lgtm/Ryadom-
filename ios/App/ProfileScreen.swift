@@ -62,10 +62,12 @@ struct ProfileScreen: View {
                         Button { photos.choose(nil, for: member.userId) } label: { InfoRow(icon: "trash", title: "Убрать фото для себя", tint: .danger) }
                     }
                     if canChoose {
-                        if isContact {
+                        if isContact, !member.isAdmin {
                             Button { Task { await model.setContact(member, false) } } label: { InfoRow(icon: "person.badge.minus", title: "Убрать из контактов", detail: "Переписка останется") }
                         }
-                        BlockButton(member: member) { InfoRow(icon: "hand.raised", title: model.blocked.contains(member.userId) ? "Разблокировать" : "Заблокировать", tint: .danger) }
+                        if !member.isAdmin || model.blocked.contains(member.userId) {
+                            BlockButton(member: member) { InfoRow(icon: "hand.raised", title: model.blocked.contains(member.userId) ? "Разблокировать" : "Заблокировать", tint: .danger) }
+                        }
                     }
                 }
                 .buttonStyle(.plain)

@@ -15,6 +15,7 @@ enum Demo {
             switch screen {
             case "profile": ProfileScreen(member: members[1])
             case "profile2": ProfileScreen(member: members[4])
+            case "admin": ProfileScreen(member: members[3])
             case "safety": SafetyScreen(member: members[1])
             case "me": MyProfileScreen()
             case "username": UsernameScreen(isFirst: true)
@@ -62,7 +63,7 @@ enum Demo {
     [{"userId":"@misha","displayName":"Миша","role":"admin","birthday":"1990-05-02"},
      {"userId":"@anna","displayName":"Анна Соколова","role":"member","username":"anna_sokolova","birthday":"1988-03-14"},
      {"userId":"@liza","displayName":"Лиза Орлова","role":"member","birthday":"\(birthday(in: 12))"},
-     {"userId":"@viktor","displayName":"Виктор Ильич","role":"member","birthday":"08-19"},
+     {"userId":"@viktor","displayName":"Виктор Ильич","role":"admin","birthday":"08-19"},
      {"userId":"@nina","displayName":"Нина Белова","role":"member","birthday":"1951-\(birthday(in: 7))"},
      {"userId":"@oleg","displayName":"Олег Крылов","role":"member","birthday":"11-03"}]
     """)

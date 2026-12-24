@@ -685,7 +685,7 @@ func TestContactsAndSearch(t *testing.T) {
 	if m := w.people(mama); len(m) != 3 || m["Папа"]["userId"] != friend || m["Папа"]["note"] != "подруга" {
 		t.Fatal(m)
 	}
-	if m := w.people("friend"); len(m) != 2 || m["Мама"]["note"] != nil {
+	if m := w.people("friend"); len(m) != 3 || m["Мама"]["note"] != nil || m["Админ"]["role"] != "admin" {
 		t.Fatal(m)
 	}
 	if m := w.people(admin); len(m) != 3 || m["Папа"]["userId"] != papaID {
@@ -731,7 +731,7 @@ func TestContactsAndSearch(t *testing.T) {
 	// Добавление одностороннее, день рождения виден только взаимным контактам.
 	st, b = w.call("PUT", "/gate/v1/contacts/"+papaID, "friend", nil)
 	w.want(200, st, b)
-	if m := w.people("friend"); m["Папа"] == nil && len(m) != 3 {
+	if m := w.people("friend"); m["Папа"] == nil || len(m) != 3 { // сам человек тоже «Папа», поэтому имён три
 		t.Fatal(m)
 	}
 	st, b = w.call("GET", "/gate/v1/members", "friend", nil)
@@ -748,8 +748,26 @@ func TestContactsAndSearch(t *testing.T) {
 	st, b = w.call("PUT", "/gate/v1/contacts/"+friend, papa, nil)
 	w.want(200, st, b)
 	st, b = w.call("DELETE", "/gate/v1/contacts/"+adminID, papa, nil)
-	w.want(200, st, b)
-	if m := w.people(papa); m["Админ"] != nil {
+	if w.want(409, st, b); b["code"] != "admin_contact" && b["error"] != "admin_contact" {
+		t.Fatal(b)
+	}
+	// Администратор есть у каждого, хотя friend его не добавлял. Звонить и видеть «в сети» можно в обе стороны, а список администратора остаётся своим.
+	if m := w.people(papa); m["Админ"] == nil {
+		t.Fatal(m)
+	}
+	st, b = w.call("POST", "/gate/v1/people", "friend", map[string][]string{"ids": {adminID}})
+	if w.want(200, st, b); b["list"].([]any)[0].(map[string]any)["isContact"] != true {
+		t.Fatal(b)
+	}
+	w.want(200, ring("friend", adminID), "звонок администратору")
+	w.want(200, ring(admin, friend), "звонок от администратора")
+	for token, ask := range map[string]string{"friend": adminID, admin: friend} {
+		st, b = w.call("POST", "/gate/v1/presence", token, map[string]any{"active": true, "ask": []string{ask}})
+		if w.want(200, st, b); len(b["people"].([]any)) != 1 {
+			t.Fatal(b)
+		}
+	}
+	if m := w.people(admin); len(m) != 3 || m["Папа"]["userId"] != papaID {
 		t.Fatal(m)
 	}
 	st, b = w.call("PUT", "/gate/v1/contacts/@net:x.test", papa, nil)

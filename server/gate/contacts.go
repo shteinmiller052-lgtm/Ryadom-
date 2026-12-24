@@ -19,6 +19,7 @@ const (
 
 var (
 	errUsernameTaken = errors.New("это короткое имя уже занято")
+	errAdminContact  = errors.New("администратор есть в контактах у всех")
 	errNotContact    = errors.New("чтобы позвонить, сначала добавьте человека в контакты")
 	errTooMany       = errors.New("слишком много запросов, подождите минуту")
 	usernameShape    = regexp.MustCompile(`^[a-z][a-z0-9_]{3,31}$`)
@@ -65,8 +66,8 @@ type Card struct {
 
 func (a *App) find(viewer, column, value string) (Card, error) {
 	var c Card
-	err := a.store.db.QueryRow(`SELECT user_id,display_name,username,EXISTS(SELECT 1 FROM contacts WHERE owner=? AND user=user_id)
-		FROM members WHERE removed_at IS NULL AND `+column+`=?`, viewer, value).Scan(&c.UserID, &c.DisplayName, &c.Username, &c.IsContact)
+	err := a.store.db.QueryRow(`SELECT user_id,display_name,username,EXISTS(SELECT 1 FROM contacts WHERE owner=?1 AND user=user_id) OR role='admin' AND user_id<>?1
+		FROM members WHERE removed_at IS NULL AND `+column+`=?2`, viewer, value).Scan(&c.UserID, &c.DisplayName, &c.Username, &c.IsContact)
 	return c, noRows(err)
 }
 
@@ -109,6 +110,22 @@ func (a *App) addContact(owner, user string) (Card, error) {
 	return c, a.store.link(owner, user, false)
 }
 
+// dropContact убирает человека из контактов. Администратор остаётся у всех.
+func (a *App) dropContact(owner, user string) error {
+	if a.isAdmin(user) {
+		return errAdminContact
+	}
+	_, err := a.store.db.Exec(`DELETE FROM contacts WHERE owner=? AND user=?`, owner, user)
+	return err
+}
+
+// isAdmin отвечает по списку участников, а не по словам телефона.
+func (a *App) isAdmin(user string) bool {
+	var yes bool
+	err := a.store.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM members WHERE user_id=? AND role='admin' AND removed_at IS NULL)`, user).Scan(&yes)
+	return err == nil && yes
+}
+
 func (s *Store) link(owner, user string, mutual bool) error {
 	const add = `INSERT INTO contacts(owner,user,added_at) VALUES(?,?,?) ON CONFLICT DO NOTHING`
 	if _, err := s.db.Exec(add, owner, user, time.Now().Unix()); err != nil || !mutual {
@@ -117,11 +134,11 @@ func (s *Store) link(owner, user string, mutual bool) error {
 	return s.link(user, owner, false)
 }
 
-// contacts возвращает самого человека и его контакты. День рождения виден, только если добавили друг друга.
+// contacts возвращает самого человека, его контакты и администратора: он есть у каждого. День рождения виден, только если добавили друг друга.
 func (s *Store) contacts(owner string) ([]Member, error) {
 	return s.list(`SELECT m.user_id,m.display_name,m.role,m.created_at,m.username,
 		CASE WHEN m.user_id=?1 OR EXISTS(SELECT 1 FROM contacts b WHERE b.owner=m.user_id AND b.user=?1) THEN m.birthday ELSE '' END,''
-		FROM members m WHERE m.removed_at IS NULL AND (m.user_id=?1 OR m.user_id IN (SELECT user FROM contacts WHERE owner=?1))
+		FROM members m WHERE m.removed_at IS NULL AND (m.user_id=?1 OR m.role='admin' OR m.user_id IN (SELECT user FROM contacts WHERE owner=?1))
 		ORDER BY m.display_name`, owner)
 }
 

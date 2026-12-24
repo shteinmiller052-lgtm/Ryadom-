@@ -6,7 +6,7 @@ import (
 )
 
 // Кто сейчас в сети. Телефон с открытым на экране приложением сообщает об этом каждые 20 секунд, фоновая работа не считается.
-// Статус видят только взаимные контакты.
+// Статус видят только взаимные контакты и все в паре с администратором.
 
 const onlineFor = 50 * time.Second // переживает одно потерянное сообщение
 
@@ -75,9 +75,10 @@ func (a *App) seen(s session, active bool, ask []string) (any, error) {
 	people := []Seen{}
 	for _, id := range ask {
 		var last int64
-		err := a.store.db.QueryRow(`SELECT COALESCE((SELECT at FROM presence WHERE user_id=m.user_id),0) FROM members m WHERE m.user_id=? AND m.removed_at IS NULL
-			AND EXISTS(SELECT 1 FROM contacts WHERE owner=? AND user=m.user_id) AND EXISTS(SELECT 1 FROM contacts WHERE owner=m.user_id AND user=?)`,
-			id, s.UserID, s.UserID).Scan(&last)
+		err := a.store.db.QueryRow(`SELECT COALESCE((SELECT at FROM presence WHERE user_id=m.user_id),0) FROM members m WHERE m.user_id=?1 AND m.removed_at IS NULL
+			AND (EXISTS(SELECT 1 FROM contacts WHERE owner=?2 AND user=m.user_id) AND EXISTS(SELECT 1 FROM contacts WHERE owner=m.user_id AND user=?2)
+				OR m.user_id<>?2 AND EXISTS(SELECT 1 FROM members WHERE user_id IN (m.user_id,?2) AND role='admin' AND removed_at IS NULL))`,
+			id, s.UserID).Scan(&last)
 		if noRows(err) == errNotFound {
 			continue
 		}

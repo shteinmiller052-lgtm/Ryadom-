@@ -17,6 +17,7 @@ public actor HistorySearch {
         public let rooms: [String]
         public let message: ChatMessage
         public var id: String { message.id }
+        public init(rooms: [String], message: ChatMessage) { (self.rooms, self.message) = (rooms, message) }
     }
     public struct Step: Sendable {
         /// Новые сверху.

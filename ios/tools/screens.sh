@@ -36,7 +36,7 @@ shoot "$phone" light-call light call 30 # первый запуск самый �
 sleep 5; xcrun simctl io "$phone" screenshot $out/light-call-later.png
 shoot "$phone" light-second light group 28
 sleep 20; xcrun simctl io "$phone" screenshot $out/light-second-later.png # второй запуск бывает пустым: медленно или сломано?
-for s in ${SCREENS:-contact media chats profile}; do shoot "$phone" light-$s light $s 28; done
+for s in ${SCREENS:-contacts admin media chats profile}; do shoot "$phone" light-$s light $s 28; done
 # Самый крупный из обычных размеров шрифта системы.
 shoot "$phone" light-editedbig light editedbig 28 "-UIPreferredContentSizeCategoryName UICTContentSizeCategoryXXXL"
 

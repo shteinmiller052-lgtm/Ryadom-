@@ -57,6 +57,8 @@ func (a *App) fail(w http.ResponseWriter, err error) {
 		code, status, msg = "name_taken", 409, err.Error()
 	case errors.Is(err, errUsernameTaken):
 		code, status, msg = "username_taken", 409, err.Error()
+	case errors.Is(err, errAdminContact):
+		code, status, msg = "admin_contact", 409, err.Error()
 	case errors.Is(err, errNotContact):
 		code, status, msg = "not_contact", 403, err.Error()
 	case errors.Is(err, errTooMany):
@@ -280,8 +282,7 @@ func (a *App) routes() http.Handler {
 		return a.addContact(s.UserID, r.PathValue("user"))
 	}))
 	m.HandleFunc("DELETE /gate/v1/contacts/{user}", a.authed(false, func(s session, _ http.ResponseWriter, r *http.Request) (any, error) {
-		_, err := a.store.db.Exec(`DELETE FROM contacts WHERE owner=? AND user=?`, s.UserID, r.PathValue("user"))
-		return nil, err
+		return nil, a.dropContact(s.UserID, r.PathValue("user"))
 	}))
 	m.HandleFunc("GET /gate/v1/people", a.authed(false, func(s session, _ http.ResponseWriter, r *http.Request) (any, error) {
 		if !a.search.ok(s.UserID) {

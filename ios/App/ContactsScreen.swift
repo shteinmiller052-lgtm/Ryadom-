@@ -18,7 +18,7 @@ struct ContactsScreen: View {
             .sorted { $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending }
     }
     private var letters: [(letter: String, people: [Member])] {
-        Dictionary(grouping: people) { $0.displayName.first.map { $0.isLetter ? $0.uppercased() : "#" } ?? "#" }
+        Dictionary(grouping: people.filter { !$0.isAdmin }) { $0.displayName.first.map { $0.isLetter ? $0.uppercased() : "#" } ?? "#" }
             .map { (letter: $0.key, people: $0.value) }
             .sorted { $0.letter.localizedStandardCompare($1.letter) == .orderedAscending }
     }
@@ -35,6 +35,8 @@ struct ContactsScreen: View {
                     Button { isInviting = true } label: { InfoRow(icon: "qrcode", title: "Пригласить человека", detail: "Личная ссылка или QR-код") }
                         .buttonStyle(RowButton()).plainRow()
                 }
+                // Администратор есть у каждого и стоит отдельно от букв.
+                ForEach(people.filter(\.isAdmin)) { member in ContactRow(member: member) { path = [member] } }
                 if search.isEmpty, !soon.isEmpty {
                     header("Скоро день рождения")
                     ForEach(soon, id: \.member.id) { item in ContactRow(member: item.member, note: Birthday.left(item.days)) { path = [item.member] } }
@@ -135,7 +137,7 @@ private struct ContactRow: View {
                     Avatar(name: member.displayName, id: member.userId, size: 42)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(member.displayName).font(.callout.weight(.semibold)).foregroundStyle(Color.ink).lineLimit(1)
-                        if let line = member.birthday?.shown ?? member.handle { Text(line).font(.subheadline).foregroundStyle(Color.dim) }
+                        if let line = member.isAdmin ? "Администратор" : member.birthday?.shown ?? member.handle { Text(line).font(.subheadline).foregroundStyle(Color.dim) }
                     }
                     Spacer(minLength: 6)
                     if let note { Text(note).font(.footnote).foregroundStyle(Color.dim) }
