@@ -52,8 +52,11 @@ public struct GifBase: Sendable {
         public let hasNext: Bool
         public init(gifs: [Gif], hasNext: Bool) { (self.gifs, self.hasNext) = (gifs, hasNext) }
     }
-    /// Ключ стоит внутри адреса запроса, а системная ошибка сети этот адрес содержит. Наружу уходит только эта, без подробностей.
-    public struct Unavailable: Error { public init() {} }
+    /// Ключ стоит внутри адреса запроса, а системная ошибка сети этот адрес содержит. Наружу уходит только эта, с причиной без адреса.
+    public struct Unavailable: Error {
+        public let reason: String
+        public init(_ reason: String) { self.reason = reason }
+    }
 
     private let key: String
     private let session: URLSession
@@ -68,14 +71,20 @@ public struct GifBase: Sendable {
 
     /// Пустой запрос возвращает популярное.
     public func page(_ number: Int, query: String = "") async throws -> Page {
-        guard let url = Self.address(key: key, page: number, query: query) else { throw Unavailable() }
+        guard let url = Self.address(key: key, page: number, query: query) else { throw Unavailable("ключ на сервере записан с ошибкой") }
         do {
             let (data, response) = try await session.data(from: url)
-            guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw Unavailable() }
-            return try Self.read(data)
-        } catch {
+            switch (response as? HTTPURLResponse)?.statusCode ?? 0 {
+            case 200: break
+            case 401, 403: throw Unavailable("KLIPY не принимает ключ")
+            case 429: throw Unavailable("слишком много запросов, попробуйте позже")
+            case let code: throw Unavailable("KLIPY ответил ошибкой \(code)")
+            }
+            guard let page = try? Self.read(data) else { throw Unavailable("непонятный ответ KLIPY") }
+            return page
+        } catch let error as Unavailable { throw error } catch {
             if Task.isCancelled { throw CancellationError() }
-            throw Unavailable()
+            throw Unavailable("нет связи с KLIPY")
         }
     }
 

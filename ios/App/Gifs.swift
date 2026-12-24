@@ -31,8 +31,12 @@ final class GifShelf {
         #if DEBUG
         if Demo.isOn { results.add(.init(gifs: query == "нет" ? [] : Demo.gifs, hasNext: false)); if query.isEmpty { popular = results }; return results }
         #endif
-        if base == nil { base = try await gate?().gifBase() }
-        guard let base else { throw GifBase.Unavailable() }
+        if base == nil {
+            do { base = try await gate?().gifBase() } catch let error as GateError {
+                throw GifBase.Unavailable(error.code == "not_found" ? "на сервере нет ключа" : "сервер ответил ошибкой")
+            } catch { throw GifBase.Unavailable("нет связи с сервером") }
+        }
+        guard let base else { throw GifBase.Unavailable("обновите приложение") }
         results.add(try await base.page(results.page + 1, query: query))
         if query.isEmpty { popular = results }
         return results
@@ -189,7 +193,7 @@ struct GifTab: View {
     /// Запрос, к которому относится выдача.
     @State private var query = ""
     @State private var results = GifShelf.shared.popular
-    @State private var hasFailed = false
+    @State private var failure: String?
     @State private var isLoading = false
     @State private var turn = 0
     @FocusState private var isTyping: Bool
@@ -217,9 +221,10 @@ struct GifTab: View {
             .frame(minHeight: 40).background(Color.field, in: Capsule())
             .padding(.horizontal, 12).padding(.vertical, 6)
             ScrollView {
-                if hasFailed, results.gifs.isEmpty {
+                if let failure, results.gifs.isEmpty {
                     VStack(spacing: 6) {
                         Text("База гифок сейчас недоступна").font(.callout).foregroundStyle(Color.ink)
+                        Text(failure).font(.footnote).foregroundStyle(Color.dim).multilineTextAlignment(.center)
                         Button("Повторить") { turn += 1 }.font(.callout.weight(.semibold)).foregroundStyle(Color.link).frame(minHeight: 44)
                     }
                     .frame(maxWidth: .infinity).padding(.top, 24)
@@ -253,12 +258,12 @@ struct GifTab: View {
 
     private func look() async {
         let now = wanted
-        guard now != query || results.page == 0 || hasFailed else { return }
-        if now.isEmpty, GifShelf.shared.popular.page > 0 { (query, results, hasFailed) = (now, GifShelf.shared.popular, false); return }
+        guard now != query || results.page == 0 || failure != nil else { return }
+        if now.isEmpty, GifShelf.shared.popular.page > 0 { (query, results, failure) = (now, GifShelf.shared.popular, nil); return }
         // Ждём паузу в наборе: число запросов ограничено.
         if !now.isEmpty { try? await Task.sleep(for: .milliseconds(500)) }
         guard !Task.isCancelled else { return }
-        (query, results, hasFailed) = (now, .init(), false)
+        (query, results, failure) = (now, .init(), nil)
         await more()
     }
 
@@ -268,8 +273,8 @@ struct GifTab: View {
         isLoading = true
         do {
             let next = try await GifShelf.shared.more(results, query: asked)
-            if asked == query { (results, hasFailed) = (next, false) }
-        } catch { if asked == query, !Task.isCancelled { hasFailed = true } }
+            if asked == query { (results, failure) = (next, nil) }
+        } catch { if asked == query, !Task.isCancelled { failure = (error as? GifBase.Unavailable)?.reason ?? "нет связи" } }
         if asked == query { isLoading = false }
     }
 }
