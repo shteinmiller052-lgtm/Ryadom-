@@ -584,8 +584,9 @@ struct ChatScreen: View {
         jump?.cancel()
         jump = Task {
             guard let id = await chat.seek(eventID) else { return }
-            withAnimation(still ? nil : .snappy(duration: 0.3)) { proxy.scrollTo(id, anchor: .center) }
-            try? await Task.sleep(for: .milliseconds(400))
+            // Без движения: плавная прокрутка через ещё не созданные строки разной высоты заставляет ленивый список пересчитывать их на каждом кадре.
+            proxy.scrollTo(id, anchor: .center)
+            try? await Task.sleep(for: .milliseconds(100))
             proxy.scrollTo(id, anchor: .center) // высота далёких строк сначала приблизительная
             withAnimation(still ? nil : .easeIn(duration: 0.15)) { flashed = id }
             try? await Task.sleep(for: .seconds(1))
@@ -618,7 +619,7 @@ struct ChatScreen: View {
     private func downButton(_ proxy: ScrollViewProxy) -> some View {
         Button {
             jump?.cancel()
-            withAnimation(still ? nil : .snappy(duration: 0.3)) { proxy.scrollTo(Self.end, anchor: .bottom) }
+            proxy.scrollTo(Self.end, anchor: .bottom)
         } label: {
             Image(systemName: "chevron.down").font(.system(size: 18, weight: .semibold)).foregroundStyle(Color.link).frame(width: 44, height: 44).contentShape(Circle())
         }
