@@ -512,7 +512,7 @@ struct ChatScreen: View {
             } action: { isAtEnd = $0 }
         }
         .defaultScrollAnchor(.bottom)
-        .scrollDismissesKeyboard(.interactively)
+        .scrollDismissesKeyboard(.immediately)
         .background(ChatWall())
         .overlay(alignment: .bottomTrailing) { if !isAtEnd { downButton(proxy) } }
         .overlay(alignment: .top) { if chat.isSeeking { seeking } }
@@ -754,6 +754,12 @@ struct ChatScreen: View {
     private var bottom: some View {
         VStack(spacing: 0) {
             composer
+                // Клавиатуру убирает и движение вниз по самому полю. Длинный черновик так листают, поэтому его не трогаем.
+                .simultaneousGesture(DragGesture(minimumDistance: 14).onEnded { drag in
+                    guard isTyping || showsPanel, recorder.state == .idle, draft.count < 160, drag.translation.height > 24, drag.translation.height > abs(drag.translation.width) else { return }
+                    isTyping = false
+                    withAnimation(still ? nil : .snappy(duration: 0.25)) { showsPanel = false }
+                })
             if showsPanel {
                 StickerPanel(type: { draft += $0; StickerBox.shared.used($0) }, erase: { if !draft.isEmpty { draft.removeLast() } }, send: send)
                     .frame(height: 300)
