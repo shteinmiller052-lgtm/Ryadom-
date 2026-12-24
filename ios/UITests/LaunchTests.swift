@@ -62,7 +62,8 @@ final class LaunchTests: XCTestCase {
         shoot(app, "клавиатура")
         send.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.5)).tap()
         XCTAssertFalse((field.value as? String ?? "").contains("proverka"), "Поле не очистилось: нажатие не сработало")
-        XCTAssertFalse(send.isEnabled)
+        let mic = app.buttons["Записать голосовое сообщение"]
+        XCTAssertTrue(mic.waitForExistence(timeout: 20), "Пустое поле не предложило микрофон")
 
         app.buttons["Позвонить"].coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.5)).tap()
         let end = app.buttons["Завершить звонок"]
@@ -70,6 +71,36 @@ final class LaunchTests: XCTestCase {
         shoot(app, "звонок")
         end.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.12)).tap()
         XCTAssertTrue(end.waitForNonExistence(timeout: 10), "Звонок не завершился")
+    }
+
+    /// Запись голосового: сдвиг влево отменяет, вверх закрепляет, отпускание отправляет.
+    func testVoice() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-demo", "YES", "-screen", "group"]
+        app.launch()
+        let mic = app.buttons["Записать голосовое сообщение"], stop = app.buttons["Остановить запись"], trash = app.buttons["Удалить запись"]
+        XCTAssertTrue(mic.waitForExistence(timeout: 60))
+        shoot(app, "группа")
+        func drag(_ x: CGFloat, _ y: CGFloat) {
+            let start = mic.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            start.press(forDuration: 2, thenDragTo: start.withOffset(CGVector(dx: x, dy: y)))
+        }
+        drag(-190, 0)
+        XCTAssertTrue(mic.waitForExistence(timeout: 20))
+        XCTAssertFalse(trash.exists, "Сдвиг влево не отменил запись")
+
+        drag(0, -130)
+        XCTAssertTrue(stop.waitForExistence(timeout: 20), "Сдвиг вверх не закрепил запись")
+        shoot(app, "закреплена")
+        stop.tap()
+        XCTAssertTrue(app.buttons["Прослушать"].waitForExistence(timeout: 20))
+        shoot(app, "готова")
+        trash.tap()
+        XCTAssertTrue(mic.waitForExistence(timeout: 20))
+
+        mic.press(forDuration: 3)
+        XCTAssertTrue(mic.waitForExistence(timeout: 20))
+        XCTAssertFalse(trash.exists, "Отпускание не отправило запись")
     }
 
     private func shoot(_ app: XCUIApplication, _ name: String) {

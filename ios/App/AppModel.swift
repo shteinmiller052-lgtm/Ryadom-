@@ -88,7 +88,8 @@ final class AppModel {
         }
         PhotoStore.shared.address = { [weak self] user in
             guard let self else { throw MatrixError.notReady }
-            return try await self.connect().0.photoAddress(of: user)
+            let session = try await self.connect().0
+            return try await user.hasPrefix("!") ? session.groupPhotoAddress(user) : session.photoAddress(of: user)
         }
         PhotoStore.shared.download = { [weak self] address in
             guard let self else { throw MatrixError.notReady }
@@ -98,6 +99,7 @@ final class AppModel {
             guard let self else { throw MatrixError.notReady }
             return try await self.connect()
         }
+        VoiceAudio.isCalling = { [weak self] in self?.calls.current != nil }
         calls.onIdle = { [weak self] in
             if self?.backgroundedAt != nil { Task { await self?.matrix?.stop() } }
         }
@@ -488,6 +490,7 @@ final class AppModel {
         PhotoStore.shared.choose(Demo.photo, for: Demo.members[1].userId)
         switch Demo.screen {
         case "chat": chatPath = ["!anna"]
+        case "group": chatPath = ["!group"]
         case "contacts", "claim": tab = .contacts
         case "calls": tab = .calls
         case "settings": tab = .settings

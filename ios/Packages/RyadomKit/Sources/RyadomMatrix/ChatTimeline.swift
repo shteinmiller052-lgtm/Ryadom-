@@ -24,6 +24,8 @@ public struct ChatMessage: Identifiable, Equatable, Sendable {
     public let quote: Quote?
     public let reactions: [Reaction]
     public let attachment: Attachment?
+    /// Служебная строка группы вместо сообщения.
+    public let event: GroupEvent?
     /// Доля отправленного файла, пока он уходит.
     public let progress: Double?
     public internal(set) var status: Status
@@ -35,7 +37,7 @@ public struct ChatMessage: Identifiable, Equatable, Sendable {
         case let .notice(content): content.body
         case let .image(content): content.caption ?? "Фотография"
         case let .video(content): content.caption ?? "Видео"
-        case .audio: "Голосовое сообщение"
+        case let .audio(content): content.voice != nil ? "Голосовое сообщение" : "Аудио: " + content.filename
         case let .file(content): "Файл: " + content.filename
         case .gallery: "Фотографии"
         case .location: "Местоположение"
@@ -66,6 +68,7 @@ public final class ChatTimeline: @unchecked Sendable {
     private let room: Room
     private let session: MatrixSession
     let timeline: Timeline
+    private let isGroup: Bool
     private let queue = DispatchQueue(label: "ryadom.timeline")
     private var items: [TimelineItem] = []
     private var handle: TaskHandle?
@@ -75,6 +78,7 @@ public final class ChatTimeline: @unchecked Sendable {
         self.room = room
         self.session = session
         roomID = room.id()
+        isGroup = try await room.roomInfo().isGroup
         timeline = try await room.timeline()
     }
 
@@ -114,10 +118,20 @@ public final class ChatTimeline: @unchecked Sendable {
         let me = room.ownUserId()
         var messages: [ChatMessage] = []
         var readUpTo: Int?
+        var isBeginning = false
         for item in items {
             guard let event = item.asEvent() else { continue }
             if event.readReceipts.keys.contains(where: { $0 != me }) { readUpTo = messages.count } // включая это сообщение
-            guard case let .msgLike(like) = event.content else { continue }
+            guard case let .msgLike(like) = event.content else {
+                guard isGroup, let change = GroupEvent(event.content) else { continue }
+                // Имя, данное при создании, отдельной строкой не показываем.
+                if case .renamed = change, isBeginning { isBeginning = false; continue }
+                isBeginning = change == .created
+                messages.append(ChatMessage(id: roomID + item.uniqueId().id, eventID: nil, sender: event.sender, isOwn: event.isOwn, text: "", date: event.timestamp.date,
+                                            isEdited: false, isContent: false, quote: nil, reactions: [], attachment: nil, event: change, progress: nil, status: .sent))
+                continue
+            }
+            isBeginning = false
             var edited = false, isContent = false, attachment: Attachment?
             let text: String
             switch like.kind {
@@ -149,7 +163,7 @@ public final class ChatTimeline: @unchecked Sendable {
                 id: roomID + item.uniqueId().id, eventID: eventID, sender: event.sender, isOwn: event.isOwn, text: text, date: event.timestamp.date,
                 isEdited: edited, isContent: isContent, quote: quote,
                 reactions: event.reactions.map { r in .init(emoji: r.key, count: r.senders.count, isMine: r.senders.contains { $0.senderId == me }) },
-                attachment: attachment, progress: progress, status: status))
+                attachment: attachment, event: nil, progress: progress, status: status))
         }
         if let readUpTo {
             for i in messages.indices where i <= readUpTo && messages[i].isOwn && messages[i].status == .sent { messages[i].status = .read }
@@ -182,6 +196,8 @@ public final class ChatTimeline: @unchecked Sendable {
             throw MatrixError.untrustedIdentity((try? await room.memberDisplayName(userId: user)) ?? "собеседник")
         }
         // Сообщение без ключей получателя ушло бы, но прочитать его он не смог бы уже никогда.
+        // В группу таких людей не добавляют, и ждать там некого.
+        if isGroup { return }
         for user in await others() where await session.lacksKeys(user) { throw MatrixError.peerNotReady }
     }
 
@@ -192,7 +208,7 @@ public final class ChatTimeline: @unchecked Sendable {
             var people = (try? await room.activeHumanMemberIds()) ?? []
             if people.isEmpty { people = (try? await room.activeHumanMemberIdsNoSync()) ?? [] }
             people.removeAll { $0 == session.userID }
-            if !people.isEmpty { return people }
+            if !people.isEmpty || isGroup { return people }
             try? await Task.sleep(for: .milliseconds(200))
         }
         return []
