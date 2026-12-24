@@ -436,6 +436,8 @@ suspend fun strangers(args: Array<String>) {
     marti.gate.declineCall(id)
 
     println("— Блокировка")
+    nina.matrix.chat(nina.matrix.directRoom(marti.matrix.userId)).also { it.open() }.send("Я здесь посторонняя")
+    wait("в другом чате есть сообщение") { marti.matrix.chats.value.orEmpty().any { it.preview == "Я здесь посторонняя" } }
     marti.matrix.setBlocked(admin.matrix.userId, true)
     wait("человек в списке заблокированных") { admin.matrix.userId in marti.matrix.blocked.value }
     x.send("Ты тут?")
@@ -446,6 +448,9 @@ suspend fun strangers(args: Array<String>) {
     x.send("А теперь?")
     val again = marti.matrix.chat(room).also { it.open() }
     wait("после разблокировки сообщения приходят") { again.messages.value.any { it.text == "А теперь?" } }
+    // Перемена списка заблокированных стирает у SDK сохранённую переписку всех чатов, даже посторонних.
+    delay(3000)
+    wait("последнее сообщение другого чата на месте") { marti.matrix.chats.value.orEmpty().any { it.preview == "Я здесь посторонняя" } }
     admin.gate.removeContact(marti.matrix.userId)
     check("удалён из контактов", !admin.sees(marti))
 }

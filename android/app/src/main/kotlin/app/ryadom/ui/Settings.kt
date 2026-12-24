@@ -138,6 +138,8 @@ fun AppearanceScreen(model: AppModel) = Page(model, "Оформление") {
 
 // Проверка уведомлений
 
+private fun channelSettings(context: Context, id: String) = Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName).putExtra(Settings.EXTRA_CHANNEL_ID, id)
+
 class HealthCheck(val title: String, val isOk: Boolean, val detail: String, val fix: Intent? = null)
 
 /** Всё, от чего на Android зависит, зазвонит ли телефон. */
@@ -146,7 +148,7 @@ fun healthChecks(context: Context, model: AppModel): List<HealthCheck> {
     val system = context.getSystemService(NotificationManager::class.java)
     val app = Uri.parse("package:" + context.packageName)
     val appSettings = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, app)
-    fun channel(id: String) = Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName).putExtra(Settings.EXTRA_CHANNEL_ID, id)
+    fun channel(id: String) = channelSettings(context, id)
     fun loud(id: String) = system.getNotificationChannel(id)?.let { it.importance >= NotificationManager.IMPORTANCE_DEFAULT && it.sound != null } ?: false
     val notify = model.notices.canPost
     val battery = context.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(context.packageName)
@@ -185,6 +187,17 @@ fun NotificationCheck(model: AppModel, activity: MainActivity) {
                 val fix = check.fix
                 if (!check.isOk && fix != null) BigButton("Исправить") {
                     runCatching { activity.startActivity(fix) }.onFailure { model.alert = "Телефон не открыл эту настройку. Найдите «Рядом» в настройках приложений." }
+                }
+            }
+        }
+        if (model.notices.canPost) item {
+            // Служба работает и без видимого уведомления, но спрятать его Android разрешает только самому человеку.
+            val isHidden = remember(model.permissionsChanged) { model.notices.isLinkHidden }
+            Column(Modifier.fillMaxWidth().card().padding(16.dp), Arrangement.spacedBy(12.dp)) {
+                Text("Постоянное уведомление", fontWeight = FontWeight.SemiBold)
+                Secondary(if (isHidden) "Скрыто. Звонки и сообщения приходят как обычно." else "«Готово принимать звонки и сообщения» можно убрать: звонки и сообщения будут приходить как обычно. На следующем экране выключите «Соединение с сервером».")
+                BigButton(if (isHidden) "Вернуть уведомление" else "Скрыть уведомление", quiet = true) {
+                    runCatching { activity.startActivity(channelSettings(context, Notices.LINK)) }.onFailure { model.alert = "Телефон не открыл эту настройку. Задержите палец на самом уведомлении и откройте его настройки." }
                 }
             }
         }

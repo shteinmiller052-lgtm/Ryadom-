@@ -352,7 +352,12 @@ class FamilyTest {
         press { label("Отправить") }
         waitFor("рецепт у мамы") { chat.messages.value.any { it.text == "Рецепт пирога" } }
 
-        // Входящий звонок при закрытом приложении
+        swipesBack()
+        hidesLink()
+        press { text("Рецепт пирога") }
+        label("Записать голосовое")
+
+        // Входящий звонок при закрытом приложении, постоянное уведомление скрыто
         device.pressHome()
         val incoming = mama.Talk(UUID.randomUUID().toString(), admin.matrix.userId)
         runBlocking {
@@ -542,6 +547,48 @@ class FamilyTest {
         shell("wm size reset")
         shell("wm density reset")
         runBlocking { mama.matrix.close() }
+    }
+
+    /** Чат закрывается пальцем слева направо. Начинается в чате, заканчивается в списке. */
+    private fun swipesBack() {
+        val model = app.model
+        fun drag(to: Double, steps: Int) = device.run { swipe((displayWidth * .3).toInt(), displayHeight / 2, (displayWidth * to).toInt(), displayHeight / 2, steps) }
+        val room = model.openRoom
+        drag(.5, 100) // раздумал: чат остаётся
+        Thread.sleep(1500)
+        assertEquals("короткое движение чат не закрывает", room, model.openRoom)
+        label("Записать голосовое")
+        drag(.95, 60)
+        waitFor("чат закрыт пальцем", 20) { model.openRoom == null }
+        text("Рецепт пирога")
+        tap("Настройки")
+        tap("Оформление")
+        text("Отлично, всё видно")
+        drag(.95, 60)
+        waitFor("страница закрыта пальцем", 20) { model.pages.isEmpty() }
+        text("Ключ восстановления")
+    }
+
+    /** Постоянное уведомление выключает сам человек, а служба соединения остаётся. Начинается в настройках, заканчивается в чатах. */
+    private fun hidesLink() {
+        val model = app.model
+        fun isShown() = app.getSystemService(NotificationManager::class.java).activeNotifications.any { it.notification.channelId == Notices.LINK }
+        waitFor("постоянное уведомление есть") { isShown() }
+        tap("Уведомления")
+        text("Звук звонка")
+        repeat(4) { if (device.findObject(By.text("Скрыть уведомление")) == null) device.run { swipe(displayWidth / 2, displayHeight * 3 / 4, displayWidth / 2, displayHeight / 4, 40); waitForIdle() } }
+        shot("hide-link")
+        tap("Скрыть уведомление")
+        val switch = find(By.checkable(true), "выключатель категории")
+        shot("system-channel")
+        switch.click()
+        waitFor("категория выключена") { model.notices.isLinkHidden }
+        device.pressBack()
+        text("Вернуть уведомление")
+        waitFor("уведомление исчезло") { !isShown() }
+        assertTrue("служба работает и без уведомления", "isForeground=true" in shell("dumpsys activity services app.ryadom/.ConnectionService"))
+        press { label("Назад") }
+        tap("Чаты")
     }
 
     /** Пишет тот, кого пригласил другой человек: в контактах его нет. Начинается и заканчивается в списке чатов. */

@@ -14,6 +14,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
@@ -276,6 +277,26 @@ class MatrixSession private constructor(internal val client: Client, folder: Fil
         _blocked.value = if (on) _blocked.value + user else _blocked.value - user
     }
 
+    private var refilling: Job? = null
+
+    /**
+     * При перемене списка заблокированных SDK стирает сохранённую переписку всех чатов, и в списке пропадают последние сообщения.
+     * Догружаем их с сервера, пока чат не открыли.
+     */
+    @Synchronized
+    private fun refill() {
+        refilling?.cancel()
+        refilling = scope.launch {
+            repeat(3) { // SDK стирает переписку не сразу
+                delay(1500)
+                for (room in rooms) if (room.membership() == Membership.JOINED) try {
+                    if (lastMessage(room) == null) room.timeline().use { it.paginateBackwards(30u) }
+                } catch (e: CancellationException) { throw e } catch (e: Exception) { problem("последнее сообщение", e) }
+                snapshots.trySend(rooms)
+            }
+        }
+    }
+
     suspend fun acceptIdentity(user: String) = pins.accept(user, fingerprint(user) ?: throw MatrixError.NotReady())
 
     /** Код для сверки при встрече. `null`, пока ключи одного из двоих ещё не готовы. */
@@ -320,7 +341,7 @@ class MatrixSession private constructor(internal val client: Client, folder: Fil
             override fun onError(roomId: String, error: ClientException) = resumeSending(after = 5000)
         })
         client.enableSendQueueUploadProgress(true)
-        handles += client.subscribeToIgnoredUsers(object : IgnoredUsersListener { override fun call(ignoredUserIds: List<String>) { _blocked.value = ignoredUserIds.toSet() } })
+        handles += client.subscribeToIgnoredUsers(object : IgnoredUsersListener { override fun call(ignoredUserIds: List<String>) { _blocked.value = ignoredUserIds.toSet(); refill() } })
         runCatching { client.ignoredUsers() }.onSuccess { _blocked.value = it.toSet() }.onFailure { problem("заблокированные", it) }
         val service = client.syncService().withOfflineMode().withSharePos(true).finish()
         handles += service.state(object : SyncServiceStateObserver {
@@ -346,6 +367,7 @@ class MatrixSession private constructor(internal val client: Client, folder: Fil
         )))
         service.start()
         sync = service
+        refill() // прошлый раз приложение могли закрыть раньше, чем всё вернулось
     }
 
     /** После сетевой ошибки SDK выключает отправку в этом чате и сам её не включает: без этого сообщения стояли бы до перезапуска. */

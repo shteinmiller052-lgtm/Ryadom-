@@ -53,6 +53,9 @@ class Notices(private val context: Context) {
     val canPost get() = manager.areNotificationsEnabled() &&
         (android.os.Build.VERSION.SDK_INT < 33 || ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED)
 
+    /** Человек выключил постоянное уведомление. Соединению это не мешает. */
+    val isLinkHidden get() = manager.getNotificationChannel(LINK)?.importance == NotificationManager.IMPORTANCE_NONE
+
     fun message(n: NewMessages.Notice, sender: String, group: String?) {
         val person = Person.Builder().setName(sender).setKey(n.sender).build()
         post(n.room, ID_MESSAGE, base(MESSAGES)
@@ -124,7 +127,7 @@ class Notices(private val context: Context) {
         private const val MISSED = "missed"
         private const val CLAIMS = "claims"
         private const val ONGOING = "ongoing"
-        private const val LINK = "link"
+        const val LINK = "link"
         private const val ID_MESSAGE = 1
         private const val ID_MISSED = 2
         private const val ID_CLAIM = 3

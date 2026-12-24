@@ -2,6 +2,12 @@ package app.ryadom.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.SeekableTransitionState
+import androidx.compose.animation.core.rememberTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -10,6 +16,10 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
+import androidx.compose.foundation.gestures.horizontalDrag
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -18,10 +28,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.max
 import androidx.compose.ui.unit.sp
@@ -33,6 +47,8 @@ import app.ryadom.Page
 import app.ryadom.matrix.LinkState
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
+import kotlin.math.abs
+import kotlinx.coroutines.launch
 
 /** Планшет или телефон на боку: слева список, справа чат. */
 val LocalWide = staticCompositionLocalOf { false }
@@ -77,17 +93,79 @@ private fun Lock(unlock: () -> Unit) = Backdrop {
 }
 
 /** Что показано поверх вкладок: чат и страницы над ним. */
-private data class Layer(val depth: Int, val room: String?, val page: Page?)
+private data class Layer(val depth: Int, val room: String?, val page: Page?) {
+    companion object {
+        fun of(room: String?, pages: List<Page>) = Layer(pages.size + if (room != null) 1 else 0, room.takeIf { pages.isEmpty() }, pages.lastOrNull())
+    }
+}
+
+private fun AppModel.goBack() { if (pages.isNotEmpty()) pages.removeAt(pages.lastIndex) else openRoom = null }
+
+/** Что откроется после «Назад». */
+private fun AppModel.below() = when {
+    pages.isNotEmpty() -> Layer.of(openRoom, pages.dropLast(1))
+    openRoom != null -> Layer.of(null, emptyList())
+    else -> null
+}
+
+/**
+ * Экраны друг над другом. Верхний уводится вправо пальцем из любого места, как на iPhone: это нужно тем,
+ * у кого внизу кнопки Android, а не жесты. Горизонтальные жесты внутри экрана (запись голосового, перемотка) важнее.
+ */
+@Composable
+private fun Deck(layer: Layer, below: Layer?, goBack: () -> Unit, content: @Composable (Layer) -> Unit) {
+    val still = LocalStill.current
+    val state = remember { SeekableTransitionState(layer) }
+    val scope = rememberCoroutineScope()
+    val focus = LocalFocusManager.current
+    val target by rememberUpdatedState(below)
+    val current by rememberUpdatedState(layer)
+    val back by rememberUpdatedState(goBack)
+    LaunchedEffect(layer) { if (still) state.snapTo(layer) else if (state.currentState != layer || state.targetState != layer) state.animateTo(layer, tween(260, easing = FastOutSlowInEasing)) }
+    rememberTransition(state, "экран").AnimatedContent(
+        Modifier.fillMaxSize().pointerInput(Unit) {
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                val under = target ?: return@awaitEachGesture
+                val top = current
+                if (state.currentState != top) return@awaitEachGesture // прежний переход ещё идёт
+                val start = awaitHorizontalTouchSlopOrCancellation(down.id) { change, over ->
+                    val moved = change.position - down.position
+                    if (over > 0 && moved.x > abs(moved.y) * 1.5f) change.consume()
+                } ?: return@awaitEachGesture
+                focus.clearFocus() // клавиатура закрыла бы список под чатом
+                val speed = VelocityTracker()
+                var part = 0f
+                val isDone = horizontalDrag(start.id) { change ->
+                    speed.addPosition(change.uptimeMillis, change.position)
+                    change.consume()
+                    part = ((change.position.x - start.position.x) / size.width).coerceIn(0f, 1f)
+                    if (current == top) scope.launch { state.seekTo(part, under) }
+                }
+                if (current != top) return@awaitEachGesture // экран тем временем сменился сам
+                val pace = speed.calculateVelocity().x
+                val leaves = isDone && (pace > 800.dp.toPx() || part > .4f && pace > -200.dp.toPx())
+                scope.launch {
+                    if (leaves) { state.animateTo(under, tween((220 * (1 - part)).toInt().coerceAtLeast(80), easing = LinearOutSlowInEasing)); if (current == top) back() }
+                    else state.animateTo(top, tween((220 * part).toInt().coerceAtLeast(80), easing = LinearOutSlowInEasing))
+                }
+            }
+        },
+        transitionSpec = {
+            // Движение равномерное, чтобы экран шёл точно за пальцем; плавность кнопке «Назад» даёт animateTo.
+            val isForward = targetState.depth >= initialState.depth
+            val run = tween<IntOffset>(300, easing = LinearEasing)
+            ContentTransform(slideInHorizontally(run) { if (isForward) it else -it / 4 }, slideOutHorizontally(run) { if (isForward) -it / 4 else it }, targetState.depth.toFloat(), null)
+        },
+    ) { shown -> content(shown) }
+}
 
 @Composable
 private fun Main(model: AppModel, activity: MainActivity) = BoxWithConstraints(Modifier.fillMaxSize().background(Theme.colors.canvas)) {
     val full = maxWidth
     val isWide = full >= 700.dp
-    BackHandler(model.pages.isNotEmpty() || model.openRoom != null || model.tab != Tab.Chats) {
-        if (model.pages.isNotEmpty()) model.pages.removeAt(model.pages.lastIndex) else if (model.openRoom != null) model.openRoom = null else model.tab = Tab.Chats
-    }
-    val page = model.pages.lastOrNull()
-    val layer = Layer(model.pages.size + if (model.openRoom != null) 1 else 0, model.openRoom.takeIf { page == null }, page)
+    BackHandler(model.pages.isNotEmpty() || model.openRoom != null || model.tab != Tab.Chats) { if (model.pages.isEmpty() && model.openRoom == null) model.tab = Tab.Chats else model.goBack() }
+    val layer = Layer.of(model.openRoom, model.pages)
     CompositionLocalProvider(LocalWide provides isWide) {
         if (isWide) Row {
             Box(Modifier.width(max(292.dp, full * .3f)).fillMaxHeight()) { Tabs(model, activity) }
@@ -98,12 +176,7 @@ private fun Main(model: AppModel, activity: MainActivity) = BoxWithConstraints(M
                 }
             }
         } else {
-            val still = LocalStill.current
-            AnimatedContent(layer, transitionSpec = {
-                val forward = targetState.depth >= initialState.depth
-                if (still) fadeIn(tween(0)) togetherWith fadeOut(tween(0))
-                else (slideInHorizontally(tween(220)) { if (forward) it else -it / 4 } + fadeIn(tween(160))) togetherWith (slideOutHorizontally(tween(220)) { if (forward) -it / 4 else it } + fadeOut(tween(200)))
-            }, label = "экран") { shown -> if (shown.depth == 0) Tabs(model, activity) else Shown(model, activity, shown) }
+            Deck(layer, model.below(), model::goBack) { shown -> if (shown.depth == 0) Tabs(model, activity) else Shown(model, activity, shown) }
         }
     }
     model.viewing?.let { key(it) { Viewer(model, it) } }
