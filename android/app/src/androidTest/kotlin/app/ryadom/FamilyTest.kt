@@ -101,6 +101,9 @@ class FamilyTest {
     private fun label(text: String, seconds: Int = 90) = find(By.desc(text), text, seconds)
     private fun field() = find(By.clazz("android.widget.EditText"), "поле ввода")
 
+    /** Состав чатов, который запомнило приложение. */
+    private fun rooms() = File(app.noBackupFilesDir, "ryadom").walk().filter { it.name == "rooms.json" }.joinToString { it.readText() }
+
     private fun waitFor(name: String, seconds: Int = 120, ready: suspend () -> Boolean) = runBlocking {
         val end = System.currentTimeMillis() + seconds * 1000
         while (!ready()) {
@@ -801,7 +804,8 @@ class FamilyTest {
         shot("groups")
         press { text("Дача") }
         label("Записать голосовое")
-        // Новый человек в группе: пока его не увидели, ничего не отправляется
+        // Новый человек в группе: пока его не увидели, ничего не отправляется. Новым он будет, только если прежний состав уже запомнен.
+        waitFor("состав запомнен") { "\"$other\"" in rooms() }
         runBlocking { mama.matrix.groups.add(other, listOf(katya.matrix.userId)) }
         text("Новые в группе: Катя")
         text("Кто добавил: Мама")
@@ -812,7 +816,7 @@ class FamilyTest {
         tap("Понятно")
         press { label("Отправить") }
         waitFor("сообщение ушло после «Понятно»") { model.chats.any { it.id == other && it.preview == "Вы: Кто здесь?" } }
-        assertTrue("карточка закрыта", device.findObject(By.textStartsWith("Новые в группе")) == null)
+        waitFor("карточка закрыта") { device.findObject(By.textStartsWith("Новые в группе")) == null }
         runBlocking { mama.matrix.groups.remove(other, me) }
         text("Вы больше не в группе «Дача»")
         tap("Понятно")

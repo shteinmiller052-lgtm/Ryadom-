@@ -21,12 +21,15 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.MapSerializer
+import kotlinx.serialization.builtins.SetSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 import uniffi.matrix_sdk_common.BackgroundTaskFailureReason
@@ -56,6 +59,8 @@ import org.matrix.rustcomponents.sdk.RoomListEntriesDynamicFilterKind
 import org.matrix.rustcomponents.sdk.RoomListEntriesListener
 import org.matrix.rustcomponents.sdk.RoomListEntriesUpdate
 import org.matrix.rustcomponents.sdk.RoomListEntriesWithDynamicAdaptersResult
+import org.matrix.rustcomponents.sdk.RoomListServiceState
+import org.matrix.rustcomponents.sdk.RoomListServiceStateListener
 import org.matrix.rustcomponents.sdk.RoomPreset
 import org.matrix.rustcomponents.sdk.RoomVisibility
 import org.matrix.rustcomponents.sdk.SendQueueRoomErrorListener
@@ -161,7 +166,8 @@ class MatrixSession private constructor(internal val client: Client, folder: Fil
     /** `null`, пока список ещё не загружен. */
     val chats: StateFlow<List<ChatSummary>?> = _chats
     val link: StateFlow<LinkState> = _link
-    private val _blocked = MutableStateFlow<Set<String>>(emptySet())
+    private val blockList = File(folder, "blocked.json")
+    private val _blocked = MutableStateFlow(runCatching { Json.decodeFromString(BLOCKED, blockList.readText()) }.getOrDefault(emptySet()))
     /** Заблокированные. Список лежит в учётной записи, поэтому он один на всех телефонах человека. */
     val blocked: StateFlow<Set<String>> = _blocked
     @Volatile var onSignal: ((CallSignal, SignalSender) -> Unit)? = null
@@ -170,6 +176,7 @@ class MatrixSession private constructor(internal val client: Client, folder: Fil
     @Volatile var onAdded: ((String, String, String?) -> Unit)? = null
 
     companion object {
+        private val BLOCKED = SetSerializer(String.serializer())
         private val background = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
         private fun builder(server: String, folder: File, storeKey: String, store: SessionStore): ClientBuilder {
@@ -287,8 +294,9 @@ class MatrixSession private constructor(internal val client: Client, folder: Fil
     /** Сообщения заблокированного SDK не показывает, а сигналы звонков отбрасывает само приложение. */
     suspend fun setBlocked(user: String, on: Boolean) {
         if (on) client.ignoreUser(user) else client.unignoreUser(user)
-        _blocked.value = if (on) _blocked.value + user else _blocked.value - user
+        block(if (on) _blocked.value + user else _blocked.value - user)
     }
+    private fun block(users: Set<String>) { _blocked.value = users; blockList.writeText(Json.encodeToString(BLOCKED, users)) }
 
     private var refilling: Job? = null
 
@@ -360,19 +368,18 @@ class MatrixSession private constructor(internal val client: Client, folder: Fil
         client.enableSendQueueUploadProgress(true)
         client.enableAllSendQueues(false) // неушедшее в прошлый раз ждёт, пока не проверен состав чата
         flowing.clear()
-        handles += client.subscribeToIgnoredUsers(object : IgnoredUsersListener { override fun call(ignoredUserIds: List<String>) { _blocked.value = ignoredUserIds.toSet(); refill() } })
-        runCatching { client.ignoredUsers() }.onSuccess { _blocked.value = it.toSet() }.onFailure { problem("заблокированные", it) }
+        handles += client.subscribeToIgnoredUsers(object : IgnoredUsersListener { override fun call(ignoredUserIds: List<String>) = guarded("заблокированные") { block(ignoredUserIds.toSet()); refill() } })
         val service = client.syncService().withOfflineMode().withSharePos(true).finish()
         handles += service.state(object : SyncServiceStateObserver {
             override fun onUpdate(state: SyncServiceState) {
                 if (state == SyncServiceState.RUNNING) resumeSending(after = 0)
-                _link.value = when (state) {
-                    SyncServiceState.RUNNING -> LinkState.Online
-                    SyncServiceState.IDLE -> LinkState.Connecting
-                    SyncServiceState.OFFLINE, SyncServiceState.ERROR, SyncServiceState.TERMINATED -> LinkState.Offline
-                }
+                serviceState.value = state
             }
         })
+        handles += service.roomListService().state(object : RoomListServiceStateListener {
+            override fun onUpdate(state: RoomListServiceState) { hasAnswer.value = state == RoomListServiceState.SETTING_UP || state == RoomListServiceState.RECOVERING || state == RoomListServiceState.RUNNING }
+        })
+        scope.launch { watch(service) }
         scope.launch { for (rooms in snapshots) try { publish(rooms) } catch (e: CancellationException) { throw e } catch (e: Exception) { problem("список чатов", e) } }
         val list = service.roomListService().allRooms()
         roomList = list
@@ -387,6 +394,37 @@ class MatrixSession private constructor(internal val client: Client, folder: Fil
         service.start()
         sync = service
         refill() // прошлый раз приложение могли закрыть раньше, чем всё вернулось
+        // Это запрос к серверу. Подключение его не ждёт: на замершей сети он стоял бы полминуты.
+        scope.launch { try { block(client.ignoredUsers().toSet()) } catch (e: CancellationException) { throw e } catch (e: Exception) { problem("заблокированные", e) } }
+    }
+
+    private val serviceState = MutableStateFlow(SyncServiceState.IDLE)
+    /** Сервер ответил на этот запуск синхронизации. */
+    private val hasAnswer = MutableStateFlow(false)
+
+    /**
+     * «На связи» только когда сервер ответил. Под VPN и при смене сети соединение иногда замирает без ошибки,
+     * и SDK ждёт его полминуты: вместо этого пробуем заново. На медленной сети каждая следующая попытка вдвое терпеливее.
+     */
+    private suspend fun watch(service: SyncService) {
+        var patience = 6_000L
+        combine(serviceState, hasAnswer) { state, isHeard ->
+            when (state) {
+                SyncServiceState.RUNNING -> if (isHeard) LinkState.Online else LinkState.Connecting
+                SyncServiceState.IDLE -> LinkState.Connecting
+                SyncServiceState.OFFLINE, SyncServiceState.ERROR, SyncServiceState.TERMINATED -> LinkState.Offline
+            }
+        }.collectLatest { link ->
+            _link.value = link
+            if (link == LinkState.Online) patience = 6_000
+            if (link != LinkState.Connecting || serviceState.value != SyncServiceState.RUNNING) return@collectLatest
+            while (true) {
+                delay(patience)
+                patience = (patience * 2).coerceAtMost(48_000)
+                // Отдельно от этого ожидания: перезапуск сам меняет состояние и прервал бы себя на полпути.
+                scope.launch { starting.withLock { if (sync === service && serviceState.value == SyncServiceState.RUNNING && !hasAnswer.value) { service.stop(); service.start() } } }
+            }
+        }
     }
 
     /**
@@ -415,7 +453,7 @@ class MatrixSession private constructor(internal val client: Client, folder: Fil
         flowing -= stop.map { it.id() }.toSet()
     }
 
-    suspend fun stop() { sync?.stop() }
+    suspend fun stop() { starting.withLock { sync?.stop() } }
 
     /** Освобождает базу и подписки: после этого объектом пользоваться нельзя. */
     suspend fun close() {

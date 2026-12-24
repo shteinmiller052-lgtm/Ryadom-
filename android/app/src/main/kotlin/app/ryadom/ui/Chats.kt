@@ -87,6 +87,8 @@ import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 private val Russian = Locale.forLanguageTag("ru-RU")
 /** Порядок букв русского алфавита. */
@@ -292,6 +294,10 @@ fun ChatScreen(model: AppModel, activity: MainActivity, roomId: String) {
     var isBlocking by remember { mutableStateOf(false) }
     LaunchedEffect(stranger) { stranger?.let { model.lookUp(it) } }
 
+    /** Проверки состава идут по очереди: начатая раньше не должна вернуть уже закрытую карточку. */
+    val checking = remember { Mutex() }
+    suspend fun review(open: ChatTimeline) = checking.withLock { change = open.change() }
+
     fun act(work: suspend (ChatTimeline) -> Unit) {
         val open = timeline ?: return
         model.scope.launch { try { work(open) } catch (e: CancellationException) { throw e } catch (e: MatrixError.RoomChanged) { change = e.change } catch (e: Exception) { error = e.message ?: "Не получилось. Попробуйте ещё раз." } }
@@ -356,7 +362,7 @@ fun ChatScreen(model: AppModel, activity: MainActivity, roomId: String) {
     }
     LaunchedEffect(timeline, summary) {
         val open = timeline ?: return@LaunchedEffect
-        try { change = open.change() } catch (e: CancellationException) { throw e } catch (e: Exception) { android.util.Log.w(AppModel.TAG, "состав чата", e) }
+        try { review(open) } catch (e: CancellationException) { throw e } catch (e: Exception) { android.util.Log.w(AppModel.TAG, "состав чата", e) }
     }
     DisposableEffect(roomId) { onDispose { model.recorder.keep(); model.player.stop(); timeline?.close(); if (editing == null) model.drafts[roomId] = field.text } }
     LaunchedEffect(messages.lastOrNull()?.id, model.permissionsChanged) { if (messages.isNotEmpty() && model.isOnScreen) timeline?.markRead() }
@@ -441,7 +447,7 @@ fun ChatScreen(model: AppModel, activity: MainActivity, roomId: String) {
                     }
                 }
                 change?.let { found ->
-                    RoomChangeCard(model, found, messages, { users -> act { it.accept(users); change = it.change() } }, { users -> act { it.expel(users) } })
+                    RoomChangeCard(model, found, messages, { users -> act { it.accept(users); review(it) } }, { users -> act { it.expel(users) } })
                 }
                 changed.firstOrNull()?.let { user ->
                     Column(Modifier.fillMaxWidth().background(Theme.colors.panel, PanelShape).padding(16.dp), Arrangement.spacedBy(10.dp)) {
