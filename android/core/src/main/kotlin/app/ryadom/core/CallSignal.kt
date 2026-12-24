@@ -8,7 +8,7 @@ import kotlinx.serialization.Serializable
  * Сигнал звонка в том же формате, что на iPhone. Идёт внутри Olm-шифрования от телефона к телефону;
  * отпечаток DTLS из SDP тем самым подтверждён ключами собеседника.
  */
-data class CallSignal(val callId: String, val device: String, val body: Body, val sentAt: Long = System.currentTimeMillis()) {
+data class CallSignal(val callId: String, val device: String, val body: Body, val sentAt: Long = ServerClock.now()) {
     @Serializable
     data class Candidate(val sdp: String, val line: Int, val mid: String? = null)
 

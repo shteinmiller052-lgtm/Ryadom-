@@ -65,7 +65,7 @@ object PairingCode {
 class DeviceKey private constructor(private val secret: PrivateKey, val publicKey: ByteArray) {
     fun export(): String = base64(secret.encoded) + "." + base64(publicKey)
 
-    internal fun sign(claimId: String, action: String, seconds: Long = System.currentTimeMillis() / 1000): SignedRequest {
+    internal fun sign(claimId: String, action: String, seconds: Long = ServerClock.now() / 1000): SignedRequest {
         val signature = Signature.getInstance("SHA256withECDSA").run {
             initSign(secret)
             update("ryadom-claim\n$claimId\n$action\n$seconds".toByteArray())

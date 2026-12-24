@@ -2,10 +2,13 @@ package app.ryadom.core
 
 import java.io.IOException
 import java.net.URLEncoder
+import java.security.cert.CertificateExpiredException
+import java.security.cert.CertificateNotYetValidException
 import java.time.Duration
 import java.util.Base64
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+import kotlin.math.abs
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.DeserializationStrategy
 import kotlinx.serialization.SerialName
@@ -119,13 +122,19 @@ class GateClient(private val server: String, private val token: (() -> String)? 
             put("token", invite.token); put("code", code); put("publicKey", DeviceKey.base64(key.publicKey))
             put("deviceModel", deviceModel); put("birthday", birthday?.text ?: ""); put("displayName", name ?: ""); put("asksName", asksName)
         })
-    suspend fun claimStatus(id: String, key: DeviceKey): String = send("POST", "claims/$id/status", Status.serializer(), signed(id, "status", key)).status
-    suspend fun redeem(id: String, key: DeviceKey): Credentials = send("POST", "claims/$id/redeem", Credentials.serializer(), signed(id, "redeem", key))
+    suspend fun claimStatus(id: String, key: DeviceKey): String = signed(id, "status", key, Status.serializer()).status
+    suspend fun redeem(id: String, key: DeviceKey): Credentials = signed(id, "redeem", key, Credentials.serializer())
     suspend fun completeClaim(id: String) = run("POST", "claims/$id/complete")
 
-    private fun signed(id: String, action: String, key: DeviceKey): JsonObject {
-        val s = key.sign(id, action)
-        return buildJsonObject { put("timestamp", s.timestamp); put("signature", s.signature) }
+    /** В подписи стоит время. Если часы телефона сбиты, первый отказ уже принёс время сервера, и второй раз подпись верная. */
+    private suspend fun <T> signed(id: String, action: String, key: DeviceKey, reply: DeserializationStrategy<T>): T {
+        suspend fun ask(s: SignedRequest) = send("POST", "claims/$id/$action", reply, buildJsonObject { put("timestamp", s.timestamp); put("signature", s.signature) })
+        val first = key.sign(id, action)
+        return try { ask(first) } catch (e: GateError) {
+            val second = key.sign(id, action)
+            if (abs(second.timestamp - first.timestamp) < 60) throw e
+            ask(second)
+        }
     }
 
     // Семья
@@ -226,6 +235,7 @@ class GateClient(private val server: String, private val token: (() -> String)? 
         enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) { if (c.isActive) c.resumeWithException(NoConnection(e)) }
             override fun onResponse(call: Call, response: Response) {
+                response.headers.getDate("Date")?.let { ServerClock.learn(it.time) }
                 val result = runCatching { response.use { it.code to it.body.bytes() } }
                 if (c.isActive) result.fold({ c.resume(it) }, { c.resumeWithException(NoConnection(it)) })
             }
@@ -243,4 +253,7 @@ class GateClient(private val server: String, private val token: (() -> String)? 
     }
 }
 
-class NoConnection(cause: Throwable) : IOException("Нет связи с сервером. Проверьте интернет.", cause)
+class NoConnection(cause: Throwable) : IOException(if (isClockFar(cause)) "Проверьте дату и часовой пояс в настройках телефона." else "Нет связи с сервером. Проверьте интернет.", cause)
+
+/** Дата на телефоне сбита так сильно, что срок сертификата сервера кажется прошедшим или ещё не наступившим. */
+private fun isClockFar(e: Throwable) = generateSequence(e) { it.cause }.take(10).any { it is CertificateNotYetValidException || it is CertificateExpiredException }

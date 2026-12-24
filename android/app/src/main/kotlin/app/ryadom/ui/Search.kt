@@ -40,6 +40,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.ryadom.AppModel
+import app.ryadom.core.ServerClock
 import app.ryadom.core.TextSearch
 import app.ryadom.matrix.Archive
 import app.ryadom.matrix.ChatMessage
@@ -54,8 +55,8 @@ import kotlinx.coroutines.launch
 @Composable
 fun seenText(model: AppModel, user: String, isBrief: Boolean = false): String? {
     DisposableEffect(user) { model.watch(user); onDispose { model.unwatch(user) } }
-    var now by remember { mutableStateOf(Instant.now()) }
-    LaunchedEffect(Unit) { while (true) { delay(20_000); now = Instant.now() } } // «5 минут назад» со временем меняется
+    var now by remember { mutableStateOf(Instant.ofEpochMilli(ServerClock.now())) }
+    LaunchedEffect(Unit) { while (true) { delay(20_000); now = Instant.ofEpochMilli(ServerClock.now()) } } // «5 минут назад» со временем меняется
     return if (model.link == LinkState.Online) model.seen[user]?.text(now, isBrief = isBrief) else null
 }
 

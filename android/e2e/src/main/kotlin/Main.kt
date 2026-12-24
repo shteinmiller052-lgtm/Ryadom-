@@ -335,6 +335,7 @@ suspend fun chosenNames(admin: Phone, server: String, root: File): Phone {
 
 /** Новый человек появляется, когда остальные уже переписываются, и ему пишут, не дожидаясь, пока он всё настроит. */
 suspend fun newcomers(args: Array<String>) {
+    ServerClock.device = { System.currentTimeMillis() - 5 * 3_600_000 } // часы сбиты: войти и дозвониться это мешать не должно
     val invite = InviteLink.parse(args[0])!!
     val root = File(args[2])
     val open = GateClient(invite.server)

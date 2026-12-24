@@ -490,7 +490,7 @@ class AppModel(val app: RyadomApplication, val crashes: Crashes) {
                     if (e.code == "invite_invalid" || e.code == "state") { cancelRequest(); stage = Stage.Rejected; return@launch }
                     entryProblem = e.message
                 } catch (e: NoConnection) {
-                    entryProblem = "Нет связи с сервером. Проверьте интернет."
+                    entryProblem = e.message
                 } catch (e: Exception) {
                     Log.w(TAG, "вход", e)
                     entryProblem = "Войти не получилось: ${e.message}"
@@ -575,11 +575,11 @@ class AppModel(val app: RyadomApplication, val crashes: Crashes) {
             }
             if (self != me) { me = self; save("me", Me.serializer(), self) }
             // Контактом становится и тот, кого добавили с другого своего телефона: о нём сообщать нечего.
-            val lately = System.currentTimeMillis() / 1000 - 3600
+            val lately = ServerClock.now() / 1000 - 3600
             if (self.mayInvite && !isVisible && members.isNotEmpty()) all.filter { new -> new.createdAt > lately && !isMember(new.userId) }.forEach { notices.joined(it) }
             if (all != members) { members = all; save("members", MEMBERS, all) }
             // Только что вошедшего пропускаем: его телефон может быть ещё не подписан, и запомнился бы таким.
-            val settled = System.currentTimeMillis() / 1000 - 60
+            val settled = ServerClock.now() / 1000 - 60
             scope.launch { matrix.meet(all.filter { it.createdAt < settled }.map { it.userId }) }
             if (me?.isAdmin == true) {
                 val known = pendingClaims.map { it.id }.toSet()
