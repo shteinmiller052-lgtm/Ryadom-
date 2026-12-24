@@ -167,7 +167,8 @@ class FamilyTest {
             private val frames = java.util.concurrent.atomic.AtomicInteger()
             /** Кадры с камеры собеседника, которые дошли сюда. */
             fun watch() = checkNotNull(media.peerVideo).addSink { frames.incrementAndGet() }
-            fun hasNewFrames(): Boolean { val before = frames.get(); Thread.sleep(1000); return frames.get() > before + 3 }
+            // Занятый эмулятор рисует два-три кадра в секунду, поэтому ждём кадры, а не скорость.
+            fun hasNewFrames(): Boolean { val before = frames.get(); Thread.sleep(3000); return frames.get() > before + 3 }
             suspend fun say(body: CallSignal.Body) = matrix.send(CallSignal(call, matrix.deviceId, body), peer, null)
             fun takeCandidates() {
                 val all = signals.filter { it.callId == call }.mapNotNull { it.body as? CallSignal.Body.Candidates }.flatMap { it.list }
