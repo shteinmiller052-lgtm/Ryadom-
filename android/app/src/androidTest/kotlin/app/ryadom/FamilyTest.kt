@@ -183,7 +183,10 @@ class FamilyTest {
         initPlatform(TracingConfiguration(LogLevel.INFO, emptyList(), emptyList(), writeToStdoutOrSystem = true, writeToFiles = null, sentryConfig = null), false)
         suspend fun login(site: String) = runCatching { ClientBuilder().homeserverUrl(site).build().login("@nobody:example.org", "нет", null, null) }.exceptionOrNull().toString()
         for (site in arguments.getString("sites")!!.split(",")) {
-            val network = runCatching { java.net.URL("$site/_matrix/client/versions").readText() }
+            // Дорога от машин проверки до России иногда рвётся, поэтому соединение пробуем несколько раз.
+            suspend fun reach() = runCatching { java.net.URL("$site/_matrix/client/versions").readText() }
+            var network = reach()
+            repeat(4) { if (network.isFailure) { delay(15_000); network = reach() } }
             assertTrue("В эмуляторе нет интернета: $network", network.isSuccess)
             // Сервер обязан ответить отказом: значит, соединение и сертификат в порядке.
             val reply = login(site)
