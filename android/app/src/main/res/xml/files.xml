@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Другим приложениям доступны только вложения, и только те, которые человек открыл сам. -->
+<paths>
+    <cache-path name="outbox" path="attachments/" />
+    <files-path name="attachments" path="attachments/" />
+</paths>
