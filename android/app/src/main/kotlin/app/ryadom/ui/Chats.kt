@@ -71,6 +71,7 @@ import app.ryadom.core.ChatOrder
 import app.ryadom.core.ChatSummary
 import app.ryadom.core.Member
 import app.ryadom.core.StickerName
+import app.ryadom.core.Username
 import app.ryadom.matrix.ChatMessage
 import app.ryadom.matrix.ChatTimeline
 import app.ryadom.matrix.LinkState
@@ -118,23 +119,39 @@ fun ChatsScreen(model: AppModel, activity: MainActivity, space: PaddingValues) {
     var search by remember { mutableStateOf("") }
     var isWriting by remember { mutableStateOf(false) }
     val chats = model.chats.sortedWith(ChatOrder.list)
-        .filter { search.isBlank() || model.title(it).contains(search.trim(), ignoreCase = true) }
+        .filter { Username.matches(search, model.title(it), it.peerId?.let(model::username).orEmpty()) }
+    val hasDirectory = model.me?.hasDirectory == true
+    // Контакты, с которыми чата ещё нет.
+    val others = if (search.isBlank()) emptyList() else model.contacts.filter { m -> model.chats.none { it.peerId == m.userId } && Username.matches(search, m.displayName, m.username.orEmpty()) }.sortedWith(ByName)
+    // Себя и тех, кто уже на экране, на сервере искать незачем.
+    val query = if (hasDirectory) Username.query(search)?.takeUnless { name -> model.members.any { it.username == name } || chats.any { it.peerId?.let(model::username) == name } } else null
+    val found by foundBy(model, query)
     val glass = rememberLayerBackdrop()
     val canvas = Theme.colors.canvas
     Box(Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize().layerBackdrop(glass).background(canvas), contentPadding = PaddingValues(space.start(), space.calculateTopPadding(), space.start(), space.calculateBottomPadding() + 72.dp)) {
             item { Header("Чаты", model) }
-            if (model.chats.isNotEmpty()) item { SearchField(search, { search = it }, "Поиск", Modifier.padding(horizontal = 8.dp).padding(bottom = 8.dp)) }
-            item { UpdateCard(model, activity) }
-            item { SetupCard(model) }
-            if (model.files.isFull) item { FullCard() }
+            if (model.chats.isNotEmpty() || hasDirectory) item { SearchField(search, { search = it }, if (hasDirectory) "Имя или @короткое_имя" else "Поиск", Modifier.padding(horizontal = 8.dp).padding(bottom = 8.dp)) }
+            if (search.isBlank()) {
+                item { UpdateCard(model, activity) }
+                item { SetupCard(model) }
+                if (model.files.isFull) item { FullCard() }
+            }
             items(chats, { it.id }) { ChatRow(model, it, Modifier.animateItem()) }
-            if (model.chats.isEmpty()) item {
+            if (others.isNotEmpty()) {
+                item { SectionTitle("Контакты") }
+                items(others, { "contact " + it.userId }) { member -> ContactRow(member, null, { model.openChat(member.userId) }) }
+            }
+            if (query != null) {
+                item { SectionTitle(if (found?.person == null) "Поиск по короткому имени" else "Найден по короткому имени") }
+                item { FoundRow(model, query, found, model::openChat) }
+            } else if (search.isNotBlank() && chats.isEmpty() && others.isEmpty()) item { Empty(Glyphs.Search, "Никого не нашли", if (hasDirectory) "Чтобы найти нового человека, введите его короткое имя целиком, например @marti_77." else null) }
+            else if (model.chats.isEmpty() && search.isBlank()) item {
                 val hasContacts = model.contacts.isNotEmpty()
                 Empty(Glyphs.Chat, "Здесь будут чаты", if (hasContacts) "Выберите, кому написать первым." else "Сначала откройте вкладку «Контакты».", if (hasContacts) "Написать" else "Открыть контакты") {
                     if (hasContacts) isWriting = true else model.tab = AppModel.Tab.Contacts
                 }
-            } else if (chats.isEmpty()) item { Empty(Glyphs.Search, "Ничего не нашлось", null) }
+            }
         }
         if (model.contacts.isNotEmpty() && model.chats.isNotEmpty() && search.isEmpty()) CompositionLocalProvider(LocalGlass provides glass) {
             GlassAction(Glyphs.Edit, "Новый чат", Modifier.align(Alignment.BottomEnd).padding(end = 18.dp, bottom = space.calculateBottomPadding() - 8.dp), 58.dp, 25.dp, tint = Deep.copy(alpha = .78f), ink = Color.White) { isWriting = true }

@@ -19,4 +19,10 @@ object Username {
 
     /** Имя, которое стоит искать на сервере, или `null`, если набрано что-то другое. */
     fun query(text: String): String? = clean(text).takeIf(::isValid)
+
+    /** Подходит ли человек или чат под набранное: по части имени или короткого имени, а после «@» только по короткому. */
+    fun matches(text: String, title: String, username: String): Boolean {
+        val part = clean(text)
+        return part.isEmpty() || username.contains(part) || !text.trim().startsWith("@") && title.contains(text.trim(), ignoreCase = true)
+    }
 }

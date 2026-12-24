@@ -623,8 +623,19 @@ class FamilyTest {
             val invite = host.gate.invite("Павел")
             pavel.signIn(GateClient(server).claim(InviteLink.parse(invite.link)!!, invite.code, pavel.key, "Pixel 9", "Павел", Birthday(1, 2)), server)
             pavel.gate.chooseUsername("pavel_77")
-            pavel.matrix.chat(pavel.matrix.directRoom(me)).also { it.open() }.send("Здравствуйте, это Павел")
         }
+        // Нового человека находит и поиск в чатах, а когда чат есть, хватает части короткого имени
+        type("@Pavel_77")
+        text("Найден по короткому имени")
+        label("Добавить в контакты: Павел")
+        shot("search-new")
+        runBlocking { pavel.matrix.chat(pavel.matrix.directRoom(me)).also { it.open() }.send("Здравствуйте, это Павел") }
+        waitFor("чат с ним появился") { model.chats.any { it.peerId == pavel.matrix.userId } }
+        type("@pavel")
+        text("Здравствуйте, это Павел")
+        assertTrue("остальные чаты скрыты", device.findObject(By.text("Наша семья")) == null)
+        shot("search-chat")
+        press { label("Очистить") }
         assertEquals("Миша", runBlocking { pavel.gate.find("misha_1") }?.displayName)
         press { text("Здравствуйте, это Павел") }
         text("Павел не в ваших контактах")

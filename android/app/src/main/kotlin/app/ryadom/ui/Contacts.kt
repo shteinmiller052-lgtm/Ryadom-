@@ -52,15 +52,10 @@ fun ContactsScreen(model: AppModel, activity: MainActivity, space: PaddingValues
     val isAdmin = model.me?.isAdmin == true
     val mayInvite = model.me?.mayInvite == true
     val hasDirectory = model.me?.hasDirectory == true
-    val people = model.contacts.filter { it.displayName.contains(search.trim(), ignoreCase = true) || search.isNotBlank() && it.username.orEmpty().startsWith(Username.clean(search)) }.sortedWith(ByName)
+    val people = model.contacts.filter { Username.matches(search, it.displayName, it.username.orEmpty()) }.sortedWith(ByName)
     // Себя и свои контакты на сервере искать незачем.
     val query = if (hasDirectory) Username.query(search)?.takeUnless { name -> model.members.any { it.username == name } } else null
-    val found by produceState<Found?>(null, query) {
-        value = null
-        if (query == null) return@produceState
-        delay(500) // человек ещё печатает, а частота поиска на сервере ограничена
-        value = try { Found(model.find(query), null) } catch (e: CancellationException) { throw e } catch (e: Exception) { Found(null, e.message) }
-    }
+    val found by foundBy(model, query)
     val letters = people.groupBy { m -> m.displayName.firstOrNull()?.takeIf(Char::isLetter)?.uppercase() ?: "#" }
     val soon = model.contacts.mapNotNull { m -> m.birthday?.let { m to it.daysLeft() } }.filter { it.second <= 30 }.sortedBy { it.second }
     fun open(user: String) { model.pages.clear(); model.pages += Page.Profile(user) }
@@ -81,28 +76,40 @@ fun ContactsScreen(model: AppModel, activity: MainActivity, space: PaddingValues
             items(group, { it.userId }) { member -> ContactRow(member, null, { open(member.userId) }) { activity.call(member) } }
         }
         if (query != null) {
-            item { SectionTitle("Поиск по короткому имени") }
-            item {
-                val person = found?.person
-                if (person != null) Row(verticalAlignment = Alignment.CenterVertically) {
-                    Row(Modifier.weight(1f).clip(CardShape).clickable { open(person.userId) }.padding(horizontal = 12.dp, vertical = 8.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-                        Avatar(person.displayName, person.userId, 42.dp)
-                        Column(Modifier.weight(1f)) { Name(person.displayName); Small("@${person.username}") }
-                    }
-                    if (!model.isMember(person.userId)) IconAction(Glyphs.PersonAdd, "Добавить в контакты: ${person.displayName}") { model.addContact(person.userId) }
-                } else Secondary(if (found == null) "Ищем @$query…" else found?.error ?: "Имени @$query ни у кого нет. Проверьте, как оно пишется: поиск находит только точное совпадение.", Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
-            }
-        } else if (people.isEmpty() && search.isNotBlank()) item { Empty(Glyphs.Search, "Ничего не нашлось", if (hasDirectory) "Чтобы найти нового человека, введите его короткое имя целиком." else null) }
+            item { SectionTitle(if (found?.person == null) "Поиск по короткому имени" else "Найден по короткому имени") }
+            item { FoundRow(model, query, found, ::open) }
+        } else if (people.isEmpty() && search.isNotBlank()) item { Empty(Glyphs.Search, "Никого не нашли", if (hasDirectory) "Чтобы найти нового человека, введите его короткое имя целиком, например @marti_77." else null) }
         else if (model.contacts.isEmpty() && model.pendingClaims.isEmpty()) item { Empty(Glyphs.People, "Пока здесь только вы", if (hasDirectory) "Пригласите близких или найдите человека по короткому имени." else if (isAdmin) "Пригласите первого человека." else "Администратор скоро пригласит остальных.") }
     }
     if (isInviting) InviteDialog(model, null) { isInviting = false }
     if (isAdmin) LaunchedEffect(Unit) { while (true) { delay(8000); if (model.isOnScreen) model.refresh() } } // новые заявки появляются сами
 }
 
-private class Found(val person: Person?, val error: String?)
+class Found(val person: Person?, val error: String?)
+
+/** Кого сервер нашёл по точному короткому имени. `null`: ещё ищет или искать нечего. */
+@Composable
+fun foundBy(model: AppModel, query: String?): State<Found?> = produceState(null, query) {
+    value = null
+    if (query == null) return@produceState
+    delay(500) // человек ещё печатает, а частота поиска на сервере ограничена
+    value = try { Found(model.find(query), null) } catch (e: CancellationException) { throw e } catch (e: Exception) { Found(null, e.message) }
+}
 
 @Composable
-private fun ContactRow(member: Member, note: String?, onOpen: () -> Unit, onCall: (() -> Unit)? = null) = Row(verticalAlignment = Alignment.CenterVertically) {
+fun FoundRow(model: AppModel, query: String, found: Found?, onOpen: (String) -> Unit) {
+    val person = found?.person
+    if (person != null) Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.weight(1f).clip(CardShape).clickable { onOpen(person.userId) }.padding(horizontal = 12.dp, vertical = 8.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+            Avatar(person.displayName, person.userId, 42.dp)
+            Column(Modifier.weight(1f)) { Name(person.displayName); Small("@${person.username}") }
+        }
+        if (!model.isMember(person.userId)) IconAction(Glyphs.PersonAdd, "Добавить в контакты: ${person.displayName}") { model.addContact(person.userId) }
+    } else Secondary(if (found == null) "Ищем @$query…" else found.error ?: "Имени @$query ни у кого нет. Проверьте, как оно пишется: поиск находит только точное совпадение.", Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
+}
+
+@Composable
+fun ContactRow(member: Member, note: String?, onOpen: () -> Unit, onCall: (() -> Unit)? = null) = Row(verticalAlignment = Alignment.CenterVertically) {
     Row(Modifier.weight(1f).clip(CardShape).clickable(onClick = onOpen).padding(horizontal = 12.dp, vertical = 8.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
         Avatar(member.displayName, member.userId, 42.dp)
         Column(Modifier.weight(1f)) {
