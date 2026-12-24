@@ -7,6 +7,7 @@ struct ChatsScreen: View {
     @Environment(AppModel.self) private var model
     @Environment(\.isWide) private var isWide
     @State private var search = ""
+    @State private var isFullShown = false
     @State private var isWriting = false
 
     private var chats: [ChatSummary] {
@@ -39,12 +40,18 @@ struct ChatsScreen: View {
             }
             .navigationTitle("Чаты").toolbarTitleDisplayMode(.inlineLarge)
             .toolbar {
+                if MediaStore.shared.isFull {
+                    ToolbarItem(placement: .topBarTrailing) { Button("Мало места") { isFullShown = true }.font(.footnote.weight(.semibold)).tint(Color.danger) }
+                }
                 if model.link == .offline {
                     ToolbarItem(placement: .topBarTrailing) { Label("Нет сети", systemImage: "wifi.slash").labelStyle(.titleAndIcon).font(.footnote).foregroundStyle(Color.dim) }
                 }
             }
             .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: "Поиск")
             .refreshable { await model.refresh() }
+            .alert("На iPhone мало места", isPresented: $isFullShown) { Button("Понятно") {} } message: {
+                Text("Новые фото и файлы не сохраняются, а с сервера они удаляются через неделю. Освободите место, и приложение докачает их само.")
+            }
             .navigationDestination(for: String.self) { ChatScreen(roomID: $0) }
             .sheet(isPresented: $isWriting) { NewChatSheet() }
         }
@@ -346,7 +353,9 @@ struct ChatScreen: View {
         .sheet(isPresented: $showsProfile) { profileSheet }
         .sheet(item: $reacting) { message in ReactionSheet { emoji in if let id = message.eventID { chat.act { try await $0.react(id, emoji: emoji) } } } }
         .confirmationDialog("Удалить сообщение у всех?", isPresented: Binding(get: { toDelete != nil }, set: { if !$0 { toDelete = nil } }), titleVisibility: .visible) {
-            Button("Удалить у всех", role: .destructive) { if let id = toDelete?.eventID { chat.act { try await $0.delete(id) } } }
+            Button("Удалить у всех", role: .destructive) {
+                if let message = toDelete, let id = message.eventID { chat.act { try await $0.delete(id); await model.deleteMedia(of: message) } }
+            }
         }
         .alert("Рядом", isPresented: Binding(get: { chat.error != nil }, set: { if !$0 { chat.error = nil } })) { Button("Понятно") {} } message: { Text(chat.error ?? "") }
     }

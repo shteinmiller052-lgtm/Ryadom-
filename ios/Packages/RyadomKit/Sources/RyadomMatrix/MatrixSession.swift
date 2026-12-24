@@ -16,7 +16,7 @@ public struct StoredSession: Codable, Sendable {
 }
 
 public enum MatrixError: LocalizedError, Sendable {
-    case notEncrypted, untrustedIdentity(String), noDevices, notReady, needsRecoveryKey, peerNotReady, emptyFile, fileTooBig
+    case notEncrypted, untrustedIdentity(String), noDevices, notReady, needsRecoveryKey, peerNotReady, emptyFile, fileTooBig, mediaGone
     /// Имена людей знает приложение, поэтому здесь только номер.
     case memberNotReady(String), memberChangedKey(String), emptyName, lastAdmin
     public var errorDescription: String? {
@@ -27,6 +27,7 @@ public enum MatrixError: LocalizedError, Sendable {
         case .notReady: "Подключение ещё не готово. Попробуйте через несколько секунд."
         case .emptyFile: "Файл пустой или его не удалось прочитать."
         case .fileTooBig: "Файл больше 200 МБ. Такие пока не отправляются."
+        case .mediaGone: "Файл уже удалён с сервера. Он остался на телефонах, которые успели его скачать."
         case .peerNotReady: "Собеседник ещё завершает вход, и прочитать сообщение он бы не смог. Попробуйте через минуту."
         case .memberNotReady: "Этот человек ещё завершает вход. Попробуйте добавить через минуту."
         case .memberChangedKey: "У этого человека изменился ключ безопасности. Откройте чат с ним и подтвердите, что это он."

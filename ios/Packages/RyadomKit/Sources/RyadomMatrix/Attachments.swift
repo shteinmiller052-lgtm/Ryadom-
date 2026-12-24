@@ -154,21 +154,45 @@ extension MatrixSession {
         }
     }
 
-    /// Миниатюра, а если отправитель её не приложил, то само фото, когда оно небольшое.
-    public func preview(of item: Attachment) async throws -> Data? {
-        if let thumbnail = item.thumbnail { return try await client.getMediaContent(mediaSource: .fromJson(json: thumbnail), progressWatcher: nil) }
+    /// Миниатюра, а если отправитель её не приложил, то само фото, когда оно небольшое. Сначала смотрим сохранённое на телефоне.
+    public func preview(of item: Attachment, in folder: URL) async throws -> Data? {
+        if item.thumbnail != nil {
+            try await saveThumbnail(of: item, to: folder)
+            return try Data(contentsOf: MediaKeeper.thumbnail(item, in: folder))
+        }
         guard item.kind == .photo, item.size ?? .max < 12 << 20 else { return nil }
-        return try await client.getMediaContent(mediaSource: .fromJson(json: item.source), progressWatcher: nil)
+        return try Data(contentsOf: await download(item, to: folder))
+    }
+
+    func saveThumbnail(of item: Attachment, to folder: URL) async throws {
+        guard let thumbnail = item.thumbnail else { return }
+        let file = MediaKeeper.thumbnail(item, in: folder)
+        if FileManager.default.fileExists(atPath: file.path) { return }
+        let data = try await Self.noticingGone { try await client.getMediaContent(mediaSource: .fromJson(json: thumbnail), progressWatcher: nil) }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try data.write(to: file, options: .atomic)
     }
 
     /// Скачивает и расшифровывает файл в папку приложения.
-    public func download(_ item: Attachment, to folder: URL, progress: @escaping @Sendable (Double) -> Void = { _ in }) async throws -> URL {
+    public func download(_ item: Attachment, to folder: URL, fromCache: Bool = false, progress: @escaping @Sendable (Double) -> Void = { _ in }) async throws -> URL {
         let own = folder.appendingPathComponent(item.id, isDirectory: true), result = own.appendingPathComponent(item.safeName)
         if FileManager.default.fileExists(atPath: result.path) { return result }
         try FileManager.default.createDirectory(at: own, withIntermediateDirectories: true)
-        let handle = try await client.getMediaFile(mediaSource: .fromJson(json: item.source), filename: nil, mimeType: item.mimeType, useCache: false,
-                                                   tempDir: own.path, progressWatcher: Watcher(progress))
-        guard try handle.persist(path: result.path) else { throw MatrixError.notReady }
+        do {
+            let handle = try await Self.noticingGone {
+                try await client.getMediaFile(mediaSource: .fromJson(json: item.source), filename: nil, mimeType: item.mimeType, useCache: fromCache,
+                                              tempDir: own.path, progressWatcher: Watcher(progress))
+            }
+            guard try handle.persist(path: result.path) else { throw MatrixError.notReady }
+        } catch {
+            // Тот же файл мог одновременно скачать кто-то ещё.
+            if FileManager.default.fileExists(atPath: result.path) { return result }
+            throw error
+        }
         return result
+    }
+
+    private static func noticingGone<T>(_ work: () async throws -> T) async throws -> T {
+        do { return try await work() } catch let ClientError.MatrixApi(kind: .notFound, _, _, _) { throw MatrixError.mediaGone }
     }
 }

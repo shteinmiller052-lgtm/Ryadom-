@@ -27,7 +27,7 @@ func stickers(_ from: Phone, _ to: Phone, chat: Dialog, root: URL) async throws 
     try await wait("стикер узнан") { isSticker(seen.get.last?.attachment, sticker) }
     try await wait("в списке чатов «Стикер»") { to.chats.get.contains { $0.peerID == sender && $0.preview == "Стикер" } }
     guard let received = seen.get.last?.attachment else { return }
-    let picture: Data? = try await to.matrix.preview(of: received)
+    let picture: Data? = try await to.matrix.preview(of: received, in: root.appendingPathComponent("seen"))
     let original: Data = try Data(contentsOf: copy)
     try check("картинка стикера дошла без пережатия", picture == original)
 }

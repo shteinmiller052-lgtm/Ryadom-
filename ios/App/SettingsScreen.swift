@@ -54,7 +54,7 @@ struct SettingsScreen: View {
             .navigationTitle("Настройки").toolbarTitleDisplayMode(.inlineLarge)
             .confirmationDialog("Выйти?", isPresented: $isLeaving, titleVisibility: .visible) {
                 Button("Выйти и удалить переписку с телефона", role: .destructive) { Task { await model.signOut() } }
-            } message: { Text("Чтобы вернуться, понадобятся новое приглашение и ключ восстановления.") }
+            } message: { Text("Чтобы вернуться, понадобятся новое приглашение и ключ восстановления. Фото и файлы, сохранённые только на этом телефоне, вернуть не получится.") }
         }
     }
 }
@@ -237,7 +237,8 @@ struct DevicesScreen: View {
                     Section {
                         if model.me?.isAdmin == true { Button("Добавить ещё один телефон") { isInviting = true } }
                     } footer: {
-                        if model.me?.isAdmin != true { Text("Чтобы войти ещё с одного телефона, попросите администратора прислать приглашение для него.") }
+                        Text((model.me?.isAdmin == true ? "" : "Чтобы войти ещё с одного телефона, попросите администратора прислать приглашение для него. ")
+                            + "Старые фото и файлы на новый телефон не попадут, они хранятся на прежнем.")
                     }
                 } else {
                     Section {

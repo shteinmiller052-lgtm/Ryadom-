@@ -202,6 +202,7 @@ func strangers(_ admin: Phone, _ mama: Phone, _ papa: Phone, open: GateClient, r
     try await chat.send(text)
     try await wait("сообщение незнакомца дошло") { friend.chats.get.contains { $0.peerID == papaID && $0.preview == text } }
     try await stickers(papa, friend, chat: chat, root: root)
+    try await keeping(papa, friend, chat: chat, root: root)
     let card = try await friend.gate.people([papaID, "@net:nowhere"])
     try check("имя незнакомца известно", card.count == 1 && card[0].userId == papaID && !card[0].displayName.isEmpty)
     try await friend.gate.addContact(papaID)
@@ -487,7 +488,7 @@ func run() async throws {
         try await wait("\(name): дошло") { mList.get.contains { $0.attachment?.name == name && $0.attachment?.kind == kind } }
         let got = mList.get.last { $0.attachment?.name == name }!, attachment = got.attachment!
         if kind != .file {
-            let small = try await mama.matrix.preview(of: attachment)
+            let small = try await mama.matrix.preview(of: attachment, in: inbox)
             try check("\(name): размеры и миниатюра", attachment.width == 1600 && attachment.height == 1200 && small?.count == 5000)
         }
         if kind == .photo { try check("подпись под фото", attachment.caption == "Подпись" && got.text == "Подпись") }

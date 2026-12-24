@@ -178,6 +178,15 @@ public struct GateClient: Sendable {
         return reply.ok && reply.push
     }
 
+    // MARK: Вложения
+
+    private struct MediaBody: Encodable { var to: String?; let ids: [String] }
+    /// Своё вложение ушло в личный чат. Сервер сотрёт его, когда сохранят все телефоны обоих.
+    public func mediaSent(_ ids: [String], to user: String) async throws { let _: Ignored = try await send("POST", "media/sent", body: MediaBody(to: user, ids: ids)) }
+    public func mediaSaved(_ ids: [String]) async throws { let _: Ignored = try await send("POST", "media/saved", body: MediaBody(ids: ids)) }
+    /// Только загруженное самим.
+    public func mediaDelete(_ ids: [String]) async throws { let _: Ignored = try await send("POST", "media/delete", body: MediaBody(ids: ids)) }
+
     // MARK: Звонки
 
     public func iceServers() async throws -> [ICEServer] {
