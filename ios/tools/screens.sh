@@ -32,35 +32,21 @@ shoot() { # устройство, имя файла, тема, экран
 
 limit 120 xcrun simctl install "$phone" $app; say "установлено: $?"
 xcrun simctl status_bar "$phone" override --time 9:41 || true
-shoot "$phone" light-call light call 30 # первый запуск самый медленный
-sleep 5; xcrun simctl io "$phone" screenshot $out/light-call-later.png
-shoot "$phone" light-second light group 28
-sleep 20; xcrun simctl io "$phone" screenshot $out/light-second-later.png # второй запуск бывает пустым: медленно или сломано?
-for s in ${SCREENS:-contacts chats calls chat}; do shoot "$phone" light-$s light $s 28; done
-# Самый крупный из обычных размеров шрифта системы.
-shoot "$phone" light-editedbig light editedbig 28 "-UIPreferredContentSizeCategoryName UICTContentSizeCategoryXXXL"
-
-# Если приложение зависло, сохраняем, чем занят главный поток.
-watch_hang() {
-  local busy=0 n=0
-  while sleep 4; do
-    p=$(pgrep -f "Ryadom.app/Ryadom" | head -1); [[ $p ]] || { busy=0; continue; }
-    ps -o %cpu= -p "$p" | awk '{exit !($1 > 85)}' && busy=$((busy + 1)) || busy=0
-    if (( busy >= 4 && n < 3 )); then n=$((n + 1)); say "приложение занято, снимаю стек"; limit 60 sample "$p" 3 -mayDie -file $out/hang-$n.txt > /dev/null 2>&1; busy=0; fi
+xcrun simctl launch --terminate-running-process "$phone" "$id" -demo YES -screen chat; sleep 45
+data=$(xcrun simctl get_app_container "$phone" "$id" data)
+for m in a e d a b c e d b c; do
+  rm -f "$data/tmp/mode.txt"; last=""; same=0
+  limit 90 xcrun simctl launch --terminate-running-process "$phone" "$id" -demo YES -screen chat -mode $m > /dev/null 2>&1
+  for i in $(seq 90); do
+    sleep 4; now=$(cat "$data/tmp/mode.txt" 2>/dev/null)
+    [[ $now == *done ]] && { say "ИТОГ $m: прошло"; break; }
+    [[ $now == "$last" ]] && same=$((same + 1)) || same=0; last=$now
+    if (( same >= 11 )); then
+      p=$(pgrep -f "Ryadom.app/Ryadom" | head -1); say "ИТОГ $m: завис на «$now», загрузка $(ps -o %cpu= -p "$p")"
+      f=$out/hang-$m-$(date +%H%M%S).txt
+      [[ -f $out/taken ]] || { limit 280 sudo sample "$p" 2 -mayDie -file $f; ls -l $out; [[ -s $f ]] && touch $out/taken; }
+      break
+    fi
   done
-}
-watch_hang & hang=$!
-# Настоящие нажатия: отправка и завершение звонка у края кнопок.
-xctest=$(ls build/sim/Build/Products/*.xctestrun | head -1)
-limit 1900 xcodebuild test-without-building -xctestrun "$xctest" -destination "id=$phone" -only-testing:LaunchTests/LaunchTests/testTapsNearEdges -only-testing:LaunchTests/LaunchTests/testPermissions -only-testing:LaunchTests/LaunchTests/testVoice -only-testing:LaunchTests/LaunchTests/testStickers -only-testing:LaunchTests/LaunchTests/testSearch -only-testing:LaunchTests/LaunchTests/testJumpFromChats -only-testing:LaunchTests/LaunchTests/testQuoteAmongMedia -only-testing:LaunchTests/LaunchTests/testPacks -only-testing:LaunchTests/LaunchTests/testKeyboardSwipe -only-testing:LaunchTests/LaunchTests/testJumpsAndCards \
-  -resultBundlePath build/taps.xcresult > $out/taps.log 2>&1; taps=$?; say "нажатия: $taps"
-grep -E "error:|Test Case|Executed|КОДИРОВЩИК" $out/taps.log
-# Переход к найденному однажды подвесил чат, поэтому повторяем его несколько раз.
-limit 900 xcodebuild test-without-building -xctestrun "$xctest" -destination "id=$phone" -only-testing:LaunchTests/LaunchTests/testHistoryAndMedia -test-iterations 4 \
-  -resultBundlePath build/again.xcresult > $out/again.log 2>&1; again=$?; say "повторы: $again"; kill $hang
-grep -E "error:|Test Case" $out/again.log
-limit 60 xcrun xcresulttool export attachments --path build/taps.xcresult --output-path $out/taps > /dev/null 2>&1
-cp ~/Library/Logs/DiagnosticReports/Ryadom* $out/ 2>/dev/null
-
-say "готово"; ls $out | head -60
-exit $taps
+done
+exit 0

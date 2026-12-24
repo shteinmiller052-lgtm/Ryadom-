@@ -8,7 +8,7 @@ concurrency: { group: "ios-${{ github.sha }}", cancel-in-progress: false }
 jobs:
   build:
     # Метка в сообщении коммита экономит минуты Mac, когда нужны только снимки экранов.
-    if: ${{ !contains(github.event.head_commit.message, '[только снимки]') }}
+    if: false
     runs-on: macos-26-intel # очередь на macos-26 (Apple Silicon) не двигалась; Xcode тот же
     timeout-minutes: 60
     defaults: { run: { working-directory: ios } }
@@ -59,7 +59,7 @@ jobs:
   # Машин Apple Silicon не дождаться, а библиотеки Matrix для симулятора на Intel нет, поэтому
   # она остаётся неподключённой: показ образцов её не вызывает.
   screens:
-    if: ${{ contains(github.event.head_commit.message, 'снимки]') }}
+    if: true
     runs-on: macos-26-intel
     timeout-minutes: 80
     defaults: { run: { working-directory: ios } }

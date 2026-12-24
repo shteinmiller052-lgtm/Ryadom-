@@ -7,6 +7,7 @@ import SwiftUI
 enum Demo {
     static let isOn = UserDefaults.standard.bool(forKey: "demo")
 
+    static let mode = UserDefaults.standard.string(forKey: "mode") ?? ""
     static let screen = UserDefaults.standard.string(forKey: "screen") ?? ""
 
     /// Экраны, до которых иначе пришлось бы дойти пальцем.

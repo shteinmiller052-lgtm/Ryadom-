@@ -470,6 +470,7 @@ struct ChatScreen: View {
     @State private var showsContacts = false
     @State private var flashed: String?
     @State private var isAtEnd = true
+    @State private var isJumping = false
     @State private var jump: Task<Void, Never>?
     @FocusState private var isTyping: Bool
     /// Группа, из которой нас удалили, исчезает из списка, и чат закрывается.
@@ -493,7 +494,7 @@ struct ChatScreen: View {
     private func thread(_ proxy: ScrollViewProxy) -> some View {
         let lines = lines
         return ScrollView {
-            LazyVStack(spacing: 0) {
+            Stack(eager: Demo.mode == "e") {
                 Color.clear.frame(height: 1).onAppear { chat.loadOlder() }
                 ForEach(Array(lines.enumerated()), id: \.element.id) { index, line in
                     row(index, lines) { seek($0, proxy) }
@@ -511,7 +512,8 @@ struct ChatScreen: View {
                 place.size.height - (place.bounds(of: .scrollView(axis: .vertical))?.maxY ?? place.size.height) < 160
             } action: { isAtEnd = $0 }
         }
-        .defaultScrollAnchor(.bottom)
+        .modifier(Anchor(isOff: isJumping && (Demo.mode == "c" || Demo.mode == "d")))
+        .task { await stress(proxy) }
         .scrollDismissesKeyboard(.immediately)
         .background(ChatWall())
         .overlay(alignment: .bottomTrailing) { if !isAtEnd { downButton(proxy) } }
@@ -570,6 +572,21 @@ struct ChatScreen: View {
 
     private static let end = "end"
 
+    private func stress(_ proxy: ScrollViewProxy) async {
+        guard !Demo.mode.isEmpty else { return }
+        try? await Task.sleep(for: .seconds(4))
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("mode.txt")
+        for turn in 1 ... 60 {
+            try? "\(Demo.mode) \(turn)".write(to: file, atomically: true, encoding: .utf8)
+            seek(["$5", "$4", "$5", "$1", "$v", "$5", "$3", "$p"][turn % 8], proxy)
+            try? await Task.sleep(for: .milliseconds([1900, 300, 1500, 700][turn % 4]))
+            jump?.cancel()
+            withAnimation(Demo.mode == "b" || Demo.mode == "d" ? nil : .snappy(duration: 0.3)) { proxy.scrollTo(Self.end, anchor: .bottom) }
+            try? await Task.sleep(for: .milliseconds([600, 1100, 300][turn % 3]))
+        }
+        try? "\(Demo.mode) done".write(to: file, atomically: true, encoding: .utf8)
+    }
+
     private func open(_ link: PersonLink) {
         Task {
             switch await model.person(at: link) {
@@ -584,7 +601,10 @@ struct ChatScreen: View {
         jump?.cancel()
         jump = Task {
             guard let id = await chat.seek(eventID) else { return }
-            withAnimation(still ? nil : .snappy(duration: 0.3)) { proxy.scrollTo(id, anchor: .center) }
+            isJumping = true
+            defer { isJumping = false }
+            if Demo.mode == "c" || Demo.mode == "d" { try? await Task.sleep(for: .milliseconds(20)) }
+            withAnimation(still || Demo.mode == "b" || Demo.mode == "d" ? nil : .snappy(duration: 0.3)) { proxy.scrollTo(id, anchor: .center) }
             try? await Task.sleep(for: .milliseconds(400))
             proxy.scrollTo(id, anchor: .center) // высота далёких строк сначала приблизительная
             withAnimation(still ? nil : .easeIn(duration: 0.15)) { flashed = id }
@@ -945,6 +965,19 @@ private struct DayMark: View {
 }
 
 /// Служебная строка группы.
+private struct Stack<C: View>: View {
+    let eager: Bool
+    @ViewBuilder let content: C
+    var body: some View { if eager { VStack(spacing: 0) { content } } else { LazyVStack(spacing: 0) { content } } }
+}
+private struct Anchor: ViewModifier {
+    let isOff: Bool
+    func body(content: Content) -> some View {
+        if #available(iOS 18, *) {
+            content.defaultScrollAnchor(.bottom, for: .initialOffset).defaultScrollAnchor(.bottom, for: .alignment).defaultScrollAnchor(isOff ? nil : .bottom, for: .sizeChanges)
+        } else { content.defaultScrollAnchor(.bottom) }
+    }
+}
 /// Строка переписки: сообщение или звонок.
 private enum ChatLine: Identifiable {
     case message(ChatMessage), call(CallHistoryItem)
