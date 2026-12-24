@@ -211,10 +211,18 @@ func strangers(_ admin: Phone, _ mama: Phone, _ papa: Phone, open: GateClient, r
     try await friend.gate.addContact(papaID)
     let added = try await friend.gate.members(), back = try await papa.gate.members()
     let both = added.first { $0.userId == papaID }?.birthday != nil && back.contains { $0.userId == id }
+    _ = try await papa.gate.presence(isActive: true, ask: [])
+    let here = try await friend.gate.presence(isActive: true, ask: [papaID])
+    try check("взаимный контакт в сети", here.count == 1 && here[0].online)
+    _ = try await papa.gate.presence(isActive: false, ask: [])
+    let gone = try await friend.gate.presence(isActive: true, ask: [papaID, "@net:nowhere"])
+    try check("ушёл из сети", gone.count == 1 && !gone[0].online && gone[0].text() == "был(а) в сети только что")
     try check("после взаимного добавления виден день рождения", both)
     try await friend.gate.removeContact(papaID)
     let removed = try await friend.gate.members()
     try check("контакт убран", !removed.contains { $0.userId == papaID })
+    let hidden = try await friend.gate.presence(isActive: true, ask: [papaID])
+    try check("не взаимному статус не виден", hidden.isEmpty)
 
     // Блокировка одного не должна задевать переписку с другими.
     let hello = "Марина, привет", mamaID: String = mama.matrix.userID

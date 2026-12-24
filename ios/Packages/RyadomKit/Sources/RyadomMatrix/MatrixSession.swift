@@ -647,6 +647,16 @@ public final class MatrixSession: @unchecked Sendable {
         return Dialog(parts)
     }
 
+    /// Лента, в которой одни вложения.
+    public func media(_ rooms: [String]) async throws -> Dialog {
+        var parts: [ChatTimeline] = []
+        for id in rooms {
+            guard let room = try client.getRoom(roomId: id) else { throw MatrixError.notReady }
+            parts.append(try await ChatTimeline(room: room, session: self, onlyMedia: true))
+        }
+        return Dialog(parts)
+    }
+
     /// Открытый чат: только для него сервер присылает закреплённые сообщения, а после обрыва связи больше пропущенных.
     func watch(_ rooms: [String]) async { try? await sync?.roomListService().setRoomSubscriptions(roomIds: rooms) }
 

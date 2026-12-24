@@ -530,6 +530,13 @@ struct ChatScreen: View {
         .sheet(item: $person) { PersonSheet(member: $0) }
         .sheet(isPresented: $showsContacts) { ContactPicker { send($0) } }
         .onDisappear { jump?.cancel() }
+        .onChange(of: chat.isReady ? model.jump : nil, initial: true) { _, target in
+            guard let target, target.rooms.contains(roomID) else { return }
+            model.jump = nil
+            showsProfile = false
+            person = nil
+            seek(target.eventID, proxy)
+        }
         .sheet(item: $reacting) { message in ReactionSheet { emoji in if let id = message.eventID { chat.act { try await $0.react(id, emoji: emoji) } } } }
         .confirmationDialog("Удалить сообщение у всех?", isPresented: Binding(get: { toDelete != nil }, set: { if !$0 { toDelete = nil } }), titleVisibility: .visible) {
             Button("Удалить у всех", role: .destructive) {

@@ -28,6 +28,7 @@ enum Demo {
             case "stickers", "panel": ChatScreen(roomID: "!stickers")
             case "panelemoji", "panelovoshi": ChatScreen(roomID: "!stickers")
             case "edited", "editedbig": ChatScreen(roomID: "!edited")
+            case "media": MediaScreen(rooms: ["!anna"])
             case "contact": ChatScreen(roomID: "!contact")
             case "reactions": ReactionSheet { _ in }
             case "stranger": ChatScreen(roomID: "!stranger")
@@ -41,7 +42,7 @@ enum Demo {
             }
         }
     }
-    static let hasDetail = ["profile", "profile2", "safety", "me", "username", "everyone", "stranger", "about", "remove", "newcomers", "intruder", "emoji0", "emoji1", "stickers", "panel", "panelemoji", "panelovoshi", "edited", "editedbig", "contact", "reactions", "crop", "attach", "appearance", "invite", "groupinfo", "newgroup", "notifications"].contains(screen)
+    static let hasDetail = ["profile", "profile2", "safety", "me", "username", "everyone", "stranger", "about", "remove", "newcomers", "intruder", "emoji0", "emoji1", "stickers", "panel", "panelemoji", "panelovoshi", "edited", "editedbig", "media", "contact", "reactions", "crop", "attach", "appearance", "invite", "groupinfo", "newgroup", "notifications"].contains(screen)
 
     @MainActor private static let draft: AttachDraft = {
         let draft = AttachDraft()

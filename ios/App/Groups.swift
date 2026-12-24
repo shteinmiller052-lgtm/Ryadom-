@@ -200,6 +200,7 @@ struct GroupScreen: View {
                         Button { isPicking = true } label: { InfoRow(icon: "camera", title: hasPhoto ? "Заменить фото" : "Выбрать фото") }
                         if hasPhoto { Button { setPhoto(nil) } label: { InfoRow(icon: "trash", title: "Убрать фото", tint: .danger) } }
                     }
+                    MediaRow(rooms: [roomID])
                     SectionTitle("Участники").padding(.top, 16).padding(.bottom, 4)
                     ForEach(people) { row($0) }
                     Button { isLeaving = true } label: { InfoRow(icon: "rectangle.portrait.and.arrow.right", title: "Выйти из группы", tint: .danger) }.padding(.top, 12)

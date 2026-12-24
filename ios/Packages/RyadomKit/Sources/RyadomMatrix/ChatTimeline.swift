@@ -83,12 +83,14 @@ public final class ChatTimeline: @unchecked Sendable {
     private var handle: TaskHandle?
     private var observer: (@Sendable ([ChatMessage]) -> Void)?
 
-    init(room: Room, session: MatrixSession) async throws {
+    init(room: Room, session: MatrixSession, onlyMedia: Bool = false) async throws {
         self.room = room
         self.session = session
         roomID = room.id()
         isGroup = try await room.roomInfo().isGroup
-        timeline = try await room.timeline()
+        timeline = onlyMedia ? try await room.timelineWithConfiguration(configuration: .init(
+            focus: .live(hideThreadedEvents: false), filter: .onlyMessage(types: [.image, .video, .audio, .file]), internalIdPrefix: "media",
+            dateDividerMode: .daily, trackReadReceipts: .disabled, reportUtds: false)) : try await room.timeline()
     }
 
     deinit { handle?.cancel(); pinnedHandle?.cancel() }
