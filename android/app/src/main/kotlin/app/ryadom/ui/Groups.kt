@@ -45,7 +45,7 @@ fun AppModel.describe(message: ChatMessage): String {
     return when (val event = message.event) {
         null -> ""
         GroupEvent.Created -> "$who: группа создана"
-        is GroupEvent.Added -> "${names(event.users)} теперь в группе"
+        is GroupEvent.Added -> "${event.users.joinToString(", ") { if (it == me?.userId) "Вы" else name(it) }} теперь в группе"
         is GroupEvent.Left -> "${name(event.user)} больше не в группе"
         is GroupEvent.Renamed -> "$who: новое имя «${event.name}»"
         GroupEvent.Photo -> "$who: новое фото"
