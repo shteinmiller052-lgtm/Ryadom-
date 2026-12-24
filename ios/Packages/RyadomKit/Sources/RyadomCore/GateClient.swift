@@ -73,6 +73,8 @@ public struct Me: Codable, Sendable {
     public let canRename: Bool?
     /// Приглашать могут все, у каждого свои контакты и короткое имя. У прежних версий сервера этих полей нет.
     public let canInvite: Bool?
+    /// Сервер хранит общий каталог стикеров.
+    public let canStickers: Bool?
     public let username: String?
     public var isAdmin: Bool { role == "admin" }
 }
@@ -275,26 +277,31 @@ public struct GateClient: Sendable {
     private struct Ignored: Decodable { init(from decoder: Decoder) throws {} }
     private struct Empty: Encodable {}
 
-    private func escape(_ s: String) -> String {
+    func escape(_ s: String) -> String {
         s.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(.init(charactersIn: "-._~"))) ?? s
     }
 
-    private func run(_ method: String, _ path: String) async throws {
+    func run(_ method: String, _ path: String) async throws {
         let _: Ignored = try await send(method, path)
     }
 
-    private func send<R: Decodable>(_ method: String, _ path: String) async throws -> R {
+    func send<R: Decodable>(_ method: String, _ path: String) async throws -> R {
         try await send(method, path, body: Optional<Empty>.none)
     }
 
-    private func send<B: Encodable, R: Decodable>(_ method: String, _ path: String, body: B?) async throws -> R {
+    func send<B: Encodable, R: Decodable>(_ method: String, _ path: String, body: B?) async throws -> R {
+        let data = try await load(method, path, type: "application/json", data: try body.map { try JSONEncoder().encode($0) })
+        return try JSONDecoder().decode(R.self, from: data)
+    }
+
+    func load(_ method: String, _ path: String, type: String = "", data body: Data? = nil) async throws -> Data {
         guard let url = URL(string: base.absoluteString + "/gate/v1/" + path) else { throw URLError(.badURL) }
         var request = URLRequest(url: url)
         request.httpMethod = method
         if let token { request.setValue("Bearer " + (try token()), forHTTPHeaderField: "Authorization") }
         if let body {
-            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            request.httpBody = try JSONEncoder().encode(body)
+            request.setValue(type, forHTTPHeaderField: "Content-Type")
+            request.httpBody = body
         }
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
@@ -302,6 +309,6 @@ public struct GateClient: Sendable {
             throw (try? JSONDecoder().decode(GateError.self, from: data))
                 ?? GateError(code: "http_\(http.statusCode)", message: "Сервер ответил ошибкой \(http.statusCode)")
         }
-        return try JSONDecoder().decode(R.self, from: data)
+        return data
     }
 }

@@ -231,6 +231,35 @@ final class LaunchTests: XCTestCase {
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS 'Пропущенный видеозвонок'")).firstMatch.exists, "Звонка нет в переписке")
     }
 
+    /// Свои наборы: кодировщик, каталог из панели и набор целиком.
+    func testPacks() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-demo", "YES", "-screen", "maker"]
+        app.launch()
+        let report = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'верно' OR label CONTAINS 'НЕВЕРНО'")).firstMatch
+        XCTAssertTrue(report.waitForExistence(timeout: 90))
+        print("КОДИРОВЩИК: " + report.label)
+        XCTAssertFalse(report.label.contains("НЕВЕРНО"), report.label)
+
+        app.launchArguments = ["-demo", "YES", "-screen", "panel"]
+        app.launch()
+        let plus = app.buttons["Каталог стикеров"]
+        XCTAssertTrue(plus.waitForExistence(timeout: 60))
+        app.buttons["Стикеры: Наша дача"].tap()
+        shoot(app, "свой набор в панели")
+        plus.tap()
+        let row = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Наша дача' AND label CONTAINS 'Картинок'")).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 30))
+        shoot(app, "каталог")
+        row.tap()
+        XCTAssertTrue(app.buttons["Убрать у себя"].waitForExistence(timeout: 30))
+        shoot(app, "набор")
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        app.buttons.matching(NSPredicate(format: "label CONTAINS 'Кот и я'")).firstMatch.tap()
+        XCTAssertTrue(app.buttons["Опубликовать"].waitForExistence(timeout: 30))
+        shoot(app, "правка набора")
+    }
+
     /// Запись голосового: сдвиг влево отменяет, вверх закрепляет, отпускание отправляет.
     func testVoice() {
         let app = XCUIApplication()

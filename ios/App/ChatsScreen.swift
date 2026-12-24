@@ -775,10 +775,13 @@ struct ChatScreen: View {
     }
 
     private func send(_ sticker: StickerID) {
-        do { chat.send([try StickerBox.shared.outgoing(sticker)], caption: "", replyTo: replyTo?.eventID) } catch { chat.error = error.userText; return }
-        StickerBox.shared.used(sticker)
+        let reply = replyTo?.eventID
         replyTo = nil
         sent += 1
+        Task {
+            do { chat.send([try await StickerBox.shared.outgoing(sticker)], caption: "", replyTo: reply) } catch { chat.error = error.userText; return }
+            StickerBox.shared.used(sticker)
+        }
     }
 
     private var panelButton: some View {

@@ -33,6 +33,10 @@ enum Demo {
             case "contact": ChatScreen(roomID: "!contact")
             case "reactions": ReactionSheet { _ in }
             case "stranger": ChatScreen(roomID: "!stranger")
+            case "maker": Text(makerReport).padding()
+            case "catalog": CatalogSheet()
+            case "pack": NavigationStack { PackScreen(id: "u-00000000000000aa") }
+            case "packeditor": NavigationStack { PackEditor(id: "u-00000000000000bb") {} }
             case "crop": CropScreen(image: photo) { _ in }
             case "attach": AttachSheet(draft: draft) { _, _ in }
             case "appearance": AppearanceScreen()
@@ -43,7 +47,7 @@ enum Demo {
             }
         }
     }
-    static let hasDetail = ["profile", "admin", "profile2", "safety", "me", "username", "everyone", "stranger", "about", "remove", "newcomers", "intruder", "emoji0", "emoji1", "stickers", "panel", "panelemoji", "panelovoshi", "edited", "editedbig", "media", "contact", "reactions", "crop", "attach", "appearance", "invite", "groupinfo", "newgroup", "notifications"].contains(screen)
+    static let hasDetail = ["profile", "maker", "catalog", "pack", "packeditor", "admin", "profile2", "safety", "me", "username", "everyone", "stranger", "about", "remove", "newcomers", "intruder", "emoji0", "emoji1", "stickers", "panel", "panelemoji", "panelovoshi", "edited", "editedbig", "media", "contact", "reactions", "crop", "attach", "appearance", "invite", "groupinfo", "newgroup", "notifications"].contains(screen)
 
     @MainActor private static let draft: AttachDraft = {
         let draft = AttachDraft()
@@ -58,7 +62,7 @@ enum Demo {
         return String(format: "%02d-%02d", date.month ?? 1, date.day ?? 1)
     }
 
-    static let me: Me = decode(#"{"userId":"@misha","displayName":"Миша","role":"admin","deviceId":"D","familyName":"рядом","canRename":true,"canInvite":true,"username":"misha"}"#)
+    static let me: Me = decode(#"{"userId":"@misha","displayName":"Миша","role":"admin","deviceId":"D","familyName":"рядом","canRename":true,"canInvite":true,"canStickers":true,"username":"misha"}"#)
     static let members: [Member] = decode("""
     [{"userId":"@misha","displayName":"Миша","role":"admin","birthday":"1990-05-02"},
      {"userId":"@anna","displayName":"Анна Соколова","role":"member","username":"anna_sokolova","birthday":"1988-03-14"},
@@ -157,6 +161,34 @@ enum Demo {
         .init(sample: "6", from: "@misha", isOwn: true, "Конечно! Уже считаем дни", date: ago(5), quote: .init(sampleFrom: "@anna", "Встретите нас?", of: "$5"), reactions: [.init(sample: "❤️")]),
         .init(sample: "7", from: "@misha", isOwn: true, "Папа греет машину", date: ago(4), status: .sent),
     ]
+
+    /// Набор из каталога и свой черновик. Картинки берутся из встроенного набора.
+    static let packs: MyPacks = {
+        func items(_ from: Int, _ count: Int) -> [SharedPack.Item] { (from ..< from + count).map { .init(id: String(format: "%016x", $0), emoji: "😀") } }
+        return MyPacks(added: [.init(id: "u-00000000000000aa", title: "Наша дача", stickers: items(0, 8), published: true, isMine: false, isAdded: true)],
+                       own: [.init(id: "u-00000000000000bb", title: "Кот и я", stickers: items(8, 5), published: false, isMine: true, isAdded: false)])
+    }()
+    static func sticker(for id: StickerID) -> StickerID {
+        let all = StickerCatalog.shared?.packs.flatMap { pack in pack.stickers.map { StickerID(pack: pack.id, id: $0.id) } } ?? []
+        return all.isEmpty ? id : all[(Int(id.id, radix: 16) ?? 0) % all.count]
+    }
+    /// Проверяет сам кодировщик: снимок с прозрачным краем и пёстрый шум.
+    static var makerReport: String {
+        let noise = UIGraphicsImageRenderer(size: .init(width: 700, height: 700)).image { context in
+            for x in stride(from: 0, to: 700, by: 4) { for y in stride(from: 0, to: 700, by: 4) {
+                UIColor(hue: .random(in: 0 ... 1), saturation: 1, brightness: .random(in: 0 ... 1), alpha: .random(in: 0 ... 1)).setFill()
+                context.fill(CGRect(x: x, y: y, width: 4, height: 4))
+            } }
+        }
+        return [photo, noise].map { image in
+            do {
+                let made = try StickerMaker.make(image.pngData() ?? Data())
+                let back = UIImage(data: made)?.cgImage
+                let hasMeta = made.range(of: Data("EXIF".utf8)) != nil || made.range(of: Data("XMP ".utf8)) != nil
+                return back?.width == 512 && back?.height == 512 && made.count <= StickerMaker.limit && !hasMeta ? "верно \(made.count / 1024) КБ" : "НЕВЕРНО \(made.count)"
+            } catch { return image === noise ? "отказ: \(error.localizedDescription)" : "НЕВЕРНО" }
+        }.joined(separator: "; ")
+    }
 
     static let calls: [CallHistoryItem] = [
         .init(id: "1", peer: "@anna", direction: .outgoing, startedAt: ago(50), duration: 754, reason: .local),

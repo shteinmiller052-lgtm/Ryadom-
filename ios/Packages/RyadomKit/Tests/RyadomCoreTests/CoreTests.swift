@@ -281,4 +281,18 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(call(1, .incoming).title, "Отклонённый звонок")
         XCTAssertEqual(call(1, .outgoing, .missed, video: true).title, "Видеозвонок без ответа")
     }
+
+    func testSharedStickers() throws {
+        let data = Data("abc".utf8), good = StickerID(pack: "u-0123456789abcdef", id: "ba7816bf8f01cfea")
+        XCTAssertTrue(good.isShared)
+        XCTAssertTrue(good.isImage(data))
+        XCTAssertFalse(good.isImage(data + [0]))
+        XCTAssertEqual(StickerID(fileName: good.fileName), good)
+        for (pack, id) in [("kot", "ba7816bf8f01cfea"), ("u-0123456789abcde", good.id), ("u-0123456789abcdeg", good.id), (good.pack, "mur"), ("u-..", good.id)] {
+            XCTAssertFalse(StickerID(pack: pack, id: id).isShared, pack + " " + id)
+        }
+        let pack = try JSONDecoder().decode(SharedPack.self, from: Data(#"{"id":"u-0123456789abcdef","title":"Дача","cover":"","count":0,"revision":1,"published":false,"isMine":true,"isAdded":false,"canDelete":true}"#.utf8))
+        XCTAssertEqual(pack.items, [])
+        XCTAssertNil(pack.author)
+    }
 }
