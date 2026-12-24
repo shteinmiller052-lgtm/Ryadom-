@@ -9,6 +9,7 @@ import android.os.Build
 import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.IntentCompat
@@ -144,9 +145,21 @@ class AppModel(val app: RyadomApplication, val crashes: Crashes) {
     val contacts get() = members.filter { it.userId != me?.userId }
     val unread get() = chats.sumOf { it.unread }
     val isSignedIn get() = stage == Stage.Main || stage == Stage.NeedsRecovery
-    /** Чат с новым человеком приходит раньше, чем обновятся контакты: тогда имя берётся из чата. */
+    /** Имена тех, кого нет в контактах: их люди выбрали сами, и они лежат в профиле. */
+    private val profiles = mutableStateMapOf<String, String>()
+    private val naming = mutableSetOf<String>()
+
+    /** Человека может не быть в контактах: тогда имя берётся из чата с ним или из его профиля. */
     fun name(user: String) = members.firstOrNull { it.userId == user }?.displayName
-        ?: chats.firstOrNull { it.peerId == user }?.title?.takeUnless { it.isBlank() || user.startsWith("@" + it.removePrefix("@")) } ?: "Участник"
+        ?: chats.firstOrNull { it.peerId == user }?.title?.takeUnless { it.isBlank() || user.startsWith("@" + it.removePrefix("@")) }
+        ?: profiles[user] ?: "Участник".also { scope.launch { lookUp(user) } }
+
+    /** Узнаёт имя того, кого нет в контактах. Неудачную попытку можно повторить через полминуты. */
+    suspend fun lookUp(user: String) {
+        if (isMember(user) || user in profiles || !naming.add(user)) return
+        try { services?.matrix?.profileName(user)?.let { profiles[user] = it } } catch (e: CancellationException) { throw e } catch (e: Exception) { Log.w(TAG, "имя", e) }
+        scope.launch { delay(30_000); naming -= user }
+    }
     fun isMember(user: String) = members.any { it.userId == user }
     fun title(chat: ChatSummary) = chat.peerId?.let(::name) ?: chat.title
 
@@ -567,6 +580,8 @@ class AppModel(val app: RyadomApplication, val crashes: Crashes) {
         recorder.clear()
         withContext(Dispatchers.IO) { files.clear() }
         asked.clear()
+        profiles.clear()
+        naming.clear()
         isLocked = false
         lockEnabled = false
     }

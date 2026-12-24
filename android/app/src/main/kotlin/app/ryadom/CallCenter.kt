@@ -40,6 +40,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.builtins.ListSerializer
 
 /** Соединяет сервер, сигналы Matrix, WebRTC и систему Android вокруг логики CallMachine. Работает на главном потоке. */
@@ -172,7 +173,8 @@ class CallCenter(private val model: AppModel) {
             try {
                 val (matrix, gate) = model.connect().let { it.matrix to it.gate }
                 if (!model.isMember(sender.userId)) model.refresh()
-                if (!model.isMember(sender.userId)) return@launch
+                // Звонить может и тот, кого нет в контактах: его телефон подписан, а вызов ниже подтвердит сервер.
+                if (!model.isMember(sender.userId)) withTimeoutOrNull(2000) { model.lookUp(sender.userId) }
                 // Сервер подтверждает, что вызов ещё идёт и адресован нам.
                 val record = try { gate.waitCall(signal.callId, CallRecord.State.ended) } catch (e: GateError) { if (e.code != "not_found") throw e; null }
                 if (record != null && (record.from != sender.userId || record.to != matrix.userId)) return@launch

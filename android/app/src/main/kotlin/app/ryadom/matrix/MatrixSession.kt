@@ -275,6 +275,7 @@ class MatrixSession private constructor(internal val client: Client, folder: Fil
 
     /** Фото человека или группы: номер комнаты всегда начинается с «!». */
     suspend fun photoAddress(id: String): String? = (if (id.startsWith("!")) client.getRoom(id)?.avatarUrl() else client.getProfile(id).avatarUrl)?.ifEmpty { null }
+    suspend fun profileName(user: String): String? = client.getProfile(user).displayName?.trim()?.ifEmpty { null }
     suspend fun download(address: String): ByteArray = client.getMediaContent(MediaSource.fromUrl(address), null)
     /** Маленькая картинка для ленты: миниатюра, а если её нет, сам снимок. */
     suspend fun cover(media: Media): ByteArray? = (media.cover ?: media.source.takeIf { media.kind == Media.Kind.Image })?.let { client.getMediaContent(it, null) }
