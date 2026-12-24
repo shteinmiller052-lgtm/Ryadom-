@@ -255,12 +255,14 @@ struct StickerPanel: View {
             }
             .padding(.horizontal, 10).padding(.top, 4)
             ScrollView {
-                switch tab {
-                case .recent:
-                    StickerGrid(stickers: box.recentStickers, send: send)
-                    EmojiGrid(emoji: box.recentEmoji, pick: type)
-                case .emoji: EmojiGroups(pick: type)
-                case let .pack(id): StickerGrid(stickers: box.catalog?.packs.first { $0.id == id }?.stickers.map { .init(pack: id, id: $0.id) } ?? [], send: send)
+                VStack(spacing: 0) { // без него части одной вкладки ложатся друг на друга
+                    switch tab {
+                    case .recent:
+                        StickerGrid(stickers: box.recentStickers, send: send)
+                        EmojiGrid(emoji: box.recentEmoji, pick: type)
+                    case .emoji: EmojiGroups(pick: type)
+                    case let .pack(id): StickerGrid(stickers: box.catalog?.packs.first { $0.id == id }?.stickers.map { .init(pack: id, id: $0.id) } ?? [], send: send)
+                    }
                 }
             }
             .id(tab)
