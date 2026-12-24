@@ -229,7 +229,7 @@ struct EveryoneScreen: View {
             if let error { ContentUnavailableView("Список не загрузился", systemImage: "wifi.exclamationmark", description: Text(error)) }
             else if people.isEmpty { ProgressView() } else if shown.isEmpty { ContentUnavailableView.search(text: search) }
         }
-        .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: "Имя или короткое имя")
+        .searchField($search)
         .navigationTitle("Все участники").navigationBarTitleDisplayMode(.inline)
         .task { await load() }.refreshable { await load() }
     }

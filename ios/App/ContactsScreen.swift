@@ -65,7 +65,7 @@ struct ContactsScreen: View {
                     ToolbarItem(placement: .topBarTrailing) { Button { isInviting = true } label: { Label("Пригласить человека", systemImage: "plus") } }
                 }
             }
-            .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: model.me?.canInvite == true ? "Имя или @короткое_имя" : "Найти контакт")
+            .searchField($search)
             .textInputAutocapitalization(.never).autocorrectionDisabled()
             .task(id: handle) { await finder.look(for: handle, model) }
             .refreshable { await model.refresh() }

@@ -160,6 +160,7 @@ enum Demo {
 
     static let calls: [CallHistoryItem] = [
         .init(id: "1", peer: "@anna", direction: .outgoing, startedAt: ago(50), duration: 754, reason: .local),
+        .init(id: "4", peer: "@anna", direction: .incoming, startedAt: ago(26), duration: nil, reason: .missed, isVideo: true),
         .init(id: "2", peer: "@viktor", direction: .incoming, startedAt: ago(60 * 7), duration: nil, reason: .missed),
         .init(id: "3", peer: "@nina", direction: .incoming, startedAt: ago(60 * 27), duration: 92, reason: .remote),
     ]

@@ -122,9 +122,66 @@ extension View {
 
     func clearList() -> some View { scrollContentBackground(.hidden).background(Backdrop()) }
 
+    /// Невысокая строка поиска под заголовком. Системная заметно выше и своей высоты менять не даёт.
+    func searchField(_ text: Binding<String>) -> some View { modifier(SearchBar(text: text)) }
+
     /// Строка списка без разделителей на фоне экрана.
     func plainRow() -> some View {
         listRowBackground(Color.clear).listRowSeparator(.hidden).listRowInsets(EdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 8))
+    }
+}
+
+private struct SearchBar: ViewModifier {
+    @Binding var text: String
+    @FocusState private var isFocused: Bool
+
+    func body(content: Content) -> some View {
+        if #available(iOS 26, *) {
+            content.scrollDismissesKeyboard(.immediately).safeAreaBar(edge: .top, spacing: 0) { field }
+        } else {
+            content.scrollDismissesKeyboard(.immediately).safeAreaInset(edge: .top, spacing: 0) { field.background(Color.canvas) }
+        }
+    }
+
+    private var field: some View {
+        HStack(spacing: 7) {
+            Image(systemName: "magnifyingglass").font(.system(size: 15, weight: .medium)).foregroundStyle(Color.dim).accessibilityHidden(true)
+            TextField("Найти", text: $text).font(.callout).foregroundStyle(Color.ink)
+                .focused($isFocused).submitLabel(.search).autocorrectionDisabled()
+                .accessibilityAddTraits(.isSearchField)
+            if !text.isEmpty {
+                Button { text = "" } label: { Image(systemName: "xmark.circle.fill").font(.system(size: 16)).foregroundStyle(Color.dim).frame(width: 36, height: 36).contentShape(Rectangle()) }
+                    .buttonStyle(.plain).accessibilityLabel("Очистить")
+            }
+        }
+        .padding(.leading, 12).padding(.trailing, text.isEmpty ? 12 : 0)
+        .frame(maxWidth: .infinity, minHeight: 36)
+        .background(Color.field, in: Capsule())
+        .padding(.vertical, 4)
+        .contentShape(Rectangle())
+        .onTapGesture { isFocused = true }
+        .padding(.horizontal, 16).padding(.bottom, 4)
+    }
+}
+
+/// Небольшие капсулы вместо широкого переключателя.
+struct Chips<Value: Hashable>: View {
+    let items: [(value: Value, title: String)]
+    @Binding var chosen: Value
+
+    var body: some View {
+        HStack(spacing: 8) {
+            ForEach(items, id: \.value) { item in
+                let isOn = item.value == chosen
+                Button { chosen = item.value } label: {
+                    Text(item.title).font(.footnote.weight(.semibold)).foregroundStyle(isOn ? .white : Color.ink)
+                        .padding(.horizontal, 14).frame(minHeight: 30)
+                        .background(isOn ? Color.deep : .field, in: Capsule())
+                        .padding(.vertical, 7).contentShape(Rectangle())
+                }
+                .buttonStyle(PressButton()).accessibilityAddTraits(isOn ? .isSelected : [])
+            }
+        }
     }
 }
 

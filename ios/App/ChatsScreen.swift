@@ -94,7 +94,7 @@ struct ChatsScreen: View {
                     ToolbarItem(placement: .topBarTrailing) { Label("Нет сети", systemImage: "wifi.slash").labelStyle(.titleAndIcon).font(.footnote).foregroundStyle(Color.dim) }
                 }
             }
-            .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: model.me?.canInvite == true ? "Имя, @имя или сообщение" : "Поиск")
+            .searchField($search)
             .textInputAutocapitalization(.never).autocorrectionDisabled()
             .task(id: handle) { await finder.look(for: handle, model) }
             .refreshable { await model.refresh() }
@@ -244,7 +244,7 @@ struct NewChatSheet: View {
             }
             .listStyle(.plain).clearList()
             .navigationTitle("Кому написать").navigationBarTitleDisplayMode(.inline)
-            .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: "Найти контакт")
+            .searchField($search)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Отмена") { dismiss() } } }
         }
     }
@@ -254,6 +254,8 @@ struct NewChatSheet: View {
 final class ChatModel {
     private(set) var messages: [ChatMessage] = []
     private(set) var isReady = false
+    /// Загружено самое начало переписки.
+    private(set) var isWhole = false
     private(set) var changed: [String] = []
     private(set) var roomChange: RoomChange?
     private(set) var pinned: [ChatMessage] = []
@@ -273,6 +275,7 @@ final class ChatModel {
             if Demo.screen == "intruder" { roomChange = .strangers(["@oleg"]) }
             if Demo.screen == "contact" { pinned = [messages[0], messages[12]]; canPin = true }
             isReady = true
+            isWhole = true
             return
         }
         #endif
@@ -340,6 +343,7 @@ final class ChatModel {
         do {
             while !Task.isCancelled {
                 let isStart = try await timeline.loadOlder()
+                isWhole = isStart
                 try await Task.sleep(for: .milliseconds(150)) // лента приходит следом за ответом
                 if let id = row() { return id }
                 if isStart { error = "Этого сообщения здесь больше нет."; return nil }
@@ -381,7 +385,7 @@ final class ChatModel {
         guard isReady, !isLoadingOlder, let timeline else { return }
         isLoadingOlder = true
         Task {
-            _ = try? await timeline.loadOlder()
+            if let isStart = try? await timeline.loadOlder() { isWhole = isStart }
             isLoadingOlder = false
         }
     }
@@ -487,19 +491,20 @@ struct ChatScreen: View {
     }
 
     private func thread(_ proxy: ScrollViewProxy) -> some View {
-        ScrollView {
+        let lines = lines
+        return ScrollView {
             LazyVStack(spacing: 0) {
                 Color.clear.frame(height: 1).onAppear { chat.loadOlder() }
-                ForEach(Array(chat.messages.enumerated()), id: \.element.id) { index, message in
-                    row(index, message) { seek($0, proxy) }
-                        .background(Color.accent.opacity(flashed == message.id ? 0.18 : 0).padding(.horizontal, -12))
+                ForEach(Array(lines.enumerated()), id: \.element.id) { index, line in
+                    row(index, lines) { seek($0, proxy) }
+                        .background(Color.accent.opacity(flashed == line.id ? 0.18 : 0).padding(.horizontal, -12))
                 }
                 Color.clear.frame(height: 1).id(Self.end)
             }
             .padding(.horizontal, 12).padding(.bottom, 8)
             .frame(maxWidth: 824)
             .frame(maxWidth: .infinity)
-            .animation(still ? nil : .snappy(duration: 0.22), value: chat.messages.count)
+            .animation(still ? nil : .snappy(duration: 0.22), value: lines.count)
             // Считаем по положению прокрутки. Появление последней строки не годится: ленивый список создаёт и убирает её с запасом,
             // и у границы этого запаса кнопка «Вниз» могла без конца появляться и пропадать.
             .onGeometryChange(for: Bool.self) { place in
@@ -623,9 +628,27 @@ struct ChatScreen: View {
         .accessibilityLabel("Вниз")
     }
 
-    @ViewBuilder private func row(_ index: Int, _ message: ChatMessage, seek: @escaping (String) -> Void) -> some View {
-        let isFirst = startsGroup(index), isLast = index == chat.messages.count - 1 || startsGroup(index + 1)
-        if startsDay(index) { DayMark(date: message.date) }
+    /// Сообщения и звонки этому человеку по порядку времени. Звонки хранит только сам телефон, в чат и на сервер они не уходят.
+    private var lines: [ChatLine] {
+        var lines = chat.messages.map(ChatLine.message)
+        guard !isGroup, let peer = summary?.peerID else { return lines }
+        let calls = model.calls.history.filter { $0.peer == peer }
+        for (shift, place) in CallHistoryItem.places(of: calls, among: chat.messages.map(\.date), isWhole: chat.isWhole).enumerated() {
+            lines.insert(.call(place.call), at: place.before + shift)
+        }
+        return lines
+    }
+
+    @ViewBuilder private func row(_ index: Int, _ lines: [ChatLine], seek: @escaping (String) -> Void) -> some View {
+        let isFirst = startsGroup(index, lines), isLast = index == lines.count - 1 || startsGroup(index + 1, lines)
+        if startsDay(index, lines) { DayMark(date: lines[index].date) }
+        switch lines[index] {
+        case let .call(call): CallBubble(call: call) { model.callBack(call) }.padding(.top, isFirst ? 10 : 3)
+        case let .message(message): row(message, isFirst: isFirst, isLast: isLast, seek: seek)
+        }
+    }
+
+    @ViewBuilder private func row(_ message: ChatMessage, isFirst: Bool, isLast: Bool, seek: @escaping (String) -> Void) -> some View {
         if let event = message.event { EventMark(text: model.text(event, by: message.sender)) } else {
             bubble(message, isFirst: isFirst, isLast: isLast, seek: seek)
                 .padding(.leading, isGroup && !message.isOwn ? 38 : 0)
@@ -673,12 +696,12 @@ struct ChatScreen: View {
         Task { do { if let file = try await MediaStore.shared.file(item) { preview = file } } catch { chat.error = error.userText } }
     }
 
-    private func startsDay(_ index: Int) -> Bool {
-        index == 0 || !Calendar.current.isDate(chat.messages[index].date, inSameDayAs: chat.messages[index - 1].date)
+    private func startsDay(_ index: Int, _ lines: [ChatLine]) -> Bool {
+        index == 0 || !Calendar.current.isDate(lines[index].date, inSameDayAs: lines[index - 1].date)
     }
 
     /// Сообщения одного человека подряд стоят плотнее.
-    private func startsGroup(_ index: Int) -> Bool { startsDay(index) || chat.messages[index].sender != chat.messages[index - 1].sender || (chat.messages[index].event == nil) != (chat.messages[index - 1].event == nil) }
+    private func startsGroup(_ index: Int, _ lines: [ChatLine]) -> Bool { startsDay(index, lines) || lines[index].side != lines[index - 1].side }
 
     private var header: some View {
         Button { showsProfile = peer != nil || isGroup } label: {
@@ -901,6 +924,52 @@ private struct DayMark: View {
 }
 
 /// Служебная строка группы.
+/// Строка переписки: сообщение или звонок.
+private enum ChatLine: Identifiable {
+    case message(ChatMessage), call(CallHistoryItem)
+
+    var id: String { switch self { case let .message(message): message.id; case let .call(call): "call " + call.id } }
+    var date: Date { switch self { case let .message(message): message.date; case let .call(call): call.startedAt } }
+    /// Соседние строки с одинаковым значением стоят плотнее.
+    var side: String { switch self { case let .message(message): (message.event == nil ? "" : "event ") + message.sender; case let .call(call): "call " + call.direction.rawValue } }
+}
+
+private struct CallBubble: View {
+    let call: CallHistoryItem
+    let callBack: () -> Void
+
+    private var isOwn: Bool { call.direction == .outgoing }
+    private var details: String {
+        let time = call.startedAt.formatted(.dateTime.hour().minute().locale(.russian))
+        guard let duration = call.duration else { return time }
+        return time + ", " + Duration.seconds(duration.rounded()).formatted(.time(pattern: .minuteSecond))
+    }
+
+    var body: some View {
+        Button(action: callBack) {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(call.title).font(.callout.weight(.medium)).foregroundStyle(call.isMissed ? Color.danger : .ink)
+                    HStack(spacing: 4) {
+                        Image(systemName: isOwn ? "arrow.up.right" : "arrow.down.left").font(.caption2.weight(.semibold))
+                        Text(details).font(.footnote.monospacedDigit())
+                    }
+                    .foregroundStyle(Color.dim)
+                }
+                Image(systemName: call.isVideo == true ? "video" : "phone").font(.system(size: 19)).foregroundStyle(Color.link)
+            }
+            .padding(.horizontal, 14).padding(.vertical, 8)
+            .background(isOwn ? Color.bubbleOwn : .bubbleOther, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .shadow(color: .black.opacity(0.06), radius: 0.8, y: 1)
+        }
+        .buttonStyle(PressButton())
+        .accessibilityElement(children: .combine)
+        .accessibilityHint("Перезвонить")
+        .frame(maxWidth: .infinity, alignment: isOwn ? .trailing : .leading)
+        .padding(isOwn ? .leading : .trailing, 36)
+    }
+}
+
 private struct EventMark: View {
     let text: String
     var body: some View {

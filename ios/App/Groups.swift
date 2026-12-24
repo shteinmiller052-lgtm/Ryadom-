@@ -152,7 +152,7 @@ private struct AddPeopleSheet: View {
             }
             .listStyle(.plain).clearList()
             .overlay { if others.isEmpty { ContentUnavailableView("Все контакты уже здесь", systemImage: "person.2") } }
-            .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: "Найти контакт")
+            .searchField($search)
             .navigationTitle("Добавить в группу").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Отмена") { dismiss() } }

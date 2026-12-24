@@ -80,7 +80,7 @@ struct HistoryScreen: View {
             }
             .background(Backdrop())
             .navigationTitle("Поиск по переписке").navigationBarTitleDisplayMode(.inline)
-            .searchable(text: $text, placement: .navigationBarDrawer(displayMode: .always), prompt: "Слово или его часть")
+            .searchField($text)
             .autocorrectionDisabled()
             .task(id: text) { await finder.look(text, chats: [rooms], model) }
     }

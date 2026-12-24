@@ -259,4 +259,26 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(Member.invited(by: "@a", among: people).map(\.userId), ["@b", "@c", "@e"])
         XCTAssertEqual(Member.invited(by: "@e", among: people), [])
     }
+
+    func testCallsAmongMessages() {
+        func at(_ minute: Double) -> Date { Date(timeIntervalSince1970: minute * 60) }
+        func call(_ minute: Double, _ direction: CallMachine.Direction = .outgoing, talked: Double? = nil, _ reason: CallMachine.EndReason = .local, video: Bool = false) -> CallHistoryItem {
+            .init(id: "\(minute)", peer: "@a", direction: direction, startedAt: at(minute), duration: talked, reason: reason, isVideo: video)
+        }
+        func places(_ calls: [CallHistoryItem], _ minutes: [Double], isWhole: Bool) -> [String] {
+            CallHistoryItem.places(of: calls, among: minutes.map(at), isWhole: isWhole).map { "\($0.before):\($0.call.id)" }
+        }
+        let calls = [call(40), call(25), call(5), call(20)] // в истории новые сверху, но порядок не важен
+        XCTAssertEqual(places(calls, [10, 20, 30], isWhole: true), ["0:5.0", "2:20.0", "2:25.0", "3:40.0"])
+        XCTAssertEqual(places(calls, [10, 20, 30], isWhole: false), ["2:20.0", "2:25.0", "3:40.0"])
+        XCTAssertEqual(places(calls, [], isWhole: false), [])
+        XCTAssertEqual(places(calls, [], isWhole: true).count, 4)
+
+        XCTAssertEqual(call(1, talked: 60).title, "Исходящий звонок")
+        XCTAssertEqual(call(1, .incoming, talked: 60, .remote, video: true).title, "Входящий видеозвонок")
+        XCTAssertEqual(call(1, .incoming, .missed).title, "Пропущенный звонок")
+        XCTAssertEqual(call(1).title, "Отменённый звонок")
+        XCTAssertEqual(call(1, .incoming).title, "Отклонённый звонок")
+        XCTAssertEqual(call(1, .outgoing, .missed, video: true).title, "Видеозвонок без ответа")
+    }
 }

@@ -228,6 +228,7 @@ final class LaunchTests: XCTestCase {
         XCTAssertTrue(app.buttons["Вниз"].waitForExistence(timeout: 30), "Цитата не привела к старому сообщению")
         XCTAssertTrue(app.buttons["Прикрепить"].waitForExistence(timeout: 30))
         shoot(app, "цитата среди фото")
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS 'Пропущенный видеозвонок'")).firstMatch.exists, "Звонка нет в переписке")
     }
 
     /// Запись голосового: сдвиг влево отменяет, вверх закрепляет, отпускание отправляет.
