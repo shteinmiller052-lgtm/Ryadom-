@@ -53,7 +53,7 @@ public struct GifBase: Sendable {
         public init(gifs: [Gif], hasNext: Bool) { (self.gifs, self.hasNext) = (gifs, hasNext) }
     }
     /// Ключ стоит внутри адреса запроса, а системная ошибка сети этот адрес содержит. Наружу уходит только эта, без подробностей.
-    public struct Unavailable: Error {}
+    public struct Unavailable: Error { public init() {} }
 
     private let key: String
     private let session: URLSession
