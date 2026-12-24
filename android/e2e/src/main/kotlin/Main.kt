@@ -333,7 +333,7 @@ suspend fun newcomers(args: Array<String>) {
         val chat = admin.matrix.chat(room).also { it.open() }
         wait("сообщение принято, как только у третьего появились ключи") { try { chat.send("сразу"); true } catch (_: MatrixError.PeerNotReady) { false } }
         entering.await()
-        check("второй видит третьего в списке", second.gate.members().any { it.userId == id })
+        check("второй не видит третьего: у каждого свои контакты", second.gate.members().none { it.userId == id })
         wait("третий вошёл в чат") { third.matrix.chats.value.orEmpty().any { it.id == room } }
         val theirs = third.matrix.chat(room).also { it.open() }
         wait("сообщение ушло") { chat.messages.value.any { it.text == "сразу" && it.status in listOf(ChatMessage.Status.Sent, ChatMessage.Status.Read) } }
@@ -383,8 +383,75 @@ suspend fun newcomers(args: Array<String>) {
     wait("диалог откреплён") { !row(admin, second).single().isFavourite }
 }
 
+/** У каждого свои контакты, приглашают все, человека находят по короткому имени. */
+suspend fun strangers(args: Array<String>) {
+    val invite = InviteLink.parse(args[0])!!
+    val root = File(args[2])
+    val open = GateClient(invite.server)
+    val day = Birthday(8, 3)
+    val admin = Phone("Миша", root)
+    admin.signIn(open.claim(invite, args[1], admin.key, "iPhone", "Миша", day), invite.server)
+    admin.matrix.start()
+    suspend fun enter(host: Phone, name: String): Phone {
+        val new = host.gate.invite("для: $name")
+        check("$name: приглашение в списке неиспользованных", host.gate.invites().any { it.id == new.id })
+        return Phone(name, root).also { it.signIn(open.claim(InviteLink.parse(new.link)!!, new.code, it.key, "Android", name, day), invite.server); it.matrix.start() }
+    }
+    suspend fun Phone.sees(other: Phone) = gate.members().any { it.userId == other.matrix.userId }
+
+    println("— Приглашают все")
+    val nina = enter(admin, "Нина")
+    val marti = enter(nina, "Марти")
+    check("пригласивший и приглашённый видят друг друга", nina.sees(marti) && marti.sees(nina) && nina.sees(admin))
+    check("остальные друг друга не видят", !admin.sees(marti) && !marti.sees(admin))
+    check("пометка видна только пригласившему", nina.gate.members().single { it.userId == marti.matrix.userId }.note == "для: Марти" && marti.gate.members().none { !it.note.isNullOrEmpty() })
+    check("администратор видит всех и кто кого пригласил", admin.gate.everyone().single { it.userId == marti.matrix.userId }.invitedBy == nina.matrix.userId)
+    refused("остальным общий список закрыт", "forbidden") { nina.gate.everyone() }
+    nina.gate.invite("лишнее").let { nina.gate.revokeInvite(it.id); check("приглашение отменено", nina.gate.invites().none { i -> i.id == it.id }) }
+
+    println("— Короткое имя")
+    check("пока не выбрано", marti.gate.me().run { hasDirectory && username == "" && canInvite })
+    val name = "marti_" + UUID.randomUUID().toString().take(6)
+    check("выбрано", marti.gate.chooseUsername(name).username == name)
+    refused("занятое не отдаётся", "username_taken") { admin.gate.chooseUsername(name) }
+    check("находится по точному имени", admin.gate.find(name).let { it?.userId == marti.matrix.userId && it.displayName == "Марти" && !it.isContact })
+    check("по части имени не находится", admin.gate.find(name.dropLast(1)) == null)
+
+    println("— Незнакомый")
+    val room = admin.matrix.directRoom(marti.matrix.userId)
+    val x = admin.matrix.chat(room).also { it.open() }
+    wait("сообщение незнакомому уходит") { try { x.send("Привет, это Миша"); true } catch (_: MatrixError.PeerNotReady) { false } }
+    wait("чат появился у него") { marti.matrix.chats.value.orEmpty().any { it.id == room && it.peerId == admin.matrix.userId } }
+    val y = marti.matrix.chat(room).also { it.open() }
+    wait("сообщение прочитано") { y.messages.value.any { it.text == "Привет, это Миша" } }
+    check("карточка из общего чата", marti.gate.people(listOf(admin.matrix.userId)).single().displayName == "Миша")
+    refused("позвонить нельзя, пока он не в контактах", "not_contact") { admin.gate.startCall(UUID.randomUUID().toString(), marti.matrix.userId, false) }
+    admin.gate.addContact(marti.matrix.userId)
+    check("добавлен у одного", admin.sees(marti) && !marti.sees(admin))
+    check("день рождения скрыт, пока добавление не взаимное", admin.gate.members().single { it.userId == marti.matrix.userId }.birthday == null)
+    val id = UUID.randomUUID().toString()
+    admin.gate.startCall(id, marti.matrix.userId, false)
+    admin.matrix.send(CallSignal(id, admin.matrix.deviceId, CallSignal.Body.Offer("O")), marti.matrix.userId, null)
+    wait("теперь звонок доходит") { marti.signals.any { it.first.callId == id && it.second.isTrusted } }
+    marti.gate.declineCall(id)
+
+    println("— Блокировка")
+    marti.matrix.setBlocked(admin.matrix.userId, true)
+    wait("человек в списке заблокированных") { admin.matrix.userId in marti.matrix.blocked.value }
+    x.send("Ты тут?")
+    delay(4000)
+    val hidden = marti.matrix.chat(room).also { it.open() }
+    check("его сообщение не показано", hidden.messages.value.none { it.text == "Ты тут?" })
+    marti.matrix.setBlocked(admin.matrix.userId, false)
+    x.send("А теперь?")
+    val again = marti.matrix.chat(room).also { it.open() }
+    wait("после разблокировки сообщения приходят") { again.messages.value.any { it.text == "А теперь?" } }
+    admin.gate.removeContact(marti.matrix.userId)
+    check("удалён из контактов", !admin.sees(marti))
+}
+
 fun main(args: Array<String>) {
-    val ok = runBlocking { runCatching { if (args.getOrNull(3) == "newcomers") newcomers(args) else run(args) } }
+    val ok = runBlocking { runCatching { if (args.getOrNull(3) == "newcomers") newcomers(args) else if (args.getOrNull(3) == "strangers") strangers(args) else run(args) } }
     ok.exceptionOrNull()?.let { println("СБОЙ: $it"); if (it !is Failure) it.printStackTrace() } ?: println("ВСЁ ПРОШЛО")
     exitProcess(if (ok.isSuccess) 0 else 1)
 }

@@ -198,6 +198,10 @@ class FamilyTest {
         tap("марта")
         shot("birthday")
         tap("Готово")
+        text("Придумайте короткое имя", 60)
+        type("Misha_1")
+        shot("username")
+        tap("Продолжить")
         // Разрешения выдаёт человек: системные вопросы уже однажды роняли приложение.
         for (kind in Permissions.Kind.entries) {
             if (app.model.permissions.isGranted(kind)) continue
@@ -478,6 +482,7 @@ class FamilyTest {
         waitFor("ответ у Кати") { hers.messages.value.any { it.text == "Добро пожаловать" && it.isContent } }
         press { label("Назад") }
         groupAndVoice(mama, katya, admin.matrix.userId)
+        stranger(mama, admin.matrix.userId, server)
         runBlocking { katya.matrix.close() }
         tap("Звонки")
         text("Пропущенный")
@@ -493,7 +498,7 @@ class FamilyTest {
         text("Звук звонка")
         shot("health")
         press { label("Назад") }
-        press { text("Фото и день рождения") }
+        press { text("@misha_1") }
         text("Его увидят все контакты")
         runBlocking { model.photos.setMine(Photos.decode(portrait(), 960), admin.matrix.userId) }
         waitFor("новое фото видит мама") { mama.matrix.photoAddress(admin.matrix.userId) != null }
@@ -536,6 +541,41 @@ class FamilyTest {
         shell("wm size reset")
         shell("wm density reset")
         runBlocking { mama.matrix.close() }
+    }
+
+    /** Пишет тот, кого пригласил другой человек: в контактах его нет. Начинается и заканчивается в списке чатов. */
+    private fun stranger(host: Phone, me: String, server: String) {
+        val model = app.model
+        val pavel = Phone(app)
+        runBlocking {
+            val invite = host.gate.invite("Павел")
+            pavel.signIn(GateClient(server).claim(InviteLink.parse(invite.link)!!, invite.code, pavel.key, "Pixel 9", "Павел", Birthday(1, 2)), server)
+            pavel.gate.chooseUsername("pavel_77")
+            pavel.matrix.chat(pavel.matrix.directRoom(me)).also { it.open() }.send("Здравствуйте, это Павел")
+        }
+        assertEquals("Миша", runBlocking { pavel.gate.find("misha_1") }?.displayName)
+        press { text("Здравствуйте, это Павел") }
+        text("Павел не в ваших контактах")
+        assertTrue("незнакомому не позвонить", device.findObject(By.desc("Позвонить")) == null)
+        shot("stranger")
+        press { label("Назад") }
+        tap("Контакты")
+        type("pavel_77")
+        press { text("@pavel_77") }
+        text("Нет в ваших контактах")
+        shot("stranger-profile")
+        tap("Добавить в контакты")
+        waitFor("добавлен в контакты") { model.isMember(pavel.matrix.userId) }
+        text("Звонок")
+        press { label("Назад") }
+        press { label("Очистить") }
+        // Заблокированный исчезает из чатов, и его звонки не доходят
+        instrumentation.runOnMainSync { model.setBlocked(pavel.matrix.userId, true) }
+        waitFor("чат скрыт") { model.chats.none { it.peerId == pavel.matrix.userId } }
+        instrumentation.runOnMainSync { model.setBlocked(pavel.matrix.userId, false) }
+        waitFor("чат вернулся") { model.chats.any { it.peerId == pavel.matrix.userId } }
+        tap("Чаты")
+        runBlocking { pavel.matrix.close() }
     }
 
     /** Группа втроём и голосовые в ней. Начинается и заканчивается в списке чатов. */

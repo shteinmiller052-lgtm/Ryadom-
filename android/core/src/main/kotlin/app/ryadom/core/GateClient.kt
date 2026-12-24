@@ -161,7 +161,7 @@ class GateClient(private val server: String, private val token: (() -> String)? 
 
     private suspend fun <T> send(method: String, path: String, reply: DeserializationStrategy<T>, body: JsonObject? = null): T {
         val request = Request.Builder().url("$server/gate/v1/$path")
-            .method(method, body?.toString()?.toRequestBody(JSON) ?: if (method == "POST") ByteArray(0).toRequestBody() else null)
+            .method(method, body?.toString()?.toRequestBody(JSON) ?: if (method == "POST" || method == "PUT") ByteArray(0).toRequestBody() else null)
         token?.let { request.header("Authorization", "Bearer " + it()) }
         val (code, text) = http.newCall(request.build()).await()
         if (code != 200) {
