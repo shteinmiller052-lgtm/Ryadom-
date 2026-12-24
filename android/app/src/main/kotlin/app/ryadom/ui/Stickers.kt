@@ -32,11 +32,14 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import app.ryadom.Gifs
 import app.ryadom.Stickers
+import app.ryadom.core.Gif
 import app.ryadom.core.StickerName
 import app.ryadom.core.isShared
 import com.airbnb.lottie.compose.LottieAnimation
@@ -64,7 +67,7 @@ fun StickerStill(stickers: Stickers, name: StickerName, modifier: Modifier) {
 
 /** Экономия заряда или отключённые анимации: движение не показываем. */
 @Composable
-private fun isResting(): Boolean {
+fun isResting(): Boolean {
     val context = LocalContext.current
     return LocalStill.current || remember { context.getSystemService(PowerManager::class.java).isPowerSaveMode }
 }
@@ -110,11 +113,12 @@ fun EmojiFace(stickers: Stickers, emoji: String, size: Dp) {
 
 private const val RECENT = "recent"
 private const val EMOJI = "emoji"
+private const val GIFS = "gifs"
 
 /** Панель на месте клавиатуры: недавние, эмодзи и наборы стикеров. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun StickerPanel(stickers: Stickers, hasStickers: Boolean, onSearch: (Boolean) -> Unit, onEmoji: (String) -> Unit, onErase: () -> Unit, onSticker: (StickerName) -> Unit, onCatalog: (() -> Unit)? = null) {
+fun StickerPanel(stickers: Stickers, hasStickers: Boolean, onSearch: (Boolean) -> Unit, onEmoji: (String) -> Unit, onErase: () -> Unit, onSticker: (StickerName) -> Unit, onCatalog: (() -> Unit)? = null, gifs: Gifs? = null, onGif: (Gif) -> Unit = {}) {
     val haptic = LocalHapticFeedback.current
     val catalog = stickers.catalog
     /** Наборы людей, добавленные из каталога. */
@@ -141,6 +145,7 @@ fun StickerPanel(stickers: Stickers, hasStickers: Boolean, onSearch: (Boolean) -
             Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), Arrangement.spacedBy(2.dp), Alignment.CenterVertically) {
                 TabCell("Недавние", tab == RECENT, { tab = RECENT }) { TabIcon(Glyphs.Clock) }
                 TabCell("Эмодзи", tab == EMOJI, { tab = EMOJI }) { TabIcon(Glyphs.Smile) }
+                if (hasStickers && gifs != null) TabCell("Гифки", tab == GIFS, { tab = GIFS }) { Text("GIF", color = Theme.colors.text, fontSize = 13.sp, fontWeight = FontWeight.Bold) }
                 if (hasStickers) for (pack in catalog.packs) TabCell(pack.title, tab == pack.id, { tab = pack.id }) { Still(stickers, Stickers.still(StickerName(pack.id, pack.cover)), Modifier.size(36.dp)) }
                 if (hasStickers) for (pack in shared) TabCell(pack.title, tab == pack.id, { tab = pack.id }) { StickerStill(stickers, StickerName(pack.id, pack.cover.ifEmpty { pack.stickers.firstOrNull()?.id.orEmpty() }), Modifier.size(36.dp)) }
             }
@@ -157,6 +162,7 @@ fun StickerPanel(stickers: Stickers, hasStickers: Boolean, onSearch: (Boolean) -
             val pack = catalog.packs.firstOrNull { it.id == tab }
             val other = shared.firstOrNull { it.id == tab }
             when {
+                tab == GIFS && gifs != null -> GifGrid(gifs, onSearch, onGif)
                 other != null -> LazyVerticalGrid(GridCells.Adaptive(84.dp), Modifier.fillMaxSize(), contentPadding = inside) {
                     title(other.title)
                     items(other.names) { StickerCell(it) }

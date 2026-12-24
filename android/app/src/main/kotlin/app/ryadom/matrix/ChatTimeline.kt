@@ -6,6 +6,7 @@ import java.time.Duration
 import java.util.IdentityHashMap
 import app.ryadom.core.ChatOrder
 import app.ryadom.core.ContactCard
+import app.ryadom.core.Gif
 import app.ryadom.core.StickerName
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -56,6 +57,8 @@ data class ChatMessage(
     val event: GroupEvent? = null,
     /** Человек, которым поделились. Текст при этом остаётся тем, что видят старые версии. */
     val card: ContactCard? = null,
+    /** Гифка по ссылке. Текст при этом пустой. */
+    val gif: Gif? = null,
     /** Звонок между сообщениями. Он есть только на этом телефоне, в чат ничего не отправляется. */
     val call: CallHistoryItem? = null,
 ) {
@@ -83,7 +86,7 @@ data class ChatMessage(
         }
 
         internal fun text(type: MessageType): String = when (type) {
-            is MessageType.Text -> type.content.body
+            is MessageType.Text -> if (Gif.parse(type.content.body) != null) "GIF" else type.content.body
             is MessageType.Emote -> type.content.body
             is MessageType.Notice -> type.content.body
             is MessageType.Image -> type.content.caption ?: StickerName.parse(type.content.filename)?.label ?: "Фотография"
@@ -333,8 +336,10 @@ internal class RoomTimeline(private val room: Room, private val timeline: Timeli
             }
             val kind = like.kind
             val media = (kind as? MsgLikeKind.Message)?.let { Media.from(it.content.msgType) }
+            val plain = ((kind as? MsgLikeKind.Message)?.content?.msgType as? MessageType.Text)?.content
+            val gif = plain?.let { Gif.parse(it.body) }
             val text = when (kind) {
-                is MsgLikeKind.Message -> if (media != null) media.caption else ChatMessage.text(kind.content.msgType)
+                is MsgLikeKind.Message -> if (media != null) media.caption else if (gif != null) "" else ChatMessage.text(kind.content.msgType)
                 MsgLikeKind.Redacted -> "Сообщение удалено"
                 is MsgLikeKind.UnableToDecrypt -> "Сообщение пока не расшифровано"
                 else -> "Это сообщение не поддерживается"
@@ -344,7 +349,6 @@ internal class RoomTimeline(private val room: Room, private val timeline: Timeli
                 if (source is EmbeddedEventDetails.Ready) ChatMessage.Quote(source.sender, ChatMessage.preview(source.content), reply.eventId())
                 else ChatMessage.Quote(null, "Сообщение", reply.eventId()).also { if (source is EmbeddedEventDetails.Unavailable && !isPassive) (event.eventOrTransactionId as? EventOrTransactionId.EventId)?.let { fetchQuote(it.eventId) } }
             }
-            val plain = ((kind as? MsgLikeKind.Message)?.content?.msgType as? MessageType.Text)?.content
             val status = when (val s = event.localSendState) {
                 is EventSendState.NotSentYet -> s.progress?.progress?.takeIf { it.total > 0uL }?.let { ChatMessage.Status.Uploading(it.current.toFloat() / it.total.toFloat()) } ?: ChatMessage.Status.Sending
                 // Сетевая ошибка: сообщение остаётся в очереди и уйдёт само.
@@ -356,7 +360,7 @@ internal class RoomTimeline(private val room: Room, private val timeline: Timeli
                 sender = event.sender, isOwn = event.isOwn, text = text, date = event.timestamp.toLong(),
                 isEdited = (kind as? MsgLikeKind.Message)?.content?.isEdited == true, isContent = kind is MsgLikeKind.Message, quote = quote,
                 reactions = event.reactions.map { r -> ChatMessage.Reaction(r.key, r.senders.size, r.senders.any { it.senderId == me }) },
-                status = status, media = media, card = plain?.let { ContactCard.parse(it.body, it.formatted?.body) },
+                status = status, media = media, card = plain?.let { ContactCard.parse(it.body, it.formatted?.body) }, gif = gif,
             ), null, isRead)
     }
 

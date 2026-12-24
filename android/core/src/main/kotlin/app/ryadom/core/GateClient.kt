@@ -9,6 +9,7 @@ import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.DeserializationStrategy
 import kotlinx.serialization.SerialName
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
@@ -68,6 +69,8 @@ class GateError(val code: String, @SerialName("message") val text: String) : Exc
     val canInvite: Boolean = false,
     /** На сервере есть общий каталог стикеров. */
     val canStickers: Boolean = false,
+    /** На сервере есть ключ к базе гифок. */
+    val canGifs: Boolean = false,
 ) {
     /** Сервер знает о коротких именах и своих контактах. */
     val hasDirectory get() = username != null
@@ -172,6 +175,9 @@ class GateClient(private val server: String, private val token: (() -> String)? 
     suspend fun removeSticker(name: StickerName) = run("DELETE", "stickers/packs/${escape(name.pack)}/stickers/${escape(name.id)}")
     /** Удаляет набор у всех: свой или, у администратора, любой опубликованный. */
     suspend fun deletePack(id: String) = run("DELETE", "stickers/packs/${escape(id)}")
+
+    /** Ключ к базе гифок. `null`, если его на сервере нет или база незнакомая. */
+    suspend fun gifs(): GifKey? = try { send("GET", "gifs", GifKey.serializer()).takeIf { it.provider == "klipy" && it.key.isNotEmpty() } } catch (e: GateError) { if (e.code != "not_found" && e.code != "http_404") throw e; null } catch (_: SerializationException) { null } // в тексте этой ошибки был бы ключ
 
     // Звонки
 

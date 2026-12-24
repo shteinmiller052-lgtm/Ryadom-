@@ -82,6 +82,7 @@ import app.ryadom.core.CallHistoryItem
 import app.ryadom.core.ChatOrder
 import app.ryadom.core.ChatSummary
 import app.ryadom.core.ContactCard
+import app.ryadom.core.Gif
 import app.ryadom.core.Member
 import app.ryadom.core.Mentions
 import app.ryadom.core.StickerName
@@ -390,6 +391,12 @@ fun ChatScreen(model: AppModel, activity: MainActivity, roomId: String) {
         act { it.send(model.stickers.outgoing(name), null, reply) }
         replyTo = null
     }
+    fun sendGif(gif: Gif) {
+        val reply = replyTo?.eventId
+        act { it.send(gif.body, reply) }
+        replyTo = null
+        haptic.performHapticFeedback(HapticFeedbackType.Confirm)
+    }
     fun insert(emoji: String) {
         val at = field.selection
         field = TextFieldValue(field.text.replaceRange(at.min, at.max, emoji), TextRange(at.min + emoji.length))
@@ -592,7 +599,8 @@ fun ChatScreen(model: AppModel, activity: MainActivity, roomId: String) {
                         }
                     }
                 }
-                if (hasPanel && recording == null && note == null) StickerPanel(model.stickers, hasStickers = editing == null && pending.isEmpty() && timeline != null, onSearch = { isSearching = it }, onEmoji = ::insert, onErase = ::erase, onSticker = ::sendSticker, onCatalog = if (model.me?.canStickers == true) { { model.pages += Page.Catalog } } else null)
+                if (hasPanel && recording == null && note == null) StickerPanel(model.stickers, hasStickers = editing == null && pending.isEmpty() && timeline != null, onSearch = { isSearching = it }, onEmoji = ::insert, onErase = ::erase, onSticker = ::sendSticker, onCatalog = if (model.me?.canStickers == true) { { model.pages += Page.Catalog } } else null,
+                    gifs = model.gifs.takeIf { model.me?.canGifs == true }, onGif = ::sendGif)
             }
         }
     }
@@ -627,9 +635,10 @@ private fun Bubble(model: AppModel, message: ChatMessage, showsSender: Boolean, 
     var isReacting by remember { mutableStateOf(false) }
     if (isReacting) ReactionSheet(stickers, { isReacting = false }, onReact)
     val touch = remember { MutableInteractionSource() }
-    val isPicture = media?.kind == Media.Kind.Image || media?.kind == Media.Kind.Video
+    val gif = message.gif
+    val isPicture = gif != null || media?.kind == Media.Kind.Image || media?.kind == Media.Kind.Video
     /** Реакции и время стоят в одной нижней строке. У снимка без подписи и голосового время на своём месте, внутри. */
-    val hasFoot = message.reactions.isNotEmpty() && (isLoose || message.text.isNotEmpty() || media == null || !isPicture && !media.isVoice)
+    val hasFoot = message.reactions.isNotEmpty() && (isLoose || message.text.isNotEmpty() || !isPicture && media?.isVoice != true)
     fun choose(action: () -> Unit): () -> Unit = { hasMenu = false; action() }
     val glow by animateColorAsState(if (isGlowing) Accent.copy(alpha = .28f) else Color.Transparent, tween(if (isGlowing) 150 else 500))
     val card = message.card
@@ -638,10 +647,11 @@ private fun Bubble(model: AppModel, message: ChatMessage, showsSender: Boolean, 
             val shape = RoundedCornerShape(18.dp, 18.dp, if (own && isLast) 6.dp else 18.dp, if (!own && isLast) 6.dp else 18.dp)
             Column(
                 Modifier.widthIn(max = 520.dp).then(if (isLoose) Modifier else Modifier.shadow(.6.dp, shape).background(if (own) p.bubbleOwn else p.panel, shape).clip(shape))
-                    .combinedClickable(touch, if (isLoose) null else LocalIndication.current, onLongClickLabel = "Действия с сообщением", onLongClick = { hasMenu = message.eventId != null && message.isContent }, onClickLabel = if (opensPack) "Открыть набор" else if (isLoose) "Проиграть" else if (media?.isVoice == true) "Слушать" else if (media != null) "Открыть" else if (card != null) "Открыть профиль" else null) {
+                    .combinedClickable(touch, if (isLoose) null else LocalIndication.current, onLongClickLabel = "Действия с сообщением", onLongClick = { hasMenu = message.eventId != null && message.isContent }, onClickLabel = if (opensPack) "Открыть набор" else if (isLoose) "Проиграть" else if (media?.isVoice == true) "Слушать" else if (media != null) "Открыть" else if (card != null) "Открыть профиль" else if (gif != null) "Проиграть" else null) {
                         if (opensPack) model.shownPack = sticker.pack
                         else if (isLoose) turn++
                         else if (media?.isVoice == true) onListen(null)
+                        else if (gif != null) turn++
                         else if (card != null) model.openPerson(card.username, card.userId)
                         else if (media != null && message.eventId != null) if (isPicture) model.viewing = Viewing(media, model.name(message.sender), message.date) else model.openFile(media)
                     }
@@ -660,15 +670,16 @@ private fun Bubble(model: AppModel, message: ChatMessage, showsSender: Boolean, 
                     else if (sticker != null) StickerPicture(model, sticker, media, turn)
                     val mark = @Composable { Box(Modifier.background(p.panel.copy(alpha = .85f), CircleShape).padding(horizontal = 8.dp, vertical = 2.dp)) { Mark(message) } }
                     if (hasFoot) Foot({ Reactions(model, message, true, onReact) }, mark) else mark()
-                } else if (media != null) {
+                } else if (gif != null) GifPicture(model.gifs, gif, turn) { Mark(message, onPhoto = true) }
+                else if (media != null) {
                     if (isPicture) MediaCover(model.files, message, media, if (message.text.isEmpty()) { { Mark(message, onPhoto = true) } } else null) else if (media.isVoice) VoiceLine(model, message, media, { onListen(null) }, onListen) { Mark(message) } else FileLine(model.files, message, media)
                 }
                 if (isLoose) {}
-                else if (message.text.isNotEmpty() || media == null) Box(if (isPicture) Modifier.widthIn(max = 300.dp).padding(start = 9.dp, end = 9.dp, bottom = 3.dp) else Modifier) {
+                else if (message.text.isNotEmpty() || media == null && gif == null) Box(if (isPicture) Modifier.widthIn(max = 300.dp).padding(start = 9.dp, end = 9.dp, bottom = 3.dp) else Modifier) {
                     if (hasFoot) Foot({ Reactions(model, message, false, onReact) }, { Mark(message) }) { if (card != null) CardLine(model, card) else Words(model, message, hasMark = false) } else if (card != null) Column { CardLine(model, card); Box(Modifier.align(Alignment.End)) { Mark(message) } } else Words(model, message)
                 }
                 else if (hasFoot) Foot({ Reactions(model, message, false, onReact) }, { Mark(message) })
-                else if (!isPicture && !media.isVoice) Box(Modifier.align(Alignment.End)) { Mark(message) }
+                else if (!isPicture && media?.isVoice != true) Box(Modifier.align(Alignment.End)) { Mark(message) }
                 if (message.reactions.isNotEmpty() && !hasFoot) Reactions(model, message, isLoose, onReact)
             }
             DropdownMenu(hasMenu, { hasMenu = false }, shape = RoundedCornerShape(18.dp)) {
@@ -684,7 +695,7 @@ private fun Bubble(model: AppModel, message: ChatMessage, showsSender: Boolean, 
                 if (onPin != null) MenuItem(Glyphs.Pin, if (isPinned) "Открепить" else "Закрепить", onClick = choose { onPin(!isPinned) })
                 if (message.text.isNotEmpty()) MenuItem(Glyphs.Copy, if (card != null) "Скопировать @${card.username}" else "Скопировать", onClick = choose { context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Рядом", card?.let { "@" + it.username } ?: message.text)) })
                 if (own) {
-                    if (media == null && card == null) MenuItem(Glyphs.Edit, "Изменить", onClick = choose(onEdit))
+                    if (media == null && card == null && gif == null) MenuItem(Glyphs.Edit, "Изменить", onClick = choose(onEdit))
                     MenuItem(Glyphs.Trash, "Удалить у всех", Danger, choose(onDelete))
                 }
             }

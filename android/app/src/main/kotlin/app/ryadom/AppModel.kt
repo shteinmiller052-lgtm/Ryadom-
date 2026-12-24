@@ -134,6 +134,7 @@ class AppModel(val app: RyadomApplication, val crashes: Crashes) {
     val permissions = Permissions(app, settings)
     val player = VoicePlayer(app, scope, settings) { alert = it }
     val stickers = Stickers(app, settings, Packs(app, scope) { connect().gate })
+    val gifs = Gifs(app) { connect().gate }
     /** Набор стикеров, открытый поверх экрана. */
     var shownPack by mutableStateOf<String?>(null)
     val look = Look(settings, app.packageManager.getPackageInfo(app.packageName, 0).let { @Suppress("DEPRECATION") it.versionCode })
@@ -735,7 +736,7 @@ class AppModel(val app: RyadomApplication, val crashes: Crashes) {
         drafts.clear()
         stickers.clear()
         shownPack = null
-        withContext(Dispatchers.IO) { stickers.packs.wipe() }
+        withContext(Dispatchers.IO) { stickers.packs.wipe(); gifs.wipe() }
         shared = null
         viewing = null
         player.stop()

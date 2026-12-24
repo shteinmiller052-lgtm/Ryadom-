@@ -272,12 +272,12 @@ private fun fieldColors() = TextFieldDefaults.colors(focusedContainerColor = The
 
 /** Поиск. Такая же капсула, как поле сообщения. */
 @Composable
-fun SearchField(value: String, onChange: (String) -> Unit, modifier: Modifier = Modifier) {
+fun SearchField(value: String, onChange: (String) -> Unit, modifier: Modifier = Modifier, hint: String = "Найти") {
     val ink = LocalTextStyle.current.copy(color = Theme.colors.text, fontSize = 16.sp, lineHeight = 20.sp)
     BasicTextField(value, onChange, modifier.fillMaxWidth(), textStyle = ink, singleLine = true, cursorBrush = SolidColor(Accent), decorationBox = { inner ->
         Row(Modifier.fillMaxWidth().background(Theme.colors.field, CircleShape).heightIn(min = FIELD).padding(start = 14.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
                 Icon(Glyphs.Search, null, Modifier.size(20.dp), tint = Theme.colors.secondary)
-                Box(Modifier.weight(1f).padding(vertical = 8.dp)) { if (value.isEmpty()) Text("Найти", style = ink, color = Theme.colors.secondary); inner() }
+                Box(Modifier.weight(1f).padding(vertical = 8.dp)) { if (value.isEmpty()) Text(hint, style = ink, color = Theme.colors.secondary); inner() }
                 if (value.isNotEmpty()) Box(Modifier.size(FIELD).clip(CircleShape).clickable(role = Role.Button) { onChange("") }.semantics { contentDescription = "Очистить" }, Alignment.Center) { Icon(Glyphs.Close, null, Modifier.size(16.dp), tint = Theme.colors.secondary) }
         }
     })

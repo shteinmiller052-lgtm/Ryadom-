@@ -78,7 +78,7 @@ import kotlinx.coroutines.withContext
 /** Снимок или видео, открытые во весь экран. */
 class Viewing(val media: Media, val sender: String, val date: Long)
 
-private val Shade = Color(0x99000000)
+val Shade = Color(0x99000000)
 private val Smoke = Color(0x59202A35)
 
 fun fileSize(bytes: Long): String = when {
@@ -89,7 +89,7 @@ fun fileSize(bytes: Long): String = when {
 fun clock(ms: Long): String = (ms / 1000).let { s -> if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) else "%d:%02d".format(s / 60, s % 60) }
 
 /** Одна строка о сообщении: для ответа и списка чатов. */
-fun ChatMessage.summary(): String = text.ifEmpty { when (media?.kind) { Media.Kind.Image -> media.sticker?.label ?: "Фотография"; Media.Kind.Video -> "Видео"; Media.Kind.Audio -> if (media.isVoice) "Голосовое сообщение" else media.name; null -> ""; else -> media.name } }
+fun ChatMessage.summary(): String = if (gif != null) "GIF" else text.ifEmpty { when (media?.kind) { Media.Kind.Image -> media.sticker?.label ?: "Фотография"; Media.Kind.Video -> "Видео"; Media.Kind.Audio -> if (media.isVoice) "Голосовое сообщение" else media.name; null -> ""; else -> media.name } }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
