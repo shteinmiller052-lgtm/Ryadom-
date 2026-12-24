@@ -16,7 +16,7 @@ public struct StoredSession: Codable, Sendable {
 }
 
 public enum MatrixError: LocalizedError, Sendable {
-    case notEncrypted, untrustedIdentity(String), noDevices, notReady, needsRecoveryKey, peerNotReady, emptyFile, fileTooBig, mediaGone
+    case notEncrypted, untrustedIdentity(String), noDevices, notReady, needsRecoveryKey, peerNotReady, emptyFile, fileTooBig, mediaGone, roomChanged(RoomChange)
     /// Имена людей знает приложение, поэтому здесь только номер.
     case memberNotReady(String), memberChangedKey(String), emptyName, lastAdmin
     public var errorDescription: String? {
@@ -28,6 +28,9 @@ public enum MatrixError: LocalizedError, Sendable {
         case .emptyFile: "Файл пустой или его не удалось прочитать."
         case .fileTooBig: "Файл больше 200 МБ. Такие пока не отправляются."
         case .mediaGone: "Файл уже удалён с сервера. Он остался на телефонах, которые успели его скачать."
+        case .roomChanged(.newcomers): "В группе новые люди. Посмотрите, кого добавили, и нажмите «Понятно»."
+        case .roomChanged(.strangers): "В личном чате есть посторонний. Отправка и звонки остановлены."
+        case .roomChanged(.renamed): "Личный чат стал группой. Отправка и звонки остановлены."
         case .peerNotReady: "Собеседник ещё завершает вход, и прочитать сообщение он бы не смог. Попробуйте через минуту."
         case .memberNotReady: "Этот человек ещё завершает вход. Попробуйте добавить через минуту."
         case .memberChangedKey: "У этого человека изменился ключ безопасности. Откройте чат с ним и подтвердите, что это он."
@@ -114,7 +117,14 @@ public final class MatrixSession: @unchecked Sendable {
     /// У кого при прошлой проверке ещё не было ключа. Меняется только в `queue`.
     private var newcomers: Set<String> = []
     private let queue = DispatchQueue(label: "ryadom.rooms")
+    /// Чаты, где отправка стоит, пока человек не разберётся с составом.
+    private var held: Set<String> = []
+    var holding: Set<String> {
+        get { queue.sync { held } }
+        set { queue.sync { held = newValue } }
+    }
     private let pins: PinStore
+    let book: RoomBook
     private let arrivals: Arrivals
     /// Подпись телефона и резервная копия ключей настраиваются по сети и при плохой связи занимают минуты.
     private let encryptionReady: Task<Void, Never>
@@ -127,6 +137,7 @@ public final class MatrixSession: @unchecked Sendable {
     private init(client: Client, folder: URL) throws {
         self.client = client
         pins = PinStore(file: folder.appendingPathComponent("pins.json"))
+        book = RoomBook(file: folder.appendingPathComponent("rooms.json"))
         arrivals = Arrivals(file: folder.appendingPathComponent("arrivals.json"))
         userID = try client.userId()
         deviceID = try client.deviceId()
@@ -345,7 +356,7 @@ public final class MatrixSession: @unchecked Sendable {
     private func resumeSending(after seconds: Double) {
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(seconds))
-            await self?.client.enableAllSendQueues(enable: true)
+            await self?.resumeQueues()
         }
     }
 
@@ -530,12 +541,16 @@ public final class MatrixSession: @unchecked Sendable {
     #if DEBUG
     /// Вторая комната с тем же человеком: только для проверки склейки.
     public func secondRoom(with user: String) async throws -> String { try await newRoom(with: user) }
+    /// Вмешательство в чат: только для проверки.
+    public func intrude(_ user: String, room id: String) async throws { try await client.getRoom(roomId: id)?.inviteUserById(userId: user) }
     public func hasJoined(_ room: String) -> Bool { (try? client.getRoom(roomId: room))??.membership() == .joined }
     #endif
 
     /// Личный чат с человеком: существующий или новый, всегда зашифрованный.
     public func directRoom(with user: String) async throws -> String {
         if let id = await existingRoom(with: user) { return id }
+        // Чат, где состав изменился, остаётся чатом с этим человеком: новый скрыл бы вмешательство.
+        for id in book.rooms(with: user) where try client.getRoom(roomId: id)?.membership() == .joined { return id }
         if let room = try client.getDmRoom(userId: user), room.membership() != .left { return room.id() }
         return try await newRoom(with: user)
     }
@@ -544,6 +559,10 @@ public final class MatrixSession: @unchecked Sendable {
     /// Если собеседник ещё не вошёл в чат, ждём недолго: его телефон мог только что проснуться.
     public func prepareCall(with user: String) async throws {
         let id = try await directRoom(with: user)
+        for id in Set(book.rooms(with: user) + [id]) {
+            guard let room = try client.getRoom(roomId: id), room.membership() == .joined else { continue }
+            if let change = try await change(in: room) { throw MatrixError.roomChanged(change) }
+        }
         guard let room = try client.getRoom(roomId: id) else { return }
         for step in 0 ..< 50 {
             if let info = try? await room.roomInfo(), info.joinedMembersCount >= 2 {
@@ -559,6 +578,7 @@ public final class MatrixSession: @unchecked Sendable {
             name: nil, isEncrypted: true, isDirect: true, visibility: .private, preset: .trustedPrivateChat,
             invite: [user], historyVisibilityOverride: .invited))
         _ = try await client.awaitRoomRemoteEcho(roomId: id)
+        book.start(id, .direct(user))
         return id
     }
 

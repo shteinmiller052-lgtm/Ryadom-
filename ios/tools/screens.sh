@@ -30,7 +30,7 @@ limit 120 xcrun simctl install "$phone" $app; say "установлено: $?"
 xcrun simctl status_bar "$phone" override --time 9:41 || true
 shoot "$phone" light-call light call 30 # первый запуск самый медленный
 sleep 5; xcrun simctl io "$phone" screenshot $out/light-call-later.png
-for s in ${SCREENS:-panel panelemoji panelovoshi edited stickers}; do shoot "$phone" light-$s light $s 28; done
+for s in ${SCREENS:-newcomers intruder remove panelemoji edited}; do shoot "$phone" light-$s light $s 28; done
 # Самый крупный из обычных размеров шрифта системы.
 shoot "$phone" light-editedbig light editedbig 28 "-UIPreferredContentSizeCategoryName UICTContentSizeCategoryXXXL"
 

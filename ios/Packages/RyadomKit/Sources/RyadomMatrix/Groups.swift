@@ -85,6 +85,7 @@ extension MatrixSession {
             name: name, isEncrypted: true, isDirect: false, visibility: .private, preset: .privateChat, invite: [],
             powerLevelContentOverride: powers, historyVisibilityOverride: .invited))
         let room = try await client.awaitRoomRemoteEcho(roomId: id)
+        book.start(id, .group([]))
         // Группа уже есть. Если фото не загрузится, его можно поставить позже.
         if let photo { try? await room.uploadAvatar(mimeType: "image/jpeg", data: photo, mediaInfo: nil) }
         // Приглашения по одному: из-за одного отказа не сорвётся вся группа, а список любой длины сервер примет.
@@ -119,7 +120,11 @@ extension MatrixSession {
     /// Приглашая многих подряд, можно упереться в ограничение сервера: короткую паузу пережидаем.
     private func invite(_ user: String, to room: Room) async throws {
         for attempt in 0 ..< 12 {
-            do { return try await room.inviteUserById(userId: user) } catch let ClientError.MatrixApi(kind: .limitExceeded(pause), _, _, _) where attempt < 11 && pause ?? 0 <= 10000 {
+            do {
+                try await room.inviteUserById(userId: user)
+                book.learn(room.id(), people: [user])
+                return
+            } catch let ClientError.MatrixApi(kind: .limitExceeded(pause), _, _, _) where attempt < 11 && pause ?? 0 <= 10000 {
                 try await Task.sleep(for: .milliseconds(Int(pause ?? 1000) + 100))
             }
         }

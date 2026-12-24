@@ -35,6 +35,17 @@ public struct Member: Codable, Identifiable, Hashable, Sendable {
     public var id: String { userId }
     public var isAdmin: Bool { role == "admin" }
 
+    /// Кого пригласил этот человек, кого пригласили они, и так далее.
+    public static func invited(by user: String, among people: [Member]) -> [Member] {
+        var found: [Member] = [], hosts: Set<String> = [user]
+        while true {
+            let next = people.filter { person in person.userId != user && person.invitedBy.map(hosts.contains) == true && !found.contains(person) }
+            if next.isEmpty { return found }
+            found += next
+            hosts = Set(next.map(\.userId))
+        }
+    }
+
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         userId = try c.decode(String.self, forKey: .userId)
