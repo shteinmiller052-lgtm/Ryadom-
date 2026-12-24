@@ -27,7 +27,7 @@ func newApp(cfg Config) (*App, error) {
 		}
 		log.Warn("push выключены: " + err.Error())
 	}
-	return &App{cfg: cfg, store: st, synapse: newSynapse(cfg, st), apns: push, log: log, now: time.Now,
+	return &App{cfg: cfg, store: st, synapse: newSynapse(cfg, st), apns: push, log: log, now: time.Now, presence: newPresence(),
 		calls:  &Calls{m: map[string]*Call{}},
 		limit:  &Limiter{hits: map[string][]time.Time{}, max: 40, per: time.Minute},
 		search: &Limiter{hits: map[string][]time.Time{}, max: 30, per: time.Minute}}, nil

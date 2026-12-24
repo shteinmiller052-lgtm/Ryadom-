@@ -8,6 +8,7 @@ public final class Dialog: @unchecked Sendable {
     private let parts: [ChatTimeline]
     private let queue = DispatchQueue(label: "ryadom.dialog")
     private var lists: [String: [ChatMessage]] = [:]
+    private var pinned: [String: [ChatMessage]] = [:]
     /// Комнаты, история которых загружена до начала или сейчас не загружается.
     private var complete: Set<String> = []
     private var observer: (@Sendable ([ChatMessage]) -> Void)?
@@ -29,6 +30,30 @@ public final class Dialog: @unchecked Sendable {
     }
 
     private func publish() { observer?(Self.merge(lists, complete: complete)) }
+
+    public func observePinned(_ f: @escaping @Sendable ([ChatMessage]) -> Void) async throws {
+        await parts[0].watch(parts.map(\.roomID))
+        for part in parts {
+            let id = part.roomID
+            try await part.observePinned { [weak self] list in
+                guard let self else { return }
+                queue.async {
+                    self.pinned[id] = list
+                    f(self.pinned.values.flatMap { $0 }.sorted { $0.date < $1.date })
+                }
+            }
+        }
+    }
+
+    public func canPin() async -> Bool {
+        for part in parts where await !part.canPin() { return false }
+        return true
+    }
+
+    public func pin(_ eventID: String, _ isOn: Bool) async throws {
+        let id = queue.sync { pinned.first { $0.value.contains { $0.eventID == eventID } }?.key }
+        try await (parts.first { $0.roomID == id } ?? part(event: eventID)).pin(eventID, isOn)
+    }
 
     /// Пока одна из комнат загружена не до начала, более старое из других не показывается:
     /// иначе сообщения потом вставали бы в середину уже прочитанного.
@@ -86,6 +111,10 @@ public final class Dialog: @unchecked Sendable {
 
     public func send(_ text: String, replyTo eventID: String? = nil) async throws {
         try await (eventID.map(part(event:)) ?? main).send(text, replyTo: eventID)
+    }
+
+    public func send(_ card: ContactCard, replyTo eventID: String? = nil) async throws {
+        try await (eventID.map(part(event:)) ?? main).send(card, replyTo: eventID)
     }
 
     public func send(_ item: Outgoing, caption: String? = nil, replyTo eventID: String? = nil) async throws {

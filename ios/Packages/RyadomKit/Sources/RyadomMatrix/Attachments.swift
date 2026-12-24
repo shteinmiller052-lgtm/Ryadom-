@@ -174,7 +174,12 @@ extension MatrixSession {
     }
 
     /// Скачивает и расшифровывает файл в папку приложения.
-    public func download(_ item: Attachment, to folder: URL, fromCache: Bool = false, progress: @escaping @Sendable (Double) -> Void = { _ in }) async throws -> URL {
+    /// - Parameter isUrgent: файла ждёт человек. Пока такие есть, новые фоновые загрузки не начинаются.
+    public func download(_ item: Attachment, to folder: URL, fromCache: Bool = false, isUrgent: Bool = false, progress: @escaping @Sendable (Double) -> Void = { _ in }) async throws -> URL {
+        try await downloads.run(item.id, isUrgent: isUrgent, progress: progress) { report in try await self.fetch(item, to: folder, fromCache: fromCache, progress: report) }
+    }
+
+    private func fetch(_ item: Attachment, to folder: URL, fromCache: Bool, progress: @escaping @Sendable (Double) -> Void) async throws -> URL {
         let own = folder.appendingPathComponent(item.id, isDirectory: true), result = own.appendingPathComponent(item.safeName)
         if FileManager.default.fileExists(atPath: result.path) { return result }
         try FileManager.default.createDirectory(at: own, withIntermediateDirectories: true)

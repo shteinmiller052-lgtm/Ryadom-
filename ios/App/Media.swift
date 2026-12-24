@@ -73,7 +73,7 @@ final class MediaStore {
         guard downloads[item.id] == nil, let connect = session else { return nil }
         downloads[item.id] = 0
         defer { downloads[item.id] = nil }
-        return try await connect().download(item, to: Self.folder) { part in
+        return try await connect().download(item, to: Self.folder, isUrgent: true) { part in
             Task { @MainActor [weak self] in if self?.downloads[item.id] != nil { self?.downloads[item.id] = part } }
         }
     }
@@ -137,14 +137,18 @@ enum MediaPrep {
 
     static func video(_ source: URL) async throws -> (Outgoing, UIImage?) {
         let asset = AVURLAsset(url: source)
-        guard let export = AVAssetExportSession(asset: asset, presetName: AVAssetExportPreset1280x720) else { throw Problem.video }
         let file = try place("Видео \(stamp).mp4")
-        export.outputURL = file
-        export.outputFileType = .mp4
-        export.shouldOptimizeForNetworkUse = true
-        export.metadataItemFilter = .forSharing() // без места съёмки
-        await export.export()
-        guard export.status == .completed else { throw export.error ?? Problem.video }
+        do { try await VideoSqueeze.run(asset, to: file) } catch {
+            // Необычный ролик отдаём системе: выйдет тяжелее, но уйдёт.
+            try? FileManager.default.removeItem(at: file)
+            guard let export = AVAssetExportSession(asset: asset, presetName: AVAssetExportPreset1280x720) else { throw Problem.video }
+            export.outputURL = file
+            export.outputFileType = .mp4
+            export.shouldOptimizeForNetworkUse = true
+            export.metadataItemFilter = .forSharing() // без места съёмки
+            await export.export()
+            guard export.status == .completed else { throw export.error ?? Problem.video }
+        }
         let ready = AVURLAsset(url: file)
         let generator = AVAssetImageGenerator(asset: ready)
         generator.appliesPreferredTrackTransform = true
@@ -274,6 +278,7 @@ final class AttachDraft {
 /// Скрепка со всеми способами что-то приложить.
 struct AttachButton: View {
     let draft: AttachDraft
+    let contact: () -> Void
     @State private var picked: [PhotosPickerItem] = []
     @State private var showsPhotos = false
     @State private var showsFiles = false
@@ -287,6 +292,7 @@ struct AttachButton: View {
                 Task { if await AVCaptureDevice.requestAccess(for: .video) { showsCamera = true } else { isForbidden = true } }
             } }
             Button("Файл", systemImage: "doc") { showsFiles = true }
+            Button("Контакт", systemImage: "person.crop.circle", action: contact)
         } label: {
             Image(systemName: "paperclip").font(.system(size: 20)).foregroundStyle(Color.dim).frame(width: 44, height: 44).contentShape(Rectangle())
         }

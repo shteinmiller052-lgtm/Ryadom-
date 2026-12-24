@@ -104,6 +104,44 @@ final class LaunchTests: XCTestCase {
         XCTAssertFalse(app.buttons["Стереть"].exists)
     }
 
+    /// Цитата и полоска ведут к старому сообщению, «Вниз» возвращает, карточка открывает профиль.
+    func testJumpsAndCards() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-demo", "YES", "-screen", "contact"]
+        app.launch()
+        func text(_ part: String) -> XCUIElement { app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", part)).firstMatch }
+        let quote = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Адрес дачи' AND NOT label CONTAINS 'Закреплённое'")).firstMatch
+        XCTAssertTrue(quote.waitForExistence(timeout: 60))
+        sleep(3)
+        shoot(app, "карточки")
+        quote.tap()
+        let down = app.buttons["Вниз"]
+        XCTAssertTrue(down.waitForExistence(timeout: 30), "Цитата не привела к старому сообщению")
+        XCTAssertTrue(text("Сообщение номер 1").waitForExistence(timeout: 20))
+        shoot(app, "переход по цитате")
+        down.tap()
+        XCTAssertTrue(down.waitForNonExistence(timeout: 30), "«Вниз» не вернула к концу")
+
+        app.buttons.matching(NSPredicate(format: "label CONTAINS 'Закреплённое сообщение'")).firstMatch.tap()
+        XCTAssertTrue(down.waitForExistence(timeout: 30), "Полоска не привела к сообщению")
+        sleep(1)
+        shoot(app, "переход по полоске")
+        down.tap()
+        XCTAssertTrue(down.waitForNonExistence(timeout: 30))
+
+        let card = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Контакт: Марта Лис'")).firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 20))
+        card.tap()
+        XCTAssertTrue(app.staticTexts["@marti_77"].waitForExistence(timeout: 30), "Карточка не открыла профиль")
+        shoot(app, "профиль из карточки")
+        app.buttons["Закрыть"].tap()
+
+        app.buttons["Прикрепить"].tap()
+        app.buttons["Контакт"].tap()
+        XCTAssertTrue(app.navigationBars["Чей контакт отправить"].waitForExistence(timeout: 30))
+        shoot(app, "выбор контакта")
+    }
+
     /// Поиск в «Чатах»: свой чат по части короткого имени и незнакомый человек по точному.
     func testSearch() {
         let app = XCUIApplication()

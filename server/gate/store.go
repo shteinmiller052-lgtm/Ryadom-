@@ -38,6 +38,7 @@ CREATE TABLE IF NOT EXISTS media_sent (
 CREATE TABLE IF NOT EXISTS media_saved (
   media_id TEXT NOT NULL, user_id TEXT NOT NULL, device_id TEXT NOT NULL, at INTEGER NOT NULL,
   PRIMARY KEY (media_id, user_id, device_id));
+CREATE TABLE IF NOT EXISTS presence (user_id TEXT PRIMARY KEY, at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS audit (at INTEGER NOT NULL, actor TEXT NOT NULL, action TEXT NOT NULL, subject TEXT NOT NULL);
 `
 

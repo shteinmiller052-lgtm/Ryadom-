@@ -28,6 +28,7 @@ enum Demo {
             case "stickers", "panel": ChatScreen(roomID: "!stickers")
             case "panelemoji", "panelovoshi": ChatScreen(roomID: "!stickers")
             case "edited", "editedbig": ChatScreen(roomID: "!edited")
+            case "contact": ChatScreen(roomID: "!contact")
             case "reactions": ReactionSheet { _ in }
             case "stranger": ChatScreen(roomID: "!stranger")
             case "crop": CropScreen(image: photo) { _ in }
@@ -40,7 +41,7 @@ enum Demo {
             }
         }
     }
-    static let hasDetail = ["profile", "profile2", "safety", "me", "username", "everyone", "stranger", "about", "remove", "newcomers", "intruder", "emoji0", "emoji1", "stickers", "panel", "panelemoji", "panelovoshi", "edited", "editedbig", "reactions", "crop", "attach", "appearance", "invite", "groupinfo", "newgroup", "notifications"].contains(screen)
+    static let hasDetail = ["profile", "profile2", "safety", "me", "username", "everyone", "stranger", "about", "remove", "newcomers", "intruder", "emoji0", "emoji1", "stickers", "panel", "panelemoji", "panelovoshi", "edited", "editedbig", "contact", "reactions", "crop", "attach", "appearance", "invite", "groupinfo", "newgroup", "notifications"].contains(screen)
 
     @MainActor private static let draft: AttachDraft = {
         let draft = AttachDraft()
@@ -78,6 +79,7 @@ enum Demo {
     ] + (screen == "stranger" ? [.init(sample: "!stranger", peer: "@denis", preview: "Привет! Это Денис с дачи", date: ago(1), unread: 1)] : [])
         + (["stickers", "panel", "panelemoji", "panelovoshi"].contains(screen) ? [.init(sample: "!stickers", peer: "@liza", preview: "😻 Стикер", date: ago(1))] : [])
         + (screen.hasPrefix("edited") ? [.init(sample: "!edited", peer: "@liza", preview: "Проверка", date: ago(1))] : [])
+    static let seen: [String: Seen] = ["@anna": .init(userId: "@anna", online: true, lastSeen: 1), "@liza": .init(userId: "@liza", online: false, lastSeen: Int64(Date.now.timeIntervalSince1970) - 320)]
     /// Кого «находит» поиск по короткому имени.
     static let stranger: Member = decode(#"{"userId":"@marta","displayName":"Марта Лис","username":"marti_77"}"#)
     static let strangers: [Member] = decode(#"[{"userId":"@denis","displayName":"Денис Громов","username":"denis_gromov"}]"#)
@@ -90,7 +92,19 @@ enum Demo {
 
     private static func wave(_ seed: Double) -> [Float] { (0 ..< 100).map { Float(0.12 + 0.88 * abs(sin(Double($0) * seed) * cos(Double($0) * 0.13))) } }
 
-    static func messages(in room: String) -> [ChatMessage] { room == "!group" ? groupMessages : room == "!stickers" ? stickerMessages : room == "!edited" ? editedMessages : messages }
+    static func messages(in room: String) -> [ChatMessage] { room == "!group" ? groupMessages : room == "!stickers" ? stickerMessages : room == "!edited" ? editedMessages : room == "!contact" ? contactMessages : messages }
+
+    /// Карточки, @имена и ответ на далёкое сообщение.
+    private static let contactMessages: [ChatMessage] = {
+        var list = [ChatMessage(sample: "k0", from: "@liza", isOwn: false, "Адрес дачи: Лесная, 14, зелёные ворота", date: ago(300))]
+        for i in 1 ... 24 { list.append(.init(sample: "k\(i)", from: i % 3 == 0 ? "@liza" : "@misha", isOwn: i % 3 != 0, "Сообщение номер \(i)", date: ago(280 - Double(i)))) }
+        let card = ContactCard(stranger)!
+        list.append(.init(sample: "c1", from: "@liza", isOwn: false, card.body, date: ago(12), contact: card))
+        list.append(.init(sample: "c2", from: "@misha", isOwn: true, "Спасибо! Напишу @marti_77, а почта у неё marta@example.com", date: ago(10)))
+        list.append(.init(sample: "c3", from: "@misha", isOwn: true, card.body, date: ago(8), reactions: [.init(sample: "👍")], contact: card))
+        list.append(.init(sample: "c4", from: "@liza", isOwn: false, "Да, всё верно", date: ago(3), quote: .init(sampleFrom: "@liza", "Адрес дачи: Лесная, 14, зелёные ворота", of: "$k0")))
+        return list
+    }()
 
     private static func sticker(_ pack: String, _ id: String) -> Attachment { .init(sample: .photo, "ryadom-sticker.\(pack).\(id).webp", size: 9000, width: 512, height: 512) }
     private static let stickerMessages: [ChatMessage] = [

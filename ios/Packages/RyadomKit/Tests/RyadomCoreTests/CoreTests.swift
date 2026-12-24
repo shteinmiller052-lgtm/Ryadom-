@@ -181,6 +181,53 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(m.handle(.reconnectTimeout), [])
     }
 
+    func testLastSeen() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Europe/Moscow")!
+        let now = calendar.date(from: DateComponents(year: 2026, month: 12, day: 24, hour: 21, minute: 30))!
+        func text(_ ago: TimeInterval) -> String? { Seen(userId: "@a", online: false, lastSeen: Int64(now.timeIntervalSince1970 - ago)).text(now: now, calendar: calendar) }
+        XCTAssertEqual(Seen(userId: "@a", online: true, lastSeen: 0).text(), "в сети")
+        XCTAssertNil(Seen(userId: "@a", online: false, lastSeen: 0).text())
+        for (ago, expected) in [(-5.0, "только что"), (59, "только что"), (60, "1 минуту назад"), (180, "3 минуты назад"), (660, "11 минут назад"), (1320, "22 минуты назад"),
+                                (3599, "59 минут назад"), (25800, "сегодня в 14:20"), (112_200, "вчера в 14:20"), (3 * 86400, "21 декабря"), (365 * 86400, "24 декабря 2025")] {
+            XCTAssertEqual(text(ago), "был(а) в сети " + expected)
+        }
+    }
+
+    func testMentions() {
+        let samples: [String: [String]] = [
+            "@marti_77": ["marti_77"], "Напиши @Marti_77.": ["marti_77"], "(@marti_77: привет)": ["marti_77"], "@anna1, @boris и@vika": ["anna1", "boris"],
+            "mail@site.ru": [], "@site.ru": [], "@marti:chat.example.com": [], "@abc": [], "@77marti": [], "t.me/@marti_77": [], "@@marti_77": [],
+            "привет\n@marti_77": ["marti_77"], "@marti_77привет": ["marti_77"], "@": [], "@marti_77 @marti_77": ["marti_77", "marti_77"],
+        ]
+        for (text, names) in samples { XCTAssertEqual(Mentions.find(in: text).map(\.name), names, text) }
+        let text = "Это @Marti_77!"
+        XCTAssertEqual(Mentions.find(in: text).map { String(text[$0.range]) }, ["@Marti_77"])
+    }
+
+    func testContactCard() throws {
+        func person(_ name: String, _ short: String?) throws -> Member {
+            try JSONDecoder().decode(Member.self, from: JSONEncoder().encode(["userId": "@u1:example.com", "displayName": name, "username": short]))
+        }
+        for name in ["Марти", "Кот (@fake_name)", "A & <b>\"Б\"", "&lt;"] {
+            let card = try XCTUnwrap(ContactCard(person(name, "marti_77")))
+            XCTAssertEqual(ContactCard(body: card.body, html: card.html), card, name)
+        }
+        let card = try XCTUnwrap(ContactCard(person("Марти", "marti_77")))
+        XCTAssertEqual(card.body, "Контакт: Марти (@marti_77)")
+        XCTAssertEqual(card.html, #"<a href="https://matrix.to/#/@u1:example.com">Марти</a>"#)
+        let quoted = try XCTUnwrap(ContactCard(person("Кот \"Б\"\u{00A0}В", "marti_77")))
+        XCTAssertEqual(ContactCard(body: quoted.body, html: #"<a href="https://matrix.to/#/@u1:example.com">Кот "Б"&nbsp;В</a>"#), quoted)
+        XCTAssertNil(ContactCard(body: card.body, html: card.html + "<b></b></a>"))
+        XCTAssertNil(try ContactCard(person("Марти", nil)))
+        XCTAssertNil(ContactCard(body: card.body, html: nil))
+        XCTAssertNil(ContactCard(body: card.body, html: card.html + " "))
+        XCTAssertNil(ContactCard(body: "Контакт: Анна (@marti_77)", html: card.html))
+        XCTAssertNil(ContactCard(body: "Контакт: Марти (@Marti_77)", html: card.html))
+        XCTAssertNil(ContactCard(body: "Контакт:  (@marti_77)", html: card.html))
+        XCTAssertNil(ContactCard(body: "Смотри, " + card.body, html: card.html))
+    }
+
     func testSearchMatches() throws {
         let anna = try JSONDecoder().decode(Member.self, from: Data(#"{"userId":"@a","displayName":"Анна Соколова","username":"anna_sokolova"}"#.utf8))
         let plain = try JSONDecoder().decode(Member.self, from: Data(#"{"userId":"@b","displayName":"Нина"}"#.utf8))

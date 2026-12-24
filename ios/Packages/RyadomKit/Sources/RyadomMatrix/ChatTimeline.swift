@@ -10,7 +10,7 @@ public struct ChatMessage: Identifiable, Equatable, Sendable {
         public let isMine: Bool
         public var id: String { emoji }
     }
-    public struct Quote: Equatable, Sendable { public let sender, text: String }
+    public struct Quote: Equatable, Sendable { public let sender, text: String; public let eventID: String? }
 
     public let id: String
     public let eventID: String?
@@ -24,6 +24,8 @@ public struct ChatMessage: Identifiable, Equatable, Sendable {
     public let quote: Quote?
     public let reactions: [Reaction]
     public let attachment: Attachment?
+    /// Карточка человека вместо текста.
+    public let contact: ContactCard?
     /// Служебная строка группы вместо сообщения.
     public let event: GroupEvent?
     /// Доля отправленного файла, пока он уходит.
@@ -76,6 +78,8 @@ public final class ChatTimeline: @unchecked Sendable {
     private let queue = DispatchQueue(label: "ryadom.timeline")
     private var items: [TimelineItem] = []
     private var isRestoring = false
+    /// Ответы, для которых текст исходного сообщения уже запрошен.
+    private var quoted: Set<String> = []
     private var handle: TaskHandle?
     private var observer: (@Sendable ([ChatMessage]) -> Void)?
 
@@ -87,7 +91,35 @@ public final class ChatTimeline: @unchecked Sendable {
         timeline = try await room.timeline()
     }
 
-    deinit { handle?.cancel() }
+    deinit { handle?.cancel(); pinnedHandle?.cancel() }
+
+    // MARK: Закреплённые
+
+    private var pinned: Timeline?
+    private var pinnedItems: [TimelineItem] = []
+    private var pinnedHandle: TaskHandle?
+
+    func watch(_ rooms: [String]) async { await session.watch(rooms) }
+
+    /// Закреплённые сообщения приходят отдельной лентой: сами они могут быть давно и в чате ещё не загружены.
+    public func observePinned(_ f: @escaping @Sendable ([ChatMessage]) -> Void) async throws {
+        let list = try await room.timelineWithConfiguration(configuration: .init(
+            focus: .pinnedEvents, filter: .all, internalIdPrefix: "pinned", dateDividerMode: .daily, trackReadReceipts: .disabled, reportUtds: false))
+        pinned = list
+        pinnedHandle = await list.addListener(listener: Observer { [weak self] diffs in
+            guard let self else { return }
+            queue.async {
+                for diff in diffs { Self.apply(diff, to: &self.pinnedItems) }
+                f(self.render(self.pinnedItems).filter { $0.isContent && $0.eventID != nil }) // удалённое и недоступное не показываем
+            }
+        })
+    }
+
+    /// В личном чате закрепляют оба, в группе администраторы.
+    public func canPin() async -> Bool { (try? await room.getPowerLevels().canOwnUserPinUnpin()) ?? false }
+    public func pin(_ eventID: String, _ isOn: Bool) async throws {
+        if isOn { _ = try await timeline.pinEvent(eventId: eventID) } else { _ = try await timeline.unpinEvent(eventId: eventID) }
+    }
 
     public func observe(_ f: @escaping @Sendable ([ChatMessage]) -> Void) async {
         queue.sync { observer = f }
@@ -104,7 +136,7 @@ public final class ChatTimeline: @unchecked Sendable {
             for diff in diffs { Self.apply(diff, to: &items) }
             // После обрыва связи сервер присылает только последнее, и SDK начинает ленту заново. Возвращаем то, что было на экране.
             if items.count + 1 < before { restore(before) }
-            observer?(render())
+            observer?(render(items))
         }
     }
 
@@ -138,7 +170,7 @@ public final class ChatTimeline: @unchecked Sendable {
         }
     }
 
-    private func render() -> [ChatMessage] {
+    private func render(_ items: [TimelineItem]) -> [ChatMessage] {
         let me = room.ownUserId()
         var messages: [ChatMessage] = []
         var readUpTo: Int?
@@ -152,11 +184,11 @@ public final class ChatTimeline: @unchecked Sendable {
                 if case .renamed = change, isBeginning { isBeginning = false; continue }
                 isBeginning = change == .created
                 messages.append(ChatMessage(id: roomID + item.uniqueId().id, eventID: nil, sender: event.sender, isOwn: event.isOwn, text: "", date: event.timestamp.date,
-                                            isEdited: false, isContent: false, quote: nil, reactions: [], attachment: nil, event: change, progress: nil, status: .sent))
+                                            isEdited: false, isContent: false, quote: nil, reactions: [], attachment: nil, contact: nil, event: change, progress: nil, status: .sent))
                 continue
             }
             isBeginning = false
-            var edited = false, isContent = false, attachment: Attachment?
+            var edited = false, isContent = false, attachment: Attachment?, contact: ContactCard?
             let text: String
             switch like.kind {
             case let .message(message):
@@ -164,16 +196,22 @@ public final class ChatTimeline: @unchecked Sendable {
                 edited = message.isEdited
                 isContent = true
                 attachment = Attachment(message.msgType)
+                if case let .text(content) = message.msgType { contact = ContactCard(body: content.body, html: content.formatted?.body) }
             case .redacted: text = "Сообщение удалено"
             case .unableToDecrypt: text = "Сообщение пока не расшифровано"
             default: text = "Это сообщение не поддерживается"
             }
-            var quote: ChatMessage.Quote?
-            if let reply = like.inReplyTo, case let .ready(content, sender, _, _, _) = reply.event() {
-                quote = .init(sender: sender, text: ChatMessage.preview(content))
-            }
             var eventID: String?
             if case let .eventId(id) = event.eventOrTransactionId { eventID = id }
+            var quote: ChatMessage.Quote?
+            if let reply = like.inReplyTo {
+                if case let .ready(content, sender, _, _, _) = reply.event() {
+                    quote = .init(sender: sender, text: ChatMessage.preview(content), eventID: reply.eventId())
+                } else {
+                    quote = .init(sender: "", text: "Сообщение", eventID: reply.eventId()) // исходное ещё не загружено
+                    if let eventID, quoted.insert(eventID).inserted { Task { [timeline] in try? await timeline.fetchDetailsForEvent(eventId: eventID) } }
+                }
+            }
             let status: ChatMessage.Status = switch event.localSendState {
             case .notSentYet: .sending
             // Нет связи: сообщение уйдёт само, когда она вернётся.
@@ -187,7 +225,7 @@ public final class ChatTimeline: @unchecked Sendable {
                 id: roomID + item.uniqueId().id, eventID: eventID, sender: event.sender, isOwn: event.isOwn, text: text, date: event.timestamp.date,
                 isEdited: edited, isContent: isContent, quote: quote,
                 reactions: event.reactions.map { r in .init(emoji: r.key, count: r.senders.count, isMine: r.senders.contains { $0.senderId == me }) },
-                attachment: attachment, event: nil, progress: progress, status: status))
+                attachment: attachment, contact: contact, event: nil, progress: progress, status: status))
         }
         if let readUpTo {
             for i in messages.indices where i <= readUpTo && messages[i].isOwn && messages[i].status == .sent { messages[i].status = .read }
@@ -242,13 +280,14 @@ public final class ChatTimeline: @unchecked Sendable {
         return changed
     }
 
-    public func send(_ text: String, replyTo eventID: String? = nil) async throws {
+    public func send(_ text: String, replyTo eventID: String? = nil) async throws { try await send(content(text), replyTo: eventID) }
+    public func send(_ card: ContactCard, replyTo eventID: String? = nil) async throws {
+        try await send(messageEventContentFromHtml(body: card.body, htmlBody: card.html), replyTo: eventID)
+    }
+
+    private func send(_ content: RoomMessageEventContentWithoutRelation, replyTo eventID: String?) async throws {
         try await requireEncryption()
-        if let eventID {
-            _ = try await timeline.sendReply(msg: content(text), eventId: eventID)
-        } else {
-            _ = try await timeline.send(msg: content(text))
-        }
+        if let eventID { _ = try await timeline.sendReply(msg: content, eventId: eventID) } else { _ = try await timeline.send(msg: content) }
     }
 
     private func sendHandle(_ id: String) throws -> SendHandle {
