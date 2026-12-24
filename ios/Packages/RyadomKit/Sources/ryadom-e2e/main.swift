@@ -179,7 +179,10 @@ func strangers(_ admin: Phone, _ mama: Phone, _ papa: Phone, open: GateClient, r
     friend.matrix.onChats = { [chats = friend.chats] in chats.set($0) }
     let id: String = friend.matrix.userID, papaID: String = papa.matrix.userID, name = "marina_" + tag
     let mine = try await mama.gate.members(), hers = try await friend.gate.members(), others = try await admin.gate.members(), all = try await admin.gate.everyone()
-    try check("пригласившая и гостья видят друг друга", mine.contains { $0.userId == id && $0.note == "подруга" } && Set(hers.map(\.userId)) == [id, mama.matrix.userID])
+    try check("пригласившая и гостья видят друг друга", mine.contains { $0.userId == id && $0.note == "подруга" } && Set(hers.filter { !$0.isAdmin }.map(\.userId)) == [id, mama.matrix.userID]) // на стенде остаются администраторы прежних прогонов
+    let boss: String = admin.matrix.userID
+    try check("администратор есть в контактах сам", hers.contains { $0.userId == boss && $0.isAdmin })
+    do { try await friend.gate.removeContact(boss); try check("администратора из контактов не убрать", false) } catch let e as GateError { try check("администратора из контактов не убрать", e.code == "admin_contact") }
     try check("у администратора её нет в контактах, но есть в общем списке", !others.contains { $0.userId == id } && all.contains { $0.userId == id && $0.invitedBy == mama.matrix.userID })
     let me = try await friend.gate.setUsername("@" + name.uppercased())
     try check("короткое имя принято", me.username == name && me.canInvite == true)
