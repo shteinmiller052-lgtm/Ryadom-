@@ -123,6 +123,11 @@ public final class MatrixSession: @unchecked Sendable {
         get { queue.sync { held } }
         set { queue.sync { held = newValue } }
     }
+    private var running: Set<String> = []
+    var resumed: Set<String> {
+        get { queue.sync { running } }
+        set { queue.sync { running = newValue } }
+    }
     private let pins: PinStore
     let book: RoomBook
     private let arrivals: Arrivals
@@ -362,6 +367,8 @@ public final class MatrixSession: @unchecked Sendable {
 
     public func start() async throws {
         if let sync { await sync.start(); return }
+        // Неушедшее в прошлый раз ждёт проверки состава чатов: очереди включит `resumeQueues`, когда появится связь.
+        await client.enableAllSendQueues(enable: false)
         handles = [] // прошлая попытка могла оборваться на середине
         // Подписка на сигналы раньше синхронизации, иначе можно потерять предложение звонка.
         handles.append(client.subscribeToCustomToDeviceMessages(eventTypes: [CallSignal.eventType], listener: SignalObserver { [weak self] message in

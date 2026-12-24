@@ -251,7 +251,7 @@ struct RemoveSheet: View {
                 .listRowBackground(Color.field)
             }
             .clearList()
-            .navigationTitle("Удалить \(member.displayName)?").navigationBarTitleDisplayMode(.inline)
+            .navigationTitle("Удаление").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Отмена") { dismiss() }.disabled(isBusy) } }
         }
         .interactiveDismissDisabled(isBusy)
