@@ -108,6 +108,8 @@ public final class MatrixSession: @unchecked Sendable {
     private var joining: Set<String> = []
     private var generation = 0
     private var sendFailures = 0
+    /// Меняется только в `queue`.
+    private var refilling: Task<Void, Never>?
     /// У кого при прошлой проверке ещё не было ключа. Меняется только в `queue`.
     private var newcomers: Set<String> = []
     private let queue = DispatchQueue(label: "ryadom.rooms")
@@ -326,6 +328,12 @@ public final class MatrixSession: @unchecked Sendable {
         func onMessage(message: ToDeviceMessage) { f(message) }
     }
 
+    private final class IgnoredObserver: IgnoredUsersListener {
+        let f: @Sendable () -> Void
+        init(_ f: @escaping @Sendable () -> Void) { self.f = f }
+        func call(ignoredUserIds _: [String]) { f() }
+    }
+
     private final class QueueObserver: SendQueueRoomErrorListener {
         let f: @Sendable () -> Void
         init(_ f: @escaping @Sendable () -> Void) { self.f = f }
@@ -353,6 +361,13 @@ public final class MatrixSession: @unchecked Sendable {
             queue.async {
                 self.sendFailures += 1
                 self.resumeSending(after: min(3 * pow(1.7, Double(self.sendFailures - 1)), 60))
+            }
+        }))
+        handles.append(client.subscribeToIgnoredUsers(listener: IgnoredObserver { [weak self] in
+            guard let self else { return }
+            queue.async {
+                self.refilling?.cancel()
+                self.refilling = Task { await self.refill() }
             }
         }))
         let service = try await client.syncService().withOfflineMode().withSharePos(enable: true).finish()
@@ -410,6 +425,26 @@ public final class MatrixSession: @unchecked Sendable {
                 }
             }
             Task { await self.publish(snapshot, current) }
+        }
+    }
+
+    /// Когда меняется список заблокированных, SDK стирает сохранённую переписку всех комнат, и строки чатов пустеют.
+    /// Догружаем последние сообщения, не дожидаясь, пока чат откроют.
+    private func refill() async {
+        for pause in [0.5, 2, 6] { // стирание идёт не сразу, а сеть может подвести
+            try? await Task.sleep(for: .seconds(pause))
+            for room in client.rooms() where room.membership() == .joined {
+                guard !Task.isCancelled else { return }
+                guard await Self.lastMessage(room) == nil, let timeline = try? await room.timeline() else { continue }
+                for _ in 0 ..< 3 { // последними могли быть служебные события
+                    guard let isStart = try? await timeline.paginateBackwards(numEvents: 20), !isStart, await Self.lastMessage(room) == nil else { break }
+                }
+            }
+            queue.async {
+                self.generation += 1
+                let snapshot = self.rooms, current = self.generation
+                Task { await self.publish(snapshot, current) }
+            }
         }
     }
 
