@@ -153,21 +153,22 @@ class AppModel(val app: RyadomApplication, val crashes: Crashes) {
     private var messages = NewMessages()
     private var isVisible = false
 
-    /** Кто когда был в сети. */
+    /** Кто когда был онлайн. */
     val seen = mutableStateMapOf<String, LastSeen>()
     /** Чьё время сейчас на экране. */
-    private val watched = mutableListOf<String>()
+    private val watched = mutableStateListOf<String>()
     private var attending: Job? = null
     private var presenceIsQuietUntil = 0L
 
     /** Пока человек на экране, его время обновляется. Вызвавший снимает наблюдение через `unwatch`. */
     fun watch(user: String) { watched += user; if (isVisible) attend() }
     fun unwatch(user: String) { watched -= user }
+    fun isOnline(user: String) = link == LinkState.Online && user in watched && seen[user]?.online == true
 
     /** «В сети» только пока приложение открыто на экране: служба соединения не считается. */
     private fun attend() {
         attending?.cancel()
-        attending = scope.launch { while (true) { report(active = true); delay(20_000) } }
+        attending = scope.launch { delay(150); while (true) { report(active = true); delay(20_000) } }
     }
     private suspend fun report(active: Boolean) {
         if (!isSignedIn || me?.hasDirectory != true || System.currentTimeMillis() < presenceIsQuietUntil) return

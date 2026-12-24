@@ -166,7 +166,7 @@ fun ChatsScreen(model: AppModel, activity: MainActivity, space: PaddingValues) {
             items(chats, { it.id }) { ChatRow(model, it, Modifier.animateItem()) }
             if (others.isNotEmpty()) {
                 item { SectionTitle("Контакты") }
-                items(others, { "contact " + it.userId }) { member -> ContactRow(member, null, { model.searches.clear(); model.openChat(member.userId) }) }
+                items(others, { "contact " + it.userId }) { member -> ContactRow(model, member, null, { model.searches.clear(); model.openChat(member.userId) }) }
             }
             if (query != null) {
                 item { SectionTitle(if (found?.person == null) "Поиск по короткому имени" else "Найден по короткому имени") }
@@ -337,6 +337,7 @@ fun ChatScreen(model: AppModel, activity: MainActivity, roomId: String) {
     /** Пишет тот, кого в контактах нет. */
     val stranger = peerId?.takeIf { peer == null && model.me?.hasDirectory == true }
     var isBlocking by remember { mutableStateOf(false) }
+    var isActing by remember { mutableStateOf(false) }
     LaunchedEffect(stranger) { stranger?.let { model.lookUp(it) } }
 
     /** Проверки состава идут по очереди: начатая раньше не должна вернуть уже закрытую карточку. */
@@ -506,8 +507,8 @@ fun ChatScreen(model: AppModel, activity: MainActivity, roomId: String) {
                 val source = remember { MutableInteractionSource() }
                 val depth = pressDepth(source)
                 Box(Modifier.weight(1f), Alignment.Center) {
-                    Row(Modifier.glass(CircleShape, pressed = { depth.value * .5f }).clickable(source, null, peer != null || stranger != null || summary?.isGroup == true, if (summary?.isGroup == true) "О группе" else "Открыть профиль") { if (summary?.isGroup == true) model.pages += Page.Group(summary.id) else peerId?.let { model.pages += Page.Profile(it) } }.heightIn(min = 48.dp).padding(start = 5.dp, end = 18.dp, top = 4.dp, bottom = 4.dp), Arrangement.spacedBy(9.dp), Alignment.CenterVertically) {
-                        Avatar(title, peerId ?: roomId, 38.dp)
+                    Row(Modifier.glass(CircleShape, pressed = { depth.value * .5f }).clickable(source, null, peer != null || stranger != null || summary?.isGroup == true, if (summary?.isGroup == true) "О группе" else "Действия в чате") { if (summary?.isGroup == true) model.pages += Page.Group(summary.id) else { keyboard?.hide(); isActing = true } }.heightIn(min = 48.dp).padding(start = 5.dp, end = 18.dp, top = 4.dp, bottom = 4.dp), Arrangement.spacedBy(9.dp), Alignment.CenterVertically) {
+                        if (peerId != null) LiveAvatar(model, title, peerId, 38.dp, ring = Theme.colors.panel) else Avatar(title, roomId, 38.dp)
                         Column {
                             Name(title)
                             val seen = peer?.let { seenText(model, it.userId, isBrief = true) }
@@ -556,7 +557,7 @@ fun ChatScreen(model: AppModel, activity: MainActivity, roomId: String) {
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
-                    if (editing == null && recording == null && note == null) GlassAction(Glyphs.Attach, "Прикрепить фото, видео или файл", Modifier.padding(bottom = 4.dp), ink = Theme.colors.text, enabled = pending.size < Attachments.LIMIT) { isAttaching = true }
+                    if (editing == null && recording == null && note == null) GlassAction(Glyphs.Attach, "Прикрепить фото, видео или файл", size = FIELD, ink = Theme.colors.text, enabled = pending.size < Attachments.LIMIT) { isAttaching = true }
                     Column(Modifier.weight(1f).glass(InputShape)) {
                         (editing ?: replyTo)?.let { context ->
                             Row(Modifier.fillMaxWidth().padding(start = 14.dp, top = 2.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
@@ -569,25 +570,25 @@ fun ChatScreen(model: AppModel, activity: MainActivity, roomId: String) {
                             }
                         }
                         if (pending.isNotEmpty() && editing == null) PendingRow(pending) { model.files.remove(roomId, it) }
-                        Row(Modifier.padding(4.dp), Arrangement.spacedBy(4.dp), Alignment.Bottom) {
+                        Row(verticalAlignment = Alignment.Bottom) {
                             if (recording != null) RecordingLine(recording, { shift }, onCancel = model.recorder::cancel, onStop = model.recorder::keep)
                             else if (note != null && editing == null) NoteLine(model, note) { model.recorder.discard(roomId) }
                             else {
-                            IconAction(if (hasPanel) Glyphs.Keyboard else Glyphs.Smile, if (hasPanel) "Клавиатура" else "Стикеры и эмодзи", shape = CircleShape, tint = Theme.colors.text.copy(alpha = .7f)) {
+                            IconAction(if (hasPanel) Glyphs.Keyboard else Glyphs.Smile, if (hasPanel) "Клавиатура" else "Стикеры и эмодзи", size = FIELD, shape = CircleShape, tint = Theme.colors.text.copy(alpha = .7f)) {
                                 isSearching = false
                                 if (hasPanel) { hasPanel = false; focus.requestFocus(); keyboard?.show() } else { keyboard?.hide(); hasPanel = true }
                             }
                             val style = LocalTextStyle.current.copy(color = Theme.colors.text, fontSize = maxOf(16, model.look.textSize).sp, lineHeight = 1.35.em)
-                            BasicTextField(field, { field = it }, Modifier.weight(1f).focusRequester(focus).heightIn(min = 48.dp).padding(end = 10.dp, top = 12.dp, bottom = 12.dp), textStyle = style, maxLines = 6,
+                            BasicTextField(field, { field = it }, Modifier.weight(1f).focusRequester(focus).heightIn(min = FIELD).padding(end = 6.dp, top = 11.dp, bottom = 11.dp), textStyle = style, maxLines = 6,
                                 cursorBrush = SolidColor(Accent), keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences),
                                 decorationBox = { inner -> Box { if (draft.isEmpty()) Text(if (pending.isNotEmpty()) "Подпись" else "Сообщение", style = style, color = Theme.colors.text.copy(alpha = .62f)); inner() } })
                             }
                             // Кнопка записи остаётся на месте, пока её держит палец.
                             if (editing == null && (recording != null && !recording.isFree || recording == null && note == null && draft.isBlank() && pending.isEmpty()))
                                 MicButton(model, activity, roomId, enabled = timeline != null, onShift = { shift = it }, onSend = ::sendVoice)
-                            else if (editing == null && (recording != null || note != null)) IconAction(Glyphs.Send, "Отправить голосовое", shape = CircleShape, fill = Deep, tint = Color.White, enabled = timeline != null) { model.player.stop(); sendVoice() }
+                            else if (editing == null && (recording != null || note != null)) IconAction(Glyphs.Send, "Отправить голосовое", size = FIELD, glyph = 22.dp, inset = 4.dp, shape = CircleShape, fill = Deep, tint = Color.White, enabled = timeline != null) { model.player.stop(); sendVoice() }
                             else
-                            IconAction(if (editing == null) Glyphs.Send else Glyphs.Check, "Отправить", shape = CircleShape, fill = Deep, tint = Color.White, enabled = timeline != null && if (pending.isNotEmpty() && editing == null) pending.all { it.ready != null } else draft.isNotBlank(), onClick = ::send)
+                            IconAction(if (editing == null) Glyphs.Send else Glyphs.Check, "Отправить", size = FIELD, glyph = 22.dp, inset = 4.dp, shape = CircleShape, fill = Deep, tint = Color.White, enabled = timeline != null && if (pending.isNotEmpty() && editing == null) pending.all { it.ready != null } else draft.isNotBlank(), onClick = ::send)
                         }
                     }
                 }
@@ -595,6 +596,7 @@ fun ChatScreen(model: AppModel, activity: MainActivity, roomId: String) {
             }
         }
     }
+    if (isActing && peerId != null) ChatActions(model, summary?.id ?: roomId, peerId) { isActing = false }
     if (isBlocking && stranger != null) Block(model, stranger) { isBlocking = false }
     if (isAttaching) AttachSheet(activity, roomId, onContact = if (model.me?.hasDirectory == true) { { isPickingContact = true } } else null) { isAttaching = false }
     if (isPickingContact) ContactSheet(model, { isPickingContact = false }) { card ->
@@ -840,7 +842,25 @@ private fun Mark(message: ChatMessage, onPhoto: Boolean = false) {
     }
 }
 
-private val InputShape = RoundedCornerShape(28.dp)
+/** Что можно сделать в этом чате. Всё о самом человеке живёт в его профиле. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ChatActions(model: AppModel, room: String, user: String, onClose: () -> Unit) = ModalBottomSheet(onClose, containerColor = Theme.colors.canvas, shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)) {
+    val name = model.name(user)
+    fun open(page: Page) { onClose(); model.pages += page }
+    Column(Modifier.padding(horizontal = 8.dp).navigationBarsPadding().padding(bottom = 12.dp)) {
+        Row(Modifier.padding(start = 12.dp, end = 12.dp, bottom = 10.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+            LiveAvatar(model, name, user, 48.dp)
+            Column { Name(name); seenText(model, user)?.let { Small(it) } }
+        }
+        if (model.me?.hasDirectory == true) InfoRow(Glyphs.Share, "Поделиться контактом") { onClose(); model.shareContact(user) }
+        InfoRow(Glyphs.Search, "Поиск по сообщениям") { open(Page.Find(room)) }
+        InfoRow(Glyphs.Image, "Фото, видео и файлы") { open(Page.Media(room)) }
+        InfoRow(Glyphs.People, "Перейти в профиль") { open(Page.Profile(user)) }
+    }
+}
+
+private val InputShape = RoundedCornerShape(FIELD / 2)
 
 /** Звонок в переписке: справа свой, слева чужой. Касание перезванивает. */
 @Composable

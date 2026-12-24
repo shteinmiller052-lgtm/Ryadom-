@@ -11,7 +11,7 @@ import kotlinx.serialization.Serializable
 @Serializable data class LastSeen(val userId: String, val online: Boolean = false, /** Секунды, ноль: ещё ни разу. */ val lastSeen: Long = 0) {
     /** Подпись под именем, общая с iPhone. `null`, если сказать нечего. */
     fun text(now: Instant = Instant.now(), zone: ZoneId = ZoneId.systemDefault(), /** Для узкой шапки чата: «был(а) вчера в 14:20». */ isBrief: Boolean = false): String? {
-        if (online) return "в сети"
+        if (online) return "онлайн"
         if (lastSeen <= 0) return null
         val was = if (isBrief) "был(а)" else "был(а) в сети"
         val at = Instant.ofEpochSecond(lastSeen)

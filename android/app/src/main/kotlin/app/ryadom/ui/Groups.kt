@@ -164,7 +164,7 @@ fun GroupScreen(model: AppModel, room: String) {
             if (group?.canAdd == true) item { InfoRow(Glyphs.Plus, "Добавить людей") { model.pages += Page.AddPeople(room) } }
             item {
                 InfoRow(Glyphs.Image, "Фото, видео и файлы", "Всё, что присылали в этот чат") { model.pages += Page.Media(room) }
-                InfoRow(Glyphs.Search, "Поиск по переписке", "Ищет на этом телефоне, сервер запроса не видит") { model.pages += Page.Find(room) }
+                InfoRow(Glyphs.Search, "Поиск по сообщениям", "Ищет на этом телефоне, сервер запроса не видит") { model.pages += Page.Find(room) }
             }
             item { SectionTitle("Участники") }
             if (group == null) item { Box(Modifier.fillMaxWidth().padding(24.dp), Alignment.Center) { CircularProgressIndicator(color = Accent) } }

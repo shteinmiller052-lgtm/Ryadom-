@@ -27,7 +27,7 @@ suspend fun archive(args: Array<String>) {
     val nina = two.matrix.userId; val misha = one.matrix.userId
     check("пока не заходила", one.gate.presence(true, listOf(nina)).single().run { !online && text() == null })
     two.gate.presence(true, emptyList())
-    check("в сети", one.gate.presence(true, listOf(nina)).single().text() == "в сети")
+    check("в сети", one.gate.presence(true, listOf(nina)).single().text() == "онлайн")
     check("и меня видно", two.gate.presence(true, listOf(misha)).single().online)
     two.gate.presence(false, emptyList())
     check("ушла", one.gate.presence(true, listOf(nina)).single().text() == "был(а) в сети только что")

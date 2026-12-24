@@ -30,6 +30,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.*
@@ -72,6 +73,7 @@ val Accent = Color(0xFF3390EC)
 /** Кнопки с белым текстом и счётчики. */
 val Deep = Color(0xFF2481CC)
 val Danger = Color(0xFFE5484D)
+val Online = Color(0xFF34C759)
 val Night = Color(0xFF17212B)
 
 @Immutable
@@ -149,6 +151,8 @@ fun Modifier.chatWall(hasPattern: Boolean): Modifier {
     }
 }
 
+/** Высота поиска и поля сообщения в одну строку. */
+val FIELD = 44.dp
 val CardShape = RoundedCornerShape(16.dp)
 val PanelShape = RoundedCornerShape(20.dp)
 /** Спокойная подложка для полей ввода и вставок. */
@@ -186,10 +190,10 @@ private val LocalRipple = androidx.compose.foundation.LocalIndication
 /** Кнопка из одного значка. Без `fill` она прозрачная. */
 @Composable
 fun IconAction(icon: ImageVector, title: String, modifier: Modifier = Modifier, size: Dp = 48.dp, glyph: Dp = 24.dp, shape: CornerBasedShape = CardShape, fill: Color = Color.Transparent, tint: Color = Theme.colors.link,
-               enabled: Boolean = true, onClick: () -> Unit) {
+               /** Насколько круг `fill` меньше места для касания. */ inset: Dp = 0.dp, enabled: Boolean = true, onClick: () -> Unit) {
     val source = remember { MutableInteractionSource() }
     Box(
-        modifier.size(size).alpha(if (enabled) 1f else .45f).press(source, .93f).clip(shape).background(fill)
+        modifier.size(size).alpha(if (enabled) 1f else .45f).press(source, .93f).clip(shape).then(if (inset > 0.dp) Modifier.drawBehind { drawCircle(fill, this.size.minDimension / 2 - inset.toPx()) } else Modifier.background(fill))
             .clickable(source, LocalRipple.current, enabled, role = Role.Button, onClick = onClick).semantics { contentDescription = title },
         Alignment.Center,
     ) { Icon(icon, null, Modifier.size(glyph), tint = tint) }
@@ -241,6 +245,13 @@ fun Avatar(name: String, id: String, size: Dp = 54.dp, modifier: Modifier = Modi
     }
 }
 
+/** Человек с зелёным кружком, пока он онлайн. */
+@Composable
+fun LiveAvatar(model: AppModel, name: String, user: String, size: Dp, ring: Color = Theme.colors.canvas) = Box {
+    Avatar(name, user, size)
+    if (model.isOnline(user)) Box(Modifier.align(Alignment.BottomEnd).size(size * .3f).background(ring, CircleShape).padding(2.dp).background(Online, CircleShape).semantics { contentDescription = "Онлайн" })
+}
+
 @Composable fun Title(text: String, modifier: Modifier = Modifier) = Text(text, modifier.semantics { heading() }, fontSize = 24.sp, lineHeight = 30.sp, letterSpacing = (-.01).em, fontWeight = FontWeight.Bold)
 @Composable fun Name(text: String, modifier: Modifier = Modifier, color: Color = Color.Unspecified) =
     Text(text, modifier, color = color, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
@@ -259,17 +270,15 @@ fun BigField(value: String, onChange: (String) -> Unit, hint: String, modifier: 
 private fun fieldColors() = TextFieldDefaults.colors(focusedContainerColor = Theme.colors.field, unfocusedContainerColor = Theme.colors.field, cursorColor = Accent,
     focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent)
 
-/** Поиск. Капсула тонкая, а касаться можно и чуть мимо неё. */
+/** Поиск. Такая же капсула, как поле сообщения. */
 @Composable
 fun SearchField(value: String, onChange: (String) -> Unit, modifier: Modifier = Modifier) {
     val ink = LocalTextStyle.current.copy(color = Theme.colors.text, fontSize = 16.sp, lineHeight = 20.sp)
     BasicTextField(value, onChange, modifier.fillMaxWidth(), textStyle = ink, singleLine = true, cursorBrush = SolidColor(Accent), decorationBox = { inner ->
-        Box(Modifier.heightIn(min = 44.dp), Alignment.Center) {
-            Row(Modifier.fillMaxWidth().background(Theme.colors.field, CircleShape).heightIn(min = 36.dp).padding(start = 12.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-                Icon(Glyphs.Search, null, Modifier.size(18.dp), tint = Theme.colors.secondary)
-                Box(Modifier.weight(1f).padding(vertical = 6.dp)) { if (value.isEmpty()) Text("Найти", style = ink, color = Theme.colors.secondary); inner() }
-                if (value.isNotEmpty()) Box(Modifier.size(40.dp, 36.dp).clip(CircleShape).clickable(role = Role.Button) { onChange("") }.semantics { contentDescription = "Очистить" }, Alignment.Center) { Icon(Glyphs.Close, null, Modifier.size(16.dp), tint = Theme.colors.secondary) }
-            }
+        Row(Modifier.fillMaxWidth().background(Theme.colors.field, CircleShape).heightIn(min = FIELD).padding(start = 14.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+                Icon(Glyphs.Search, null, Modifier.size(20.dp), tint = Theme.colors.secondary)
+                Box(Modifier.weight(1f).padding(vertical = 8.dp)) { if (value.isEmpty()) Text("Найти", style = ink, color = Theme.colors.secondary); inner() }
+                if (value.isNotEmpty()) Box(Modifier.size(FIELD).clip(CircleShape).clickable(role = Role.Button) { onChange("") }.semantics { contentDescription = "Очистить" }, Alignment.Center) { Icon(Glyphs.Close, null, Modifier.size(16.dp), tint = Theme.colors.secondary) }
         }
     })
 }

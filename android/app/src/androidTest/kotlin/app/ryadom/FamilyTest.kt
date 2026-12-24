@@ -646,7 +646,9 @@ class FamilyTest {
         shot("search-jump")
 
         runBlocking { katya.gate.presence(true, emptyList()) }
-        text("в сети")
+        text("онлайн")
+        find(By.descContains("Онлайн"), "зелёный кружок на фото")
+        shot("online")
         runBlocking { katya.gate.presence(false, emptyList()) }
         text("был(а)")
         val photo = File(app.cacheDir, "двор.jpg").apply { writeBytes(portrait()) }
@@ -657,8 +659,8 @@ class FamilyTest {
             waitFor("вложения ушли") { hers.messages.value.count { it.media != null && it.eventId != null } == 2 }
         }
         press { text("был(а)") }
-        text("Сквозное шифрование")
-        shot("seen")
+        text("Поиск по сообщениям")
+        shot("chat-actions")
         tap("Фото, видео и файлы")
         val tile = By.descStartsWith("Фотография, ")
         find(tile, "снимок в списке вложений")

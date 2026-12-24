@@ -50,7 +50,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-/** «в сети» или когда человек заходил. `null`, если сервер об этом не рассказывает. */
+/** «онлайн» или когда человек заходил. `null`, если сервер об этом не рассказывает. */
 @Composable
 fun seenText(model: AppModel, user: String, isBrief: Boolean = false): String? {
     DisposableEffect(user) { model.watch(user); onDispose { model.unwatch(user) } }
@@ -154,7 +154,7 @@ fun FindScreen(model: AppModel, room: String) {
     val hits = findIn(model, search, room)
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { if (search.isEmpty()) { delay(300); runCatching { focus.requestFocus() } } }
-    PageFrame(model, "Поиск по переписке") {
+    PageFrame(model, "Поиск по сообщениям") {
         Column(Modifier.column().fillMaxHeight()) {
             SearchField(search, { model.searches[room] = it }, Modifier.padding(8.dp).focusRequester(focus))
             LazyColumn(Modifier.weight(1f).fillMaxWidth().imePadding(), contentPadding = PaddingValues(8.dp, 0.dp, 8.dp, 24.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding())) {

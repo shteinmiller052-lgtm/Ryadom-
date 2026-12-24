@@ -125,7 +125,7 @@ fun MicButton(model: AppModel, activity: MainActivity, room: String, enabled: Bo
     }
     val session = recorder.active?.takeIf { it.room == room }
     Box(
-        Modifier.size(48.dp).semantics { role = Role.Button; contentDescription = "Записать голосовое"; onClick("Записать") { if (begin()) recorder.free(); true } }
+        Modifier.size(FIELD).semantics { role = Role.Button; contentDescription = "Записать голосовое"; onClick("Записать") { if (begin()) recorder.free(); true } }
             .pointerInput(room) {
                 val left = 110.dp.toPx()
                 val up = 70.dp.toPx()
@@ -156,8 +156,8 @@ fun MicButton(model: AppModel, activity: MainActivity, room: String, enabled: Bo
         Alignment.Center,
     ) {
         val size = 1f + (session?.levels?.lastOrNull() ?: 0f) * .16f
-        Box(Modifier.fillMaxSize().graphicsLayer { if (session != null) { scaleX = size; scaleY = size } }.background(if (session != null) Danger else Deep.copy(alpha = if (enabled) 1f else .45f), CircleShape), Alignment.Center) {
-            Icon(Glyphs.Mic, null, Modifier.size(24.dp), tint = Color.White)
+        Box(Modifier.fillMaxSize().padding(4.dp).graphicsLayer { if (session != null) { scaleX = size; scaleY = size } }.background(if (session != null) Danger else Deep.copy(alpha = if (enabled) 1f else .45f), CircleShape), Alignment.Center) {
+            Icon(Glyphs.Mic, null, Modifier.size(22.dp), tint = Color.White)
         }
     }
 }
@@ -174,9 +174,9 @@ fun LockHint(modifier: Modifier) = Column(modifier.glass(CircleShape).padding(ho
 fun RowScope.RecordingLine(session: VoiceRecorder.Session, shift: () -> Float, onCancel: () -> Unit, onStop: () -> Unit) {
     val screen = LocalView.current
     DisposableEffect(Unit) { screen.keepScreenOn = true; onDispose { screen.keepScreenOn = false } }
-    if (session.isFree) IconAction(Glyphs.Trash, "Удалить запись", tint = Danger, shape = CircleShape, onClick = onCancel) else Spacer(Modifier.width(10.dp))
+    if (session.isFree) IconAction(Glyphs.Trash, "Удалить запись", size = FIELD, tint = Danger, shape = CircleShape, onClick = onCancel) else Spacer(Modifier.width(10.dp))
     val alpha = if (LocalStill.current) 1f else rememberInfiniteTransition("запись").animateFloat(1f, .2f, infiniteRepeatable(tween(700), RepeatMode.Reverse), "точка").value
-    Row(Modifier.weight(1f).height(48.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+    Row(Modifier.weight(1f).height(FIELD), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
         Box(Modifier.size(10.dp).graphicsLayer { this.alpha = alpha }.background(Danger, CircleShape))
         Text(clock(session.elapsed), Modifier.semantics { contentDescription = "Идёт запись" }, style = Digits)
         if (session.isFree) {
@@ -195,7 +195,7 @@ fun RowScope.RecordingLine(session: VoiceRecorder.Session, shift: () -> Float, o
             Text("Влево: отмена", color = Theme.colors.text.copy(alpha = .7f), fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
-    if (session.isFree) IconAction(Glyphs.Stop, "Остановить запись", shape = CircleShape, tint = Theme.colors.text, onClick = onStop)
+    if (session.isFree) IconAction(Glyphs.Stop, "Остановить запись", size = FIELD, shape = CircleShape, tint = Theme.colors.text, onClick = onStop)
 }
 
 /** Запись остановлена: можно прослушать, удалить или отправить. */
@@ -204,9 +204,9 @@ fun RowScope.NoteLine(model: AppModel, note: VoiceNote, onDiscard: () -> Unit) {
     val player = model.player
     val key = note.file.path
     val isOpen = player.current == key
-    IconAction(Glyphs.Trash, "Удалить запись", tint = Danger, shape = CircleShape) { if (isOpen) player.stop(); onDiscard() }
-    IconAction(if (isOpen && player.isPlaying) Glyphs.Pause else Glyphs.Play, if (isOpen && player.isPlaying) "Пауза" else "Прослушать запись", shape = CircleShape) { player.toggle(key) { note.file } }
-    Row(Modifier.weight(1f).height(48.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+    IconAction(Glyphs.Trash, "Удалить запись", size = FIELD, tint = Danger, shape = CircleShape) { if (isOpen) player.stop(); onDiscard() }
+    IconAction(if (isOpen && player.isPlaying) Glyphs.Pause else Glyphs.Play, if (isOpen && player.isPlaying) "Пауза" else "Прослушать запись", size = FIELD, shape = CircleShape) { player.toggle(key) { note.file } }
+    Row(Modifier.weight(1f).height(FIELD), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
         WaveLine(note.wave, { if (player.current == key) player.position.toFloat() / note.duration.coerceAtLeast(1) else 0f }, Accent, Theme.colors.text.copy(alpha = .4f),
             Modifier.weight(1f).pointerInput(key) { detectTapGestures { player.play(key, (it.x / size.width).coerceIn(0f, .99f)) { note.file } } })
         Text(clock(if (isOpen) player.position else note.duration), fontSize = 15.sp, style = Digits)

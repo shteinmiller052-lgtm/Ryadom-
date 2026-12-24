@@ -37,7 +37,7 @@ class TextSearchTest {
         val zone = ZoneId.of("Europe/Moscow")
         val now = Instant.parse("2026-12-24T17:30:00Z") // 20:30 в Москве
         fun text(at: String) = LastSeen("@a:b", lastSeen = Instant.parse(at).epochSecond).text(now, zone)
-        assertEquals("в сети", LastSeen("@a:b", online = true, lastSeen = 5).text(now, zone))
+        assertEquals("онлайн", LastSeen("@a:b", online = true, lastSeen = 5).text(now, zone))
         assertNull(LastSeen("@a:b").text(now, zone))
         assertEquals("был(а) в сети только что", text("2026-12-24T17:29:30Z"))
         assertEquals("был(а) вчера в 23:59", LastSeen("@a:b", lastSeen = Instant.parse("2026-12-23T20:59:00Z").epochSecond).text(now, zone, isBrief = true))

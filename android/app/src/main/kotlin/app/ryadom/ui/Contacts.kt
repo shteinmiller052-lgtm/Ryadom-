@@ -71,15 +71,15 @@ fun ContactsScreen(model: AppModel, activity: MainActivity, space: PaddingValues
         }
         if (admins.isNotEmpty()) {
             item { SectionTitle("Администратор") }
-            items(admins, { it.userId }) { member -> ContactRow(member, null, { open(member.userId) }) { activity.call(member) } }
+            items(admins, { it.userId }) { member -> ContactRow(model, member, null, { open(member.userId) }) { activity.call(member) } }
         }
         if (soon.isNotEmpty() && search.isBlank()) {
             item { SectionTitle("Скоро день рождения") }
-            items(soon, { "soon " + it.first.userId }) { (member, days) -> ContactRow(member, Birthday.left(days), { open(member.userId) }) }
+            items(soon, { "soon " + it.first.userId }) { (member, days) -> ContactRow(model, member, Birthday.left(days), { open(member.userId) }) }
         }
         letters.forEach { (letter, group) ->
             item(letter) { SectionTitle(letter) }
-            items(group, { it.userId }) { member -> ContactRow(member, null, { open(member.userId) }) { activity.call(member) } }
+            items(group, { it.userId }) { member -> ContactRow(model, member, null, { open(member.userId) }) { activity.call(member) } }
         }
         if (query != null) {
             item { SectionTitle(if (found?.person == null) "Поиск по короткому имени" else "Найден по короткому имени") }
@@ -115,9 +115,10 @@ fun FoundRow(model: AppModel, query: String, found: Found?, onOpen: (String) -> 
 }
 
 @Composable
-fun ContactRow(member: Member, note: String?, onOpen: () -> Unit, onCall: (() -> Unit)? = null) = Row(verticalAlignment = Alignment.CenterVertically) {
+fun ContactRow(model: AppModel, member: Member, note: String?, onOpen: () -> Unit, onCall: (() -> Unit)? = null) = Row(verticalAlignment = Alignment.CenterVertically) {
+    DisposableEffect(member.userId) { model.watch(member.userId); onDispose { model.unwatch(member.userId) } }
     Row(Modifier.weight(1f).clip(CardShape).clickable(onClick = onOpen).padding(horizontal = 12.dp, vertical = 8.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-        Avatar(member.displayName, member.userId, 42.dp)
+        LiveAvatar(model, member.displayName, member.userId, 42.dp)
         Column(Modifier.weight(1f)) {
             Name(member.displayName)
             (member.birthday?.shown ?: member.username?.ifEmpty { null }?.let { "@$it" })?.let { Small(it) }
