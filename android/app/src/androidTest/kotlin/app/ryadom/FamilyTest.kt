@@ -458,6 +458,12 @@ class FamilyTest {
             katya.signIn(request, server)
         }
         waitFor("новый контакт появился сам", 40) { model.contacts.any { it.displayName == "Катя" } }
+        // Ей звонят до первого сообщения. Её телефон, как прежние версии, ключей звонящего ещё не знает и первое предложение отбрасывает
+        instrumentation.runOnMainSync { model.calls.start(model.contacts.single { it.displayName == "Катя" }) }
+        val early = checkNotNull(model.calls.current).id
+        waitFor("звонок дошёл до новичка", 40) { katya.has(early, CallSignal.Body.Offer::class.java) }
+        runBlocking { katya.gate.declineCall(early) }
+        waitFor("новичок отклонил звонок") { model.calls.current == null }
         val hers = runBlocking { katya.matrix.chat(katya.matrix.directRoom(admin.matrix.userId)).also { it.open() } }
         // Чат, в котором ещё не писали, стоит в списке рядом с обычным: на этом падала версия 6
         waitFor("пустой чат в списке") { model.chats.size == 2 && model.chats.any { it.date == null } }
@@ -476,7 +482,7 @@ class FamilyTest {
         tap("Звонки")
         text("Пропущенный")
         shot("calls")
-        assertEquals(3, model.calls.history.size)
+        assertEquals(4, model.calls.history.size)
         tap("Настройки")
         text("Оформление")
         shot("settings")
@@ -665,6 +671,6 @@ class FamilyTest {
         press { text("Сообщение во сне") }
         text("Всё хорошо, мама!")
         shot("restart-chat")
-        assertEquals(3, app.model.calls.history.size)
+        assertEquals(4, app.model.calls.history.size)
     }
 }

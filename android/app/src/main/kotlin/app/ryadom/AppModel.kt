@@ -144,7 +144,9 @@ class AppModel(val app: RyadomApplication, val crashes: Crashes) {
     val contacts get() = members.filter { it.userId != me?.userId }
     val unread get() = chats.sumOf { it.unread }
     val isSignedIn get() = stage == Stage.Main || stage == Stage.NeedsRecovery
-    fun name(user: String) = members.firstOrNull { it.userId == user }?.displayName ?: "Участник"
+    /** Чат с новым человеком приходит раньше, чем обновятся контакты: тогда имя берётся из чата. */
+    fun name(user: String) = members.firstOrNull { it.userId == user }?.displayName
+        ?: chats.firstOrNull { it.peerId == user }?.title?.takeUnless { it.isBlank() || user.startsWith("@" + it.removePrefix("@")) } ?: "Участник"
     fun isMember(user: String) = members.any { it.userId == user }
     fun title(chat: ChatSummary) = chat.peerId?.let(::name) ?: chat.title
 
@@ -280,7 +282,8 @@ class AppModel(val app: RyadomApplication, val crashes: Crashes) {
         for (chat in list) if (chat.isGroup && chat.photo != chats.firstOrNull { it.id == chat.id }?.photo) scope.launch { photos.refresh(chat.id, isOpen = true) }
         chats = list
         // Написал тот, кого в списке ещё нет: он вошёл недавно.
-        if (list.mapNotNull { it.peerId }.filter { !isMember(it) }.any(asked::add)) scope.launch { refresh() }
+        val strangers = list.mapNotNull { it.peerId }.filter { !isMember(it) }
+        if (strangers.count(asked::add) > 0) scope.launch { for (pause in listOf(0L, 2000L, 5000L, 15_000L)) { delay(pause); if (strangers.all(::isMember)) break; refresh() } }
         val result = messages.update(list, openRoom.takeIf { isVisible && !isLocked })
         result.clear.forEach(notices::clearRoom)
         // Сначала запоминаем: уведомление, которое не удалось показать, не должно повторяться при каждом запуске.
@@ -410,7 +413,7 @@ class AppModel(val app: RyadomApplication, val crashes: Crashes) {
 
     suspend fun refresh() {
         try {
-            val gate = connect().gate
+            val (matrix, gate) = connect().let { it.matrix to it.gate }
             val (self, all) = coroutineScope {
                 val a = async { gate.me() }
                 val b = async { gate.members() }
@@ -419,6 +422,9 @@ class AppModel(val app: RyadomApplication, val crashes: Crashes) {
             if (self != me) { me = self; save("me", Me.serializer(), self) }
             if (me?.isAdmin == true && !isVisible && members.isNotEmpty()) all.filter { new -> members.none { it.userId == new.userId } }.forEach { notices.joined(it) }
             if (all != members) { members = all; save("members", MEMBERS, all) }
+            // Только что вошедшего пропускаем: его телефон может быть ещё не подписан, и запомнился бы таким.
+            val settled = System.currentTimeMillis() / 1000 - 60
+            scope.launch { matrix.meet(all.filter { it.createdAt < settled }.map { it.userId }) }
             if (me?.isAdmin == true) {
                 val known = pendingClaims.map { it.id }.toSet()
                 pendingClaims = gate.pendingClaims().distinctBy { it.id }

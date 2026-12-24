@@ -129,6 +129,8 @@ class MatrixSession private constructor(internal val client: Client, folder: Fil
     private val opening = Mutex()
     /** Кто входил у нас на глазах и когда у него ещё не было ключей. */
     private val entering = ConcurrentHashMap<String, Long>()
+    /** Чьи ключи этот телефон уже знает. */
+    private val met: MutableSet<String> = ConcurrentHashMap.newKeySet()
     private var sync: SyncService? = null
 
     // Ссылки держат подписки SDK живыми.
@@ -254,6 +256,14 @@ class MatrixSession private constructor(internal val client: Client, folder: Fil
         if (runCatching { fingerprint(user) == null }.getOrDefault(false)) { entering[user] = now; return true }
         // Ключ человека появляется чуть раньше подписи его телефона, а без подписи сообщение ему не зашифровать.
         return now - (entering[user] ?: return false) < 5000
+    }
+
+    /**
+     * Узнаёт ключи людей заранее. Сигнал звонка от человека, чьих ключей телефон ещё не видел, SDK молча отбрасывает,
+     * а без общего чата сам он эти ключи не запросит: до новичка нельзя было бы дозвониться.
+     */
+    suspend fun meet(users: List<String>) {
+        for (user in users) if (user != userId && user !in met && runCatching { fingerprint(user) != null }.getOrDefault(false)) met += user
     }
 
     suspend fun acceptIdentity(user: String) = pins.accept(user, fingerprint(user) ?: throw MatrixError.NotReady())

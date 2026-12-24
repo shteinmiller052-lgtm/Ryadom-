@@ -37,6 +37,8 @@ class GateError(val code: String, @SerialName("message") val text: String) : Exc
     @Serializable(with = BirthdaySerializer::class) val birthday: Birthday? = null,
     /** Для кого было приглашение. Видит только администратор. */
     val note: String? = null,
+    /** Когда человек вошёл впервые, в секундах. */
+    val createdAt: Long = 0,
 ) {
     val isAdmin get() = role == "admin"
 }

@@ -23,6 +23,7 @@ import app.ryadom.core.CallMachine.EndReason
 import app.ryadom.core.CallMachine.Input
 import app.ryadom.core.CallMachine.Phase
 import app.ryadom.matrix.MatrixError
+import app.ryadom.matrix.MatrixSession
 import java.util.UUID
 import org.webrtc.EglBase
 import org.webrtc.VideoTrack
@@ -53,6 +54,8 @@ class CallCenter(private val model: AppModel) {
         internal var media: CallMedia? = null
         internal var servers: Deferred<List<IceServer>>? = null
         internal var outbox = listOf<CallSignal.Candidate>()
+        /** Уже отправленные кандидаты: они повторяются вместе с предложением. */
+        internal val offered = mutableListOf<CallSignal.Candidate>()
         internal var reconnect: Job? = null
         val startedAt = System.currentTimeMillis()
         var phase by mutableStateOf<Phase>(Phase.Ringing)
@@ -131,11 +134,29 @@ class CallCenter(private val model: AppModel) {
                 gate.startCall(call.id, member.userId, video)
                 send(CallSignal.Body.Offer(sdp, video = call.isCameraOn), call)
                 monitor(call)
+                call.scope.launch { insist(matrix, sdp, call) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 failed(call, e)
             }
+        }
+    }
+
+    /**
+     * Повторяет предложение, пока на той стороне не взяли трубку. Телефон человека, который только что вошёл, ещё не знает наших ключей
+     * и первое предложение отбрасывает. Узнаёт он их из общего чата, поэтому чат создаётся до ответа. Повтор во время вызова ничего не меняет.
+     */
+    private suspend fun insist(matrix: MatrixSession, sdp: String, call: Call) {
+        call.scope.launch { try { matrix.directRoom(call.peer) } catch (e: CancellationException) { throw e } catch (e: Exception) { Log.w(AppModel.TAG, "чат для звонка", e) } }
+        while (true) {
+            delay(3000)
+            if (call.phase != Phase.Ringing || call.machine.peerDevice != null) return
+            try {
+                if (matrix.hasChangedIdentity(call.peer)) throw MatrixError.UntrustedIdentity(call.name) // ключи могли появиться только что
+                send(CallSignal.Body.Offer(sdp, video = call.isCameraOn), call)
+                if (call.offered.isNotEmpty()) send(CallSignal.Body.Candidates(call.offered.toList()), call)
+            } catch (e: CancellationException) { throw e } catch (e: MatrixError.UntrustedIdentity) { return failed(call, e) } catch (e: Exception) { Log.w(AppModel.TAG, "повтор предложения", e) }
         }
     }
 
@@ -256,6 +277,7 @@ class CallCenter(private val model: AppModel) {
             delay(250)
             val batch = call.outbox
             call.outbox = emptyList()
+            call.offered += batch
             for (pause in listOf(0L, 1000L, 3000L)) {
                 delay(pause)
                 try { return@launch send(CallSignal.Body.Candidates(batch), call) } catch (e: CancellationException) { throw e } catch (e: Exception) { Log.w(AppModel.TAG, "кандидаты", e) }

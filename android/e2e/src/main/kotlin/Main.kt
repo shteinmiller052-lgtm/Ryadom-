@@ -297,6 +297,24 @@ suspend fun newcomers(args: Array<String>) {
         wait("$who: звонок дошёл") { b.signals.any { it.first.callId == id && it.second.isTrusted } }
     }
 
+    println("— Новичку звонят до первого сообщения")
+    suspend fun call(a: Phone, b: Phone) = UUID.randomUUID().toString().also { id ->
+        check("ключ собеседника не менялся", !a.matrix.hasChangedIdentity(b.matrix.userId))
+        a.matrix.send(CallSignal(id, a.matrix.deviceId, CallSignal.Body.Offer("O")), b.matrix.userId, null)
+    }
+    fun Phone.hears(id: String) = signals.any { it.first.callId == id && it.second.isTrusted }
+    val (ready, r) = approve("Знает ключи заранее")
+    ready.signIn(r, invite.server); ready.matrix.start()
+    ready.matrix.meet(ready.gate.members().map { it.userId })
+    call(admin, ready).let { id -> wait("первый же звонок дошёл", 5) { ready.hears(id) } }
+    // Прежние версии ключей заранее не узнают: первое предложение теряется, помогают общий чат и повтор
+    val (elder, o) = approve("Старая версия")
+    elder.signIn(o, invite.server); elder.matrix.start()
+    call(admin, elder).let { id -> delay(3000); check("без ключей звонящего предложение теряется", !elder.hears(id)) }
+    admin.matrix.directRoom(elder.matrix.userId)
+    wait("после общего чата повтор доходит", 15) { val id = call(admin, elder); delay(2000); elder.hears(id) }
+    call(elder, admin).let { id -> wait("и обратно", 5) { admin.hears(id) } }
+
     println("— Второй")
     val (second, c2) = approve("Второй")
     second.signIn(c2, invite.server); second.matrix.start()
