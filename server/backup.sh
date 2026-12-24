@@ -4,7 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 umask 077
-keep=14 # сколько последних зашифрованных копий оставлять
+keep=7 # сколько последних зашифрованных копий оставлять
 out=${1:-backups/$(date +%F-%H%M)}
 part=$out.part; rm -rf "$part"; mkdir -p "$part"
 trap 'rm -rf "$part"' EXIT
@@ -15,6 +15,9 @@ else
   echo "Внимание: копия не зашифрована. Создайте ключ: ./backup-key.sh" >&2
   save() { cat > "$part/$1"; }
 fi
+# Копия не должна занять последнее место: без него остановится сам сервер.
+need=$(docker compose exec -T synapse du -sk /data | cut -f1); free=$(df -Pk . | awk 'NR==2 {print $4}')
+(( free > need + ${RESERVE_KB:-3000000} )) || { echo "Копия не сделана: мало места на диске (свободно $((free / 1024)) МБ)" >&2; exit 1; }
 docker compose exec -T postgres pg_dump -U synapse -Fc synapse | save synapse.dump
 docker compose exec -T synapse tar -C /data -cf - signing.key media | save synapse-data.tar
 docker compose exec -T gate gate backup /data/backup.db
