@@ -9,6 +9,7 @@ struct RyadomApp: App {
     var body: some Scene {
         WindowGroup {
             RootView()
+                .modifier(PresenceReporter())
                 .environment(delegate.model)
                 .environment(\.locale, Locale(identifier: "ru_RU"))
                 .tint(Color.link)
@@ -106,6 +107,17 @@ final class CallWindow {
         new.makeKeyAndVisible()
         UIView.animate(withDuration: fade) { new.alpha = 1 }
         window = new
+    }
+}
+
+/// Приложение открыто и разблокировано: человек в сети.
+private struct PresenceReporter: ViewModifier {
+    @Environment(AppModel.self) private var model
+    @Environment(\.scenePhase) private var phase
+    private var isHere: Bool { phase != .background && model.stage == .main && !model.isLocked }
+
+    func body(content: Content) -> some View {
+        content.onChange(of: isHere, initial: true) { _, now in if now { model.presence.start() } else { model.presence.stop() } }
     }
 }
 

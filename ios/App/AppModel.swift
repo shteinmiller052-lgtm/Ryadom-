@@ -94,6 +94,8 @@ final class AppModel {
 
     var contacts: [Member] { members.filter { $0.userId != me?.userId } }
     /// Чаты с заблокированными скрыты, пока человека не разблокируют.
+    let presence = Presence()
+
     var visibleChats: [ChatSummary] { blocked.isEmpty ? chats : chats.filter { !($0.peerID.map(blocked.contains) ?? false) } }
     var unread: Int { visibleChats.reduce(0) { $0 + $1.unread } }
     /// Писать можно любому найденному, а звонить только своим контактам. То же правило проверяет сервер.
@@ -153,6 +155,10 @@ final class AppModel {
         PhotoStore.shared.download = { [weak self] address in
             guard let self else { throw MatrixError.notReady }
             return try await self.connect().0.photo(at: address)
+        }
+        presence.gate = { [weak self] in
+            guard let self else { throw MatrixError.notReady }
+            return try await self.connect().1
         }
         calls.services = { [weak self] in
             guard let self else { throw MatrixError.notReady }
@@ -611,6 +617,8 @@ final class AppModel {
         askedAbout = []
         asked = []
         others = [:]
+        presence.stop()
+        presence.forget()
         blocked = []
         try? FileManager.default.removeItem(at: SharedStore.root.appendingPathComponent("blocked.json"))
         hasLearned = false

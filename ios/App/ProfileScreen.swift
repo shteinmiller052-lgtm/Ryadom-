@@ -76,6 +76,7 @@ struct ProfileScreen: View {
         .navigationTitle("Контакт").navigationBarTitleDisplayMode(.inline)
         .photoPicker(isPresented: $isPicking) { photos.choose($0, for: member.userId) }
         .task { await photos.refresh(member.userId) }
+        .task { await model.presence.watch(member.userId) }
     }
 
     private var hero: some View {
@@ -97,6 +98,7 @@ struct ProfileScreen: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(member.displayName).font(.system(size: 27, weight: .bold)).accessibilityAddTraits(.isHeader)
                     if member.isAdmin { Text("Администратор").font(.subheadline) }
+                    if let seen = model.presence.of(member.userId)?.text() { Text(seen).font(.subheadline) }
                 }
                 .foregroundStyle(.white)
                 Spacer(minLength: 12)

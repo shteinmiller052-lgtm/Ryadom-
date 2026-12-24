@@ -200,6 +200,14 @@ public struct GateClient: Sendable {
 
     // MARK: Вложения
 
+    private struct PresenceBody: Encodable { let active: Bool; let ask: [String] }
+    private struct PresenceAnswer: Decodable { let people: [Seen] }
+    /// Говорит, открыто ли приложение на экране, и спрашивает о других. Кто не взаимный контакт, того в ответе нет.
+    public func presence(isActive: Bool, ask: [String]) async throws -> [Seen] {
+        let answer: PresenceAnswer = try await send("POST", "presence", body: PresenceBody(active: isActive, ask: ask))
+        return answer.people
+    }
+
     private struct MediaBody: Encodable { var to: String?; let ids: [String] }
     /// Своё вложение ушло в личный чат. Сервер сотрёт его, когда сохранят все телефоны обоих.
     public func mediaSent(_ ids: [String], to user: String) async throws { let _: Ignored = try await send("POST", "media/sent", body: MediaBody(to: user, ids: ids)) }

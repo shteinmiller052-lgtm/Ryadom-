@@ -21,6 +21,7 @@ type App struct {
 	calls    *Calls
 	limit    *Limiter
 	search   *Limiter // поиск по короткому имени, на человека
+	presence *Presence
 	log      *slog.Logger
 	now      func() time.Time
 	redeemMu sync.Mutex
@@ -296,6 +297,16 @@ func (a *App) routes() http.Handler {
 			return nil, err
 		}
 		return a.cards(s.UserID, in.IDs)
+	}))
+	m.HandleFunc("POST /gate/v1/presence", a.authed(false, func(s session, w http.ResponseWriter, r *http.Request) (any, error) {
+		in, err := decode[struct {
+			Active bool     `json:"active"`
+			Ask    []string `json:"ask"`
+		}](w, r)
+		if err != nil {
+			return nil, err
+		}
+		return a.seen(s, in.Active, in.Ask)
 	}))
 	m.HandleFunc("POST /gate/v1/invites", a.authed(false, func(s session, w http.ResponseWriter, r *http.Request) (any, error) {
 		in, err := decode[struct {

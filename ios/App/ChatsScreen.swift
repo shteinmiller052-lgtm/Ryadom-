@@ -520,6 +520,7 @@ struct ChatScreen: View {
             chat.act { await $0.markRead() }
             if chat.messages.last?.event != nil { Task { await chat.checkPeople() } }
         }
+        .task(id: peer?.userId) { if let id = peer?.userId { await model.presence.watch(id) } }
         .modifier(VoiceGuard(chat: chat, recorder: recorder))
         .onChange(of: isGroup, initial: true) { _, now in watchGroup(now) }
         .sensoryFeedback(.impact(weight: .light), trigger: sent)
@@ -664,6 +665,7 @@ struct ChatScreen: View {
                     if model.link != .online {
                         Text(model.link == .offline ? "нет сети" : "соединяем…").font(.caption).foregroundStyle(Color.dim)
                     } else if let size = summary?.groupSize { Text(size.people).font(.caption).foregroundStyle(Color.dim) }
+                    else if let peer { SeenLabel(user: peer.userId).font(.caption) }
                 }
                 Spacer(minLength: 0)
             }

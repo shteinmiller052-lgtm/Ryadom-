@@ -912,3 +912,51 @@ func TestEntryClosesWithPhoneAndPerson(t *testing.T) {
 	w.want(409, redeem(p, id), "после удаления")
 	w.want(409, redeem(p2, id2), "гость удалённого, не успевший войти")
 }
+
+func TestPresenceIsForMutualContacts(t *testing.T) {
+	w := newWorld(t)
+	mom, momID := w.join("Мама", "admin", "")
+	son, sonID := w.join("Сын", "member", mom)
+	stranger, strangerID := w.join("Гость", "member", mom)
+	now := time.Now()
+	w.app.now = func() time.Time { return now }
+	ask := func(token string, active bool, ids ...string) map[string]Seen {
+		t.Helper()
+		st, b := w.call("POST", "/gate/v1/presence", token, map[string]any{"active": active, "ask": ids})
+		w.want(200, st, b)
+		out := map[string]Seen{}
+		for _, one := range b["people"].([]any) {
+			p := one.(map[string]any)
+			out[p["userId"].(string)] = Seen{p["userId"].(string), p["online"].(bool), int64(p["lastSeen"].(float64))}
+		}
+		return out
+	}
+	check := func(what string, ok bool) {
+		t.Helper()
+		if !ok {
+			t.Fatal(what)
+		}
+	}
+	check("ещё не появлялся", ask(mom, true, sonID)[sonID] == Seen{sonID, false, 0})
+	came := now
+	check("сын видит маму", ask(son, true, momID, strangerID)[momID] == Seen{momID, true, came.Unix()})
+	check("мама видит сына", ask(mom, true, sonID)[sonID].Online)
+	// Незнакомые друг другу и добавленные только с одной стороны статуса не видят.
+	check("чужой", len(ask(son, true, strangerID)) == 0)
+	st, b := w.call("PUT", "/gate/v1/contacts/"+sonID, stranger, nil)
+	w.want(200, st, b)
+	check("одностороннее добавление", len(ask(stranger, true, sonID)) == 0 && len(ask(son, true, strangerID)) == 0)
+
+	now = now.Add(10 * time.Second)
+	ask(son, false)
+	check("закрыл приложение", ask(mom, true, sonID)[sonID] == Seen{sonID, false, now.Unix()})
+	left := now
+	now = now.Add(time.Hour)
+	ask(son, false) // фоновая работа времени не меняет
+	check("был час назад", ask(mom, true, sonID)[sonID] == Seen{sonID, false, left.Unix()})
+	ask(son, true)
+	now = now.Add(2 * time.Minute)
+	check("пропал без прощания", !ask(mom, true, sonID)[sonID].Online)
+	st, _ = w.call("POST", "/gate/v1/presence", "nobody", map[string]any{"active": true})
+	check("без входа", st == 401)
+}
