@@ -324,11 +324,12 @@ class FamilyTest {
         text("Не забудьте")
         shot("media")
         press { label("Видео") }
-        label("Пауза")
+        label("Перемотка")
         shot("video")
+        // Кнопку «Пауза» медленный эмулятор за три секунды показать не успевает, поэтому смотрим, что видео дошло до конца.
         waitFor("видео досмотрено") {
             instrumentation.uiAutomation.clearCache() // иначе проверка видит экран таким, каким он был на первой секунде
-            device.findObject(By.desc("Смотреть")) != null
+            device.findObject(By.desc("Смотреть")) != null && device.findObjects(By.text("0:03")).size == 2
         }
         press { label("Сохранить в галерею") }
         waitFor("видео в галерее") {
@@ -561,7 +562,7 @@ class FamilyTest {
         press { label("Назад") }
         tap("Контакты")
         type("pavel_77")
-        press { text("@pavel_77") }
+        tap("@pavel_77") // точно: «Ищем @pavel_77…» нажимать рано
         text("Нет в ваших контактах")
         shot("stranger-profile")
         tap("Добавить в контакты")
