@@ -573,7 +573,7 @@ struct ChatScreen: View {
     private static let end = "end"
 
     private func stress(_ proxy: ScrollViewProxy) async {
-        guard !Demo.mode.isEmpty else { return }
+        guard !Demo.mode.isEmpty, !UserDefaults.standard.bool(forKey: "fingers") else { return }
         try? await Task.sleep(for: .seconds(4))
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("mode.txt")
         for turn in 1 ... 60 {

@@ -33,20 +33,19 @@ shoot() { # устройство, имя файла, тема, экран
 limit 120 xcrun simctl install "$phone" $app; say "установлено: $?"
 xcrun simctl status_bar "$phone" override --time 9:41 || true
 xcrun simctl launch --terminate-running-process "$phone" "$id" -demo YES -screen chat; sleep 45
-data=$(xcrun simctl get_app_container "$phone" "$id" data)
-for m in a e d a b c e d b c; do
-  rm -f "$data/tmp/mode.txt"; last=""; same=0
-  limit 90 xcrun simctl launch --terminate-running-process "$phone" "$id" -demo YES -screen chat -mode $m > /dev/null 2>&1
-  for i in $(seq 90); do
-    sleep 4; now=$(cat "$data/tmp/mode.txt" 2>/dev/null)
-    [[ $now == *done ]] && { say "ИТОГ $m: прошло"; break; }
-    [[ $now == "$last" ]] && same=$((same + 1)) || same=0; last=$now
-    if (( same >= 11 )); then
-      p=$(pgrep -f "Ryadom.app/Ryadom" | head -1); say "ИТОГ $m: завис на «$now», загрузка $(ps -o %cpu= -p "$p")"
-      f=$out/hang-$m-$(date +%H%M%S).txt
-      [[ -f $out/taken ]] || { limit 280 sudo sample "$p" 2 -mayDie -file $f; ls -l $out; [[ -s $f ]] && touch $out/taken; }
-      break
-    fi
+watch() {
+  local busy=0
+  while sleep 4; do
+    p=$(pgrep -f "Ryadom.app/Ryadom" | head -1); [[ $p ]] || { busy=0; continue; }
+    ps -o %cpu= -p "$p" | awk '{exit !($1 > 85)}' && busy=$((busy + 1)) || busy=0
+    if (( busy >= 6 )) && [[ ! -s $out/hang.txt ]]; then say "занято, снимаю стек"; limit 280 sudo sample "$p" 2 -mayDie -file $out/hang.txt > $out/sample.log 2>&1; busy=0; fi
   done
+}
+watch & w=$!
+xctest=$(ls build/sim/Build/Products/*.xctestrun | head -1)
+for m in a d e a d e a; do
+  TEST_RUNNER_MODE=$m limit 560 xcodebuild test-without-building -xctestrun "$xctest" -destination "id=$phone" -only-testing:LaunchTests/LaunchTests/testManyQuotes > $out/q.log 2>&1
+  say "ИТОГ $m: $? $(grep -c ПЕРЕХОД $out/q.log) $(grep -m1 error: $out/q.log | cut -c1-200)"
 done
+kill $w; ls -l $out
 exit 0

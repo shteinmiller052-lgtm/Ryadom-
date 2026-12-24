@@ -255,6 +255,22 @@ final class LaunchTests: XCTestCase {
         shoot(app, "найденное из чатов")
     }
 
+    func testManyQuotes() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-demo", "YES", "-screen", "chat", "-fingers", "YES", "-mode", ProcessInfo.processInfo.environment["MODE"] ?? "a"]
+        app.launch()
+        XCTAssertTrue(app.buttons["Прикрепить"].waitForExistence(timeout: 90))
+        let quote = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Встретите нас' AND label CONTAINS 'Анна'")).firstMatch
+        let down = app.buttons["Вниз"]
+        for turn in 1 ... 14 {
+            print("ПЕРЕХОД \(turn)")
+            quote.tap()
+            guard down.waitForExistence(timeout: 30) else { XCTFail("переход \(turn)"); return }
+            down.tap()
+            guard down.waitForNonExistence(timeout: 30) else { XCTFail("назад \(turn)"); return }
+        }
+    }
+
     /// Переход по цитате в чате с фотографиями и видео.
     func testQuoteAmongMedia() {
         let app = XCUIApplication()
