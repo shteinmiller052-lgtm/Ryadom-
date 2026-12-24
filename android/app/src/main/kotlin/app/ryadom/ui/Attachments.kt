@@ -61,6 +61,7 @@ import app.ryadom.MainActivity
 import app.ryadom.Pending
 import app.ryadom.Photos
 import app.ryadom.matrix.ChatMessage
+import app.ryadom.matrix.MatrixError
 import app.ryadom.matrix.Media
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
@@ -131,10 +132,11 @@ fun MediaCover(files: Attachments, message: ChatMessage, media: Media, note: (@C
     val ratio = (if (media.width > 0 && media.height > 0) media.width.toFloat() / media.height else shown?.let { it.width.toFloat() / it.height } ?: 1f).coerceIn(.72f, 1.9f)
     Box(Modifier.widthIn(max = 300.dp).fillMaxWidth().aspectRatio(ratio).clip(RoundedCornerShape(15.dp)).background(Theme.colors.highlight).semantics { contentDescription = if (media.kind == Media.Kind.Video) "Видео" else "Фотография" }, Alignment.Center) {
         if (shown != null) Image(shown.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, filterQuality = FilterQuality.Medium)
+        else if (files.isGone(media)) Text("Удалено с сервера", Modifier.padding(12.dp), color = Theme.colors.secondary, fontSize = 13.sp, lineHeight = 18.sp)
         else if (media.kind == Media.Kind.Image) Icon(Glyphs.Image, null, Modifier.size(36.dp), tint = Theme.colors.secondary)
         val part = (message.status as? ChatMessage.Status.Uploading)?.part ?: files.loading[media.address]
         if (part != null || message.status == ChatMessage.Status.Sending) Box(Modifier.size(56.dp).background(Shade, CircleShape), Alignment.Center) { Ring(part ?: 0f, 40.dp) }
-        else if (media.kind == Media.Kind.Video) Box(Modifier.size(56.dp).background(Shade, CircleShape), Alignment.Center) { Icon(Glyphs.Play, null, Modifier.size(28.dp), tint = Color.White) }
+        else if (media.kind == Media.Kind.Video && (shown != null || !files.isGone(media))) Box(Modifier.size(56.dp).background(Shade, CircleShape), Alignment.Center) { Icon(Glyphs.Play, null, Modifier.size(28.dp), tint = Color.White) }
         if (media.kind == Media.Kind.Video && media.duration > 0) Text(clock(media.duration), Modifier.align(Alignment.TopStart).padding(8.dp).background(Shade, RoundedCornerShape(10.dp)).padding(horizontal = 7.dp, vertical = 2.dp), color = Color.White, fontSize = 12.sp, lineHeight = 16.sp)
         if (note != null) Box(Modifier.align(Alignment.BottomEnd).padding(7.dp).background(Shade, RoundedCornerShape(10.dp)).padding(horizontal = 7.dp, vertical = 2.dp)) { note() }
     }
@@ -148,11 +150,11 @@ fun FileLine(files: Attachments, message: ChatMessage, media: Media) = Row(Modif
     }
     Column(Modifier.weight(1f, fill = false)) {
         Text(media.name, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.MiddleEllipsis)
-        Text(fileSize(media.size), color = if (message.isOwn) Theme.colors.bubbleOwnDim else Theme.colors.secondary, fontSize = 13.sp, lineHeight = 18.sp)
+        Text(if (files.isGone(media)) "Удалён с сервера" else fileSize(media.size), color = if (message.isOwn) Theme.colors.bubbleOwnDim else Theme.colors.secondary, fontSize = 13.sp, lineHeight = 18.sp)
     }
 }
 
-/** Просмотр во весь экран поверх переписки. Файл расшифровывается во временную папку приложения. */
+/** Просмотр во весь экран поверх переписки. Файл лежит в закрытой папке приложения. */
 @Composable
 fun Viewer(model: AppModel, viewing: Viewing) {
     val media = viewing.media
@@ -162,7 +164,7 @@ fun Viewer(model: AppModel, viewing: Viewing) {
     var hasBars by remember { mutableStateOf(true) }
     val cover = remember { model.files.readyCover(media) }
     BackHandler(onBack = close)
-    LaunchedEffect(Unit) { try { file = model.files.file(media) } catch (e: CancellationException) { throw e } catch (e: Exception) { error = "Не получилось загрузить. Проверьте интернет и попробуйте ещё раз." } }
+    LaunchedEffect(Unit) { try { file = model.files.file(media) } catch (e: CancellationException) { throw e } catch (e: Exception) { error = (e as? MatrixError.MediaGone)?.message ?: "Не получилось загрузить. Проверьте интернет и попробуйте ещё раз." } }
     LocalActivity.current?.window?.let { window ->
         DisposableEffect(Unit) {
             val bars = WindowCompat.getInsetsController(window, window.decorView)
@@ -319,6 +321,6 @@ private fun AppModel.withFile(work: suspend () -> Unit) = scope.launch {
         alert = "На телефоне нет приложения, которое открывает такие файлы."
     } catch (e: Exception) {
         android.util.Log.w(AppModel.TAG, "вложение", e)
-        alert = "Не получилось. Проверьте интернет и свободное место на телефоне."
+        alert = (e as? MatrixError.MediaGone)?.message ?: "Не получилось. Проверьте интернет и свободное место на телефоне."
     }
 }

@@ -8,6 +8,8 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.media.MediaMetadataRetriever
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -35,9 +37,14 @@ import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.InAppMp4Muxer
 import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
+import app.ryadom.core.ChatSummary
+import app.ryadom.core.StickerName
+import app.ryadom.matrix.ChatMessage
 import app.ryadom.matrix.ChatTimeline
+import app.ryadom.matrix.MatrixError
 import app.ryadom.matrix.MatrixSession
 import app.ryadom.matrix.Media
+import app.ryadom.matrix.MediaKeeper
 import app.ryadom.matrix.Outgoing
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -72,19 +79,48 @@ class Pending(val name: String, val isVideo: Boolean) {
 
 /**
  * Вложения. Перед отправкой снимок и видео уменьшаются и теряют данные о месте съёмки.
- * Полученное лежит расшифрованным только в памяти и во временной папке приложения, которую очищает каждый запуск.
+ * Сервер хранит вложения недолго, поэтому полученное и отправленное лежит расшифрованным в закрытой папке приложения, пока человек не выйдет.
  */
-class Attachments(private val app: Context, private val scope: CoroutineScope, private val matrix: suspend () -> MatrixSession, private val say: (String) -> Unit) {
+class Attachments(private val app: Context, private val scope: CoroutineScope, private val matrix: suspend () -> MatrixSession, hasSticker: (StickerName) -> Boolean, private val say: (String) -> Unit) {
     private val folder = File(app.cacheDir, "attachments")
     private val outbox get() = File(folder, "out")
-    private val inbox get() = File(folder, "in")
+    private val keeper = MediaKeeper(File(app.filesDir, "attachments"), MediaKeeper.Conditions(
+        isCheap = { app.getSystemService(ConnectivityManager::class.java).run { getNetworkCapabilities(activeNetwork) }?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) == true },
+        freeSpace = { app.filesDir.usableSpace }, hasSticker = hasSticker))
     private val waiting = mutableStateMapOf<String, SnapshotStateList<Pending>>()
     private val converting = Mutex()
-    private val downloading = Mutex()
     private val covers = object : LruCache<String, Bitmap>(48 shl 20) { override fun sizeOf(key: String, value: Bitmap) = value.allocationByteCount }
     /** Загружаемые файлы: адрес и доля. */
     val loading = mutableStateMapOf<String, Float>()
+    /** Файлы, которых уже нет ни на сервере, ни на этом телефоне. */
+    private val gone = mutableStateMapOf<String, Boolean>()
+    fun isGone(media: Media) = media.address in gone
+    /** На телефоне нет места, и новые вложения не сохраняются. */
+    var isFull by mutableStateOf(false)
+        private set
 
+    /** Скачивает новое и сообщает серверу, что оно сохранено. */
+    suspend fun keep(chats: List<ChatSummary>, services: Services) {
+        withContext(Dispatchers.IO) { keeper.look(chats, services.matrix, services.gate) }
+        isFull = keeper.isFull
+    }
+
+    /** Файл своего сообщения, удалённого у всех, исчезает и здесь, и на сервере. */
+    suspend fun delete(message: ChatMessage, services: Services) {
+        val media = message.media?.takeIf { message.isOwn } ?: return
+        withContext(Dispatchers.IO) { keeper.delete(media, message.eventId ?: return@withContext, services.gate) }
+        covers.remove(media.address)
+    }
+
+    /** Выход из учётной записи. */
+    fun wipe() {
+        keeper.wipe()
+        clear()
+        gone.clear()
+        isFull = false
+    }
+
+    /** Временные файлы: то, что не успели отправить. */
     fun clear() {
         waiting.values.flatten().forEach { it.job?.cancel() }
         waiting.clear()
@@ -242,7 +278,7 @@ class Attachments(private val app: Context, private val scope: CoroutineScope, p
 
     private fun nameOf(uri: Uri): String {
         val name = runCatching { app.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null } }.getOrNull()
-        return safe(name ?: uri.lastPathSegment.orEmpty())
+        return Media.safe(name ?: uri.lastPathSegment.orEmpty())
     }
 
     // Получение
@@ -250,24 +286,23 @@ class Attachments(private val app: Context, private val scope: CoroutineScope, p
     fun readyCover(media: Media): Bitmap? = covers.get(media.address)
 
     suspend fun cover(media: Media): Bitmap? = readyCover(media) ?: runCatching {
-        matrix().cover(media)?.let { data -> withContext(Dispatchers.Default) { Photos.decode(data, COVER) } }
+        withContext(Dispatchers.IO) {
+            if (media.isLocal) matrix().localCover(media)
+            else noticingGone(media) { keeper.fetchCover(matrix(), media) ?: if (media.kind == Media.Kind.Image && media.size < WHOLE) keeper.fetch(matrix(), media).readBytes() else null }
+        }?.let { data -> withContext(Dispatchers.Default) { Photos.decode(data, COVER) } }
     }.onFailure { if (it is CancellationException) throw it }.getOrNull()?.also { covers.put(media.address, it) }
 
-    private fun target(media: Media): File {
-        val id = java.security.MessageDigest.getInstance("SHA-256").digest(media.address.toByteArray()).take(12).joinToString("") { "%02x".format(it) }
-        return File(File(inbox, id), safe(media.name))
+    private suspend fun <T> noticingGone(media: Media, work: suspend () -> T): T {
+        if (isGone(media) && !keeper.isKept(media)) throw MatrixError.MediaGone()
+        return try { work() } catch (e: MatrixError.MediaGone) { gone[media.address] = true; throw e }
     }
 
-    fun isLoaded(media: Media) = target(media).exists()
-
     /** Расшифрованный файл. Второй раз не скачивается. */
-    suspend fun file(media: Media): File = downloading.withLock {
-        val target = target(media)
-        if (target.exists()) return target
+    suspend fun file(media: Media): File {
+        if (withContext(Dispatchers.IO) { keeper.isKept(media) }) return keeper.place(media)
         loading[media.address] = 0f
         try {
-            withContext(Dispatchers.IO) { matrix().open(media, target) { part -> scope.launch { if (media.address in loading) loading[media.address] = part } } }
-            target
+            return withContext(Dispatchers.IO) { noticingGone(media) { keeper.fetch(matrix(), media) { part -> scope.launch { if (media.address in loading) loading[media.address] = part } } } }
         } finally { loading.remove(media.address) }
     }
 
@@ -314,12 +349,10 @@ class Attachments(private val app: Context, private val scope: CoroutineScope, p
         const val PHOTO = 2560
         private const val VIDEO = 1280
         private const val COVER = 800
+        /** Снимок без миниатюры показываем в ленте целиком, если он не больше этого. */
+        private const val WHOLE = 12L shl 20
         private const val MAX = 200L shl 20
         private const val TOO_BIG = "Файл больше 200 МБ. Такие пока не отправляются."
-
-        /** Имя приходит от собеседника или чужого приложения, поэтому не должно увести файл в другую папку. */
-        fun safe(name: String): String = name.map { if (it in "/\\:*?\"<>|" || it.isISOControl()) '_' else it }.joinToString("").trim().trimStart('.')
-            .let { if (it.length > 100) it.substringBeforeLast('.').take(80) + "." + it.substringAfterLast('.', "").take(12) else it }.trimEnd('.').ifEmpty { "Файл" }
 
         /** Ссылку из чужого приложения открываем, только если она не ведёт к нашим собственным файлам. */
         fun isForeign(uri: Uri, own: String) = uri.scheme == "content" && uri.authority?.substringAfterLast('@')?.startsWith(own) == false

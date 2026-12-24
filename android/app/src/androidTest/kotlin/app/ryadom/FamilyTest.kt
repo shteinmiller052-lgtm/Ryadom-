@@ -336,6 +336,7 @@ class FamilyTest {
         text("Билеты.txt")
         text("Не забудьте")
         shot("media")
+        waitFor("вложения сами сохранились на телефоне") { File(app.filesDir, "attachments").listFiles().orEmpty().count { it.isDirectory && it.list().orEmpty().isNotEmpty() } >= 3 }
         press { label("Видео") }
         label("Перемотка")
         shot("video")

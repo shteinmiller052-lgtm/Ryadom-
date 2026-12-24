@@ -86,7 +86,7 @@ fun SettingsScreen(model: AppModel, activity: MainActivity, space: PaddingValues
             }
         }
     }
-    if (isLeaving) Confirm("Выйти?", "Переписка удалится с этого телефона. Чтобы вернуться, понадобятся новое приглашение и ключ восстановления.", "Выйти", { isLeaving = false }) { model.signOut() }
+    if (isLeaving) Confirm("Выйти?", "Переписка удалится с этого телефона. Чтобы вернуться, понадобятся новое приглашение и ключ восстановления. Фото и файлы, сохранённые только на этом телефоне, вернуть не получится.", "Выйти", { isLeaving = false }) { model.signOut() }
 }
 
 @Composable
@@ -312,7 +312,7 @@ fun DevicesScreen(model: AppModel, member: Member?) {
         item { Secondary("Отключённый телефон сразу теряет доступ. Переписка на нём удалится, когда он выйдет в сеть.") }
         if (member == null) {
             if (model.me?.isAdmin == true) item { BigButton("Добавить ещё один телефон") { isInviting = true } }
-            else item { Secondary("Чтобы войти ещё с одного телефона, попросите администратора прислать приглашение для него.") }
+            else item { Secondary("Чтобы войти ещё с одного телефона, попросите администратора прислать приглашение для него. $OLD_FILES") }
         } else {
             item { BigButton("Пригласить новый телефон") { isInviting = true } }
             item { BigButton(if (model.me?.hasDirectory == true) "Закрыть доступ в «Рядом»" else "Удалить из контактов", danger = true) { isRemoving = true } }

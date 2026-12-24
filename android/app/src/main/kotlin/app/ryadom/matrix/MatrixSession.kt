@@ -34,6 +34,7 @@ import org.matrix.rustcomponents.sdk.Client
 import org.matrix.rustcomponents.sdk.ClientBuilder
 import org.matrix.rustcomponents.sdk.ClientDelegate
 import org.matrix.rustcomponents.sdk.ClientException
+import org.matrix.rustcomponents.sdk.ErrorKind
 import org.matrix.rustcomponents.sdk.ClientSessionDelegate
 import org.matrix.rustcomponents.sdk.CreateRoomParameters
 import org.matrix.rustcomponents.sdk.CrossProcessLockConfig
@@ -109,6 +110,7 @@ sealed class MatrixError(message: String) : Exception(message) {
     class MemberNotReady(val user: String) : MatrixError("Этот человек ещё завершает вход. Добавьте его через минуту.")
     class NoDevices : MatrixError("У собеседника нет устройства, на которое можно позвонить.")
     class NeedsRecoveryKey : MatrixError("Сначала введите прежний ключ восстановления: без него старая переписка не откроется.")
+    class MediaGone : MatrixError("Файл уже удалён с сервера. Он остался на телефонах, которые успели его скачать.")
     class NotReady : MatrixError("Подключение ещё не готово. Попробуйте через несколько секунд.")
 }
 
@@ -308,17 +310,21 @@ class MatrixSession private constructor(internal val client: Client, folder: Fil
     suspend fun photoAddress(id: String): String? = (if (id.startsWith("!")) client.getRoom(id)?.avatarUrl() else client.getProfile(id).avatarUrl)?.ifEmpty { null }
     suspend fun profileName(user: String): String? = client.getProfile(user).displayName?.trim()?.ifEmpty { null }
     suspend fun download(address: String): ByteArray = client.getMediaContent(MediaSource.fromUrl(address), null)
-    /** Маленькая картинка для ленты: миниатюра, а если её нет, сам снимок. */
-    suspend fun cover(media: Media): ByteArray? = (media.cover ?: media.source.takeIf { media.kind == Media.Kind.Image })?.let { client.getMediaContent(it, null) }
+    internal suspend fun coverData(media: Media): ByteArray? = media.cover?.let { noticingGone { client.getMediaContent(it, null) } }
+
+    /** Картинка своего сообщения, которое ещё отправляется. Она есть только у SDK. */
+    suspend fun localCover(media: Media): ByteArray? = (media.cover ?: media.source.takeIf { media.kind == Media.Kind.Image })?.let { client.getMediaContent(it, null) }
+
+    private inline fun <T> noticingGone(work: () -> T): T = try { work() } catch (e: ClientException.MatrixApi) { throw if (e.kind is ErrorKind.NotFound) MatrixError.MediaGone() else e }
 
     /** Расшифрованный файл вложения. `onProgress`: доля от 0 до 1. */
-    suspend fun open(media: Media, target: File, onProgress: (Float) -> Unit) {
+    suspend fun open(media: Media, target: File, fromCache: Boolean = false, onProgress: (Float) -> Unit) {
         val watcher = object : ProgressWatcher {
             override fun transmissionProgress(progress: TransmissionProgress) { if (progress.total > 0uL) onProgress(progress.current.toFloat() / progress.total.toFloat()) }
         }
         val folder = checkNotNull(target.parentFile).apply { mkdirs() }
         // Без имени из сообщения: его выбирает собеседник.
-        client.getMediaFile(media.source, null, Media.UNKNOWN, false, folder.path, watcher).use { check(it.persist(target.path)) { "Не удалось сохранить файл." } }
+        noticingGone { client.getMediaFile(media.source, null, Media.UNKNOWN, fromCache, folder.path, watcher) }.use { check(it.persist(target.path)) { "Не удалось сохранить файл." } }
     }
 
     suspend fun setPhoto(jpeg: ByteArray?) = if (jpeg != null) client.uploadAvatar("image/jpeg", jpeg) else client.removeAvatar()

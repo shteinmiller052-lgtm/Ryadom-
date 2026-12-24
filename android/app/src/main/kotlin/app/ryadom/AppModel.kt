@@ -16,6 +16,8 @@ import androidx.core.content.IntentCompat
 import app.ryadom.core.*
 import app.ryadom.ui.Viewing
 import app.ryadom.ui.toast
+import app.ryadom.matrix.ChatMessage
+import app.ryadom.matrix.ChatTimeline
 import app.ryadom.matrix.Groups
 import app.ryadom.matrix.LinkState
 import app.ryadom.matrix.MatrixError
@@ -71,7 +73,7 @@ class AppModel(val app: RyadomApplication, val crashes: Crashes) {
     val notices = Notices(app)
     val calls = CallCenter(this)
     val photos = Photos(vault) { connect().matrix }
-    val files = Attachments(app, scope, { connect().matrix }) { alert = it }
+    val files = Attachments(app, scope, { connect().matrix }, { stickers.catalog.find(it) != null }) { alert = it }
     val recorder = VoiceRecorder(app, scope, files) { alert = it }
     val updates = Updates(app, scope, { isVisible }) { alert = it }
     /** Снимок или видео поверх всего экрана. */
@@ -362,6 +364,20 @@ class AppModel(val app: RyadomApplication, val crashes: Crashes) {
             val chat = list.first { it.id == n.room }
             notices.message(n, sender = name(n.sender), group = if (chat.peerId == null) chat.title else null)
         }
+        keepMedia()
+    }
+
+    /** Новые вложения сохраняются на телефоне, а серверу сообщается, что они сохранены: он хранит их недолго. */
+    fun keepMedia() = scope.launch {
+        val ready = services ?: return@launch
+        if (chats.isEmpty() || stage != Stage.Main) return@launch
+        try { files.keep(chats, ready) } catch (e: CancellationException) { throw e } catch (e: Exception) { crashes.note("хранение вложений", e) }
+    }
+
+    /** «Удалить у всех». Файл исчезает с сервера сразу, не дожидаясь срока. */
+    suspend fun delete(message: ChatMessage, chat: ChatTimeline) {
+        chat.delete(message.eventId ?: return)
+        files.delete(message, connect())
     }
 
     /** Уведомления диалога, из какой бы его комнаты они ни пришли. */
@@ -504,6 +520,7 @@ class AppModel(val app: RyadomApplication, val crashes: Crashes) {
                 if (pendingClaims.isEmpty()) notices.clearClaims()
             }
             if (stage == Stage.Main && request == null) scope.launch { firstRecoveryKey() } // если при входе не хватило связи
+            keepMedia() // большое ждёт Wi-Fi, а несообщённое серверу ждёт связи
         } catch (e: CancellationException) {
             throw e
         } catch (e: GateError) {
@@ -642,7 +659,7 @@ class AppModel(val app: RyadomApplication, val crashes: Crashes) {
         viewing = null
         player.stop()
         recorder.clear()
-        withContext(Dispatchers.IO) { files.clear() }
+        withContext(Dispatchers.IO) { files.wipe() }
         asked.clear()
         people.clear()
         ignored = emptySet()

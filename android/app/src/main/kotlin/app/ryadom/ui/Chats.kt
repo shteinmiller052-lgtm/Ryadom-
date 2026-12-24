@@ -104,6 +104,13 @@ private fun dayMark(ms: Long) = when {
 }
 private val Tabular = TextStyle(fontFeatureSettings = "tnum")
 
+/** Новые вложения не сохраняются, и человек должен узнать об этом раньше, чем их сотрёт сервер. */
+@Composable
+private fun FullCard() = Column(Modifier.padding(horizontal = 8.dp, vertical = 4.dp).fillMaxWidth().card().padding(16.dp), Arrangement.spacedBy(6.dp)) {
+    Text("На телефоне мало места", fontSize = 18.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold)
+    Text("Новые фото и файлы не сохраняются, а с сервера они удаляются через неделю. Освободите место, и приложение докачает их само.")
+}
+
 @Composable
 fun ChatsScreen(model: AppModel, activity: MainActivity, space: PaddingValues) {
     var search by remember { mutableStateOf("") }
@@ -118,6 +125,7 @@ fun ChatsScreen(model: AppModel, activity: MainActivity, space: PaddingValues) {
             if (model.chats.isNotEmpty()) item { SearchField(search, { search = it }, "Поиск", Modifier.padding(horizontal = 8.dp).padding(bottom = 8.dp)) }
             item { UpdateCard(model, activity) }
             item { SetupCard(model) }
+            if (model.files.isFull) item { FullCard() }
             items(chats, { it.id }) { ChatRow(model, it, Modifier.animateItem()) }
             if (model.chats.isEmpty()) item {
                 val hasContacts = model.contacts.isNotEmpty()
@@ -424,7 +432,7 @@ fun ChatScreen(model: AppModel, activity: MainActivity, roomId: String) {
     }
     if (isBlocking && stranger != null) Block(model, stranger) { isBlocking = false }
     if (isAttaching) AttachSheet(activity, roomId) { isAttaching = false }
-    toDelete?.let { m -> Confirm("Удалить сообщение у всех?", null, "Удалить у всех", { toDelete = null }) { m.eventId?.let { id -> act { it.delete(id) } } } }
+    toDelete?.let { m -> Confirm("Удалить сообщение у всех?", null, "Удалить у всех", { toDelete = null }) { act { model.delete(m, it) } } }
     error?.let { Notice(it) { error = null } }
 }
 

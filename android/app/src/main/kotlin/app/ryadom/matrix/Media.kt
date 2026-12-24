@@ -20,6 +20,13 @@ class Media(
     /** Стикер узнаётся по имени файла. В каталоге этой версии его может и не быть. */
     val sticker: StickerName? = if (kind == Kind.Image) StickerName.parse(name) else null
     val coverAddress: String? = cover?.url()
+    /** Ещё отправляется: настоящего адреса пока нет, а этот скоро исчезнет. */
+    val isLocal = address.startsWith("mxc://send-queue.localhost/")
+    /** Имя папки на телефоне. */
+    val id: String = java.security.MessageDigest.getInstance("SHA-256").digest(address.toByteArray()).take(12).joinToString("") { "%02x".format(it) }
+    val safeName: String get() = safe(name)
+    /** Номера файла и миниатюры на сервере. */
+    internal val serverIds: List<String> get() = listOfNotNull(address, coverAddress).filter { it.startsWith("mxc://") }.map { it.substringAfterLast('/') }
 
     // Каждое обновление ленты создаёт объекты заново, а вложение то же самое.
     override fun equals(other: Any?) = other is Media && other.address == address && other.coverAddress == coverAddress && other.caption == caption
@@ -38,6 +45,10 @@ class Media(
                 voice != null, audio?.waveform.orEmpty().take(1000).map { it.toFloat() }) }
             else -> null
         }
+
+        /** Имя приходит от собеседника или чужого приложения, поэтому не должно увести файл в другую папку. */
+        fun safe(name: String): String = name.map { if (it in "/\\:*?\"<>|" || it.isISOControl()) '_' else it }.joinToString("").trim().trimStart('.')
+            .let { if (it.length > 100) it.substringBeforeLast('.').take(80) + "." + it.substringAfterLast('.', "").take(12) else it }.trimEnd('.').ifEmpty { "Файл" }
 
         const val UNKNOWN = "application/octet-stream"
 

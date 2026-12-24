@@ -124,6 +124,8 @@ fun SetupCard(model: AppModel) {
     }
 }
 
+const val OLD_FILES = "Старые фото и файлы на новый телефон не попадут, они хранятся на прежнем."
+
 /** Новая версия: что в ней изменилось и одна кнопка. */
 @Composable
 fun UpdateCard(model: AppModel, activity: MainActivity) {
@@ -180,8 +182,8 @@ fun InviteDialog(model: AppModel, member: Member?, onClose: () -> Unit) {
                 Title(if (member == null) "Приглашение" else "Новый телефон")
                 if (ready != null) Ready(ready, member != null, isMe, model.me?.canRename == true) else {
                     if (member != null) {
-                        Text(if (isMe) "Вы сможете войти ещё с одного телефона. Этот продолжит работать, переписка и звонки будут на обоих."
-                            else "${member.displayName} сможет войти с нового телефона. Старый продолжит работать, пока вы его не отключите.")
+                        Text(if (isMe) "Вы сможете войти ещё с одного телефона. Этот продолжит работать, переписка и звонки будут на обоих. $OLD_FILES"
+                            else "${member.displayName} сможет войти с нового телефона. Старый продолжит работать, пока вы его не отключите. $OLD_FILES")
                     } else {
                         Text("Для кого приглашение?", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
                         Text(if (model.me?.canRename == true) "Пометка только для вас: вы увидите её в профиле человека. Имя он выберет сам." else "Под этим именем его увидят остальные.")

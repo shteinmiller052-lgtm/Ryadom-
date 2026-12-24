@@ -145,6 +145,24 @@ class ChatTimeline internal constructor(val roomId: String, first: RoomTimeline,
     suspend fun markRead() { for (part in parts) part.markRead() }
 }
 
+internal fun List<TimelineDiff>.applyTo(items: List<TimelineItem>): List<TimelineItem> {
+    val list = items.toMutableList()
+    for (d in this) when (d) {
+        is TimelineDiff.Append -> list += d.values
+        TimelineDiff.Clear -> list.clear()
+        is TimelineDiff.PushFront -> list.add(0, d.value)
+        is TimelineDiff.PushBack -> list.add(d.value)
+        TimelineDiff.PopFront -> list.removeFirstOrNull()
+        TimelineDiff.PopBack -> list.removeLastOrNull()
+        is TimelineDiff.Insert -> list.add(d.index.toInt(), d.value)
+        is TimelineDiff.Set -> list[d.index.toInt()] = d.value
+        is TimelineDiff.Remove -> list.removeAt(d.index.toInt())
+        is TimelineDiff.Truncate -> list.subList(d.length.toInt(), list.size).clear()
+        is TimelineDiff.Reset -> { list.clear(); list += d.values }
+    }
+    return list
+}
+
 /** Лента одной комнаты. */
 internal class RoomTimeline(private val room: Room, private val timeline: Timeline, private val session: MatrixSession) {
     val roomId: String = room.id()
@@ -188,22 +206,8 @@ internal class RoomTimeline(private val room: Room, private val timeline: Timeli
 
     @Synchronized
     private fun apply(diffs: List<TimelineDiff>) {
-        val list = items.toMutableList()
-        for (d in diffs) when (d) {
-            is TimelineDiff.Append -> list += d.values
-            TimelineDiff.Clear -> list.clear()
-            is TimelineDiff.PushFront -> list.add(0, d.value)
-            is TimelineDiff.PushBack -> list.add(d.value)
-            TimelineDiff.PopFront -> list.removeFirstOrNull()
-            TimelineDiff.PopBack -> list.removeLastOrNull()
-            is TimelineDiff.Insert -> list.add(d.index.toInt(), d.value)
-            is TimelineDiff.Set -> list[d.index.toInt()] = d.value
-            is TimelineDiff.Remove -> list.removeAt(d.index.toInt())
-            is TimelineDiff.Truncate -> list.subList(d.length.toInt(), list.size).clear()
-            is TimelineDiff.Reset -> { list.clear(); list += d.values }
-        }
-        items = list
-        messages = render(list)
+        items = diffs.applyTo(items)
+        messages = render(items)
         onChange()
     }
 

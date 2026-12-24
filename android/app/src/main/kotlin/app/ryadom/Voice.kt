@@ -30,6 +30,7 @@ import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import app.ryadom.core.Wave
 import app.ryadom.matrix.ChatTimeline
+import app.ryadom.matrix.MatrixError
 import app.ryadom.matrix.Media
 import app.ryadom.matrix.Outgoing
 import java.io.File
@@ -203,7 +204,7 @@ class VoicePlayer(private val app: Context, private val scope: CoroutineScope, p
             try { open(file(), part) } catch (e: CancellationException) { throw e } catch (e: Exception) {
                 Log.w(AppModel.TAG, "голосовое", e)
                 stop()
-                say("Голосовое не загрузилось. Проверьте интернет и попробуйте ещё раз.")
+                say((e as? MatrixError.MediaGone)?.message ?: "Голосовое не загрузилось. Проверьте интернет и попробуйте ещё раз.")
             }
         }
     }

@@ -114,7 +114,7 @@ suspend fun run(args: Array<String>) {
     val got = m.messages.value.first { it.media?.kind == Media.Kind.Image }
     check("подпись, размер и имя на месте", got.text == "Это мы на море" && got.media!!.run { width == 2560 && height == 1920 && size == photo.length() && name == photo.name })
     check("длительность видео на месте", m.messages.value.first { it.media?.kind == Media.Kind.Video }.media!!.duration == 12_500L)
-    check("миниатюра расшифрована", mama.matrix.cover(got.media!!).contentEquals(small))
+    check("миниатюра расшифрована", mama.matrix.localCover(got.media!!).contentEquals(small))
     val opened = File(root, "полученное/фото.jpg")
     mama.matrix.open(got.media!!, opened) {}
     check("файл расшифрован байт в байт", opened.readBytes().contentEquals(photo.readBytes()))
@@ -128,6 +128,8 @@ suspend fun run(args: Array<String>) {
     a.send(Outgoing(Media.Kind.Image, File(root, name.fileName).apply { writeBytes(ByteArray(26_000).also(SecureRandom()::nextBytes)) }, "image/webp", 512, 512), null)
     wait("стикер узнан по имени файла") { m.messages.value.any { it.media?.sticker == name && it.text.isEmpty() && it.media?.mime == "image/webp" } }
     wait("в списке чатов подпись стикера") { mama.matrix.chats.value.orEmpty().any { it.preview == "😻 Стикер" } }
+
+    keeping(admin, mama, a, m, root)
 
     println("— Перезапуск приложения")
     val before = mama.matrix
@@ -209,6 +211,63 @@ suspend fun run(args: Array<String>) {
     refused("отозванный телефон потерял доступ", "unauthorized") { mama.gate.members() }
     wait("приложение узнало об отзыве") { revoked.isCompleted }
     check("новый телефон работает", phone2.gate.members().any { it.userId == mama.matrix.userId })
+}
+
+/** Вложения живут на телефонах, а с сервера исчезают, когда их сохранили все. */
+suspend fun keeping(from: Phone, to: Phone, own: ChatTimeline, seen: ChatTimeline, root: File) {
+    println("— Удаление вложений с сервера")
+    var isCheap = false
+    var free = Long.MAX_VALUE
+    fun keeper(name: String) = MediaKeeper(File(root, "keeper-$name"), MediaKeeper.Conditions({ isCheap }, { free }, { true }))
+    val mine = keeper("from")
+    val theirs = keeper("to")
+    suspend fun look(keeper: MediaKeeper, phone: Phone, peer: Phone) = keeper.look(phone.matrix.chats.value.orEmpty().filter { it.peerId == peer.matrix.userId }, phone.matrix, phone.gate)
+    val content = ByteArray(400_000).also(SecureRandom()::nextBytes)
+    val small = ByteArray(5000).also(SecureRandom()::nextBytes)
+    suspend fun send(name: String, data: ByteArray = content): Media {
+        own.send(Outgoing(Media.Kind.Image, File(root, name).apply { writeBytes(data) }, "image/jpeg", 1600, 1200, cover = Outgoing.Cover(small, 800, 600)), null)
+        wait("$name: дошло") { seen.messages.value.any { it.media?.name == name } && own.messages.value.any { it.media?.name == name && it.eventId != null && !it.media!!.isLocal } }
+        delay(500) // строка списка чатов обновляется следом
+        return seen.messages.value.last { it.media?.name == name }.media!!
+    }
+    var attempt = 0
+    suspend fun isGone(media: Media) = try { to.matrix.open(media, File(root, "fresh${attempt++}/x")) {}; false } catch (_: MatrixError.MediaGone) { true }
+
+    val photo = send("a.jpg")
+    look(theirs, to, from)
+    check("получатель сохранил сам", theirs.place(photo).readBytes().contentEquals(content) && theirs.coverPlace(photo).readBytes().contentEquals(small))
+    check("пока сохранил один, файл на сервере", !isGone(photo))
+    look(mine, from, to)
+    check("отправитель сохранил своё", mine.place(photo).readBytes().contentEquals(content))
+    wait("сохранили все, и сервер стёр файл") { isGone(photo) }
+    check("на телефоне файл остался", theirs.fetch(to.matrix, photo).readBytes().contentEquals(content) && theirs.fetchCover(to.matrix, photo).contentEquals(small))
+    look(keeper("to"), to, from) // журнал с диска: повтор серверу не мешает
+
+    val large = send("большое.jpg", ByteArray(21 shl 20).also(SecureRandom()::nextBytes))
+    look(theirs, to, from)
+    check("большое без Wi-Fi ждёт", !theirs.isKept(large))
+    isCheap = true
+    free = 1 shl 20
+    look(keeper("to"), to, from)
+    check("без места не скачивается", !theirs.isKept(large))
+    free = Long.MAX_VALUE
+    keeper("to").let { look(it, to, from); check("по Wi-Fi скачалось само", it.isKept(large) && !it.isFull) }
+
+    val second = send("b.jpg")
+    val last = keeper("to")
+    look(last, to, from)
+    check("второе фото сохранено", last.isKept(second))
+    val message = own.messages.value.last { it.media?.name == "b.jpg" }
+    own.delete(message.eventId!!)
+    mine.delete(message.media!!, message.eventId!!, from.gate)
+    check("«Удалить у всех» стирает и на сервере", isGone(second))
+    wait("собеседник узнал об удалении") { seen.messages.value.any { it.eventId == message.eventId && !it.isContent } }
+    own.send("после удаления")
+    wait("строка чата обновилась") { to.matrix.chats.value.orEmpty().any { it.peerId == from.matrix.userId && it.preview == "после удаления" } }
+    look(last, to, from)
+    check("и на телефоне собеседника", !last.isKept(second) && !last.coverPlace(second).exists())
+    last.wipe()
+    check("при выходе всё стирается", !last.folder.exists())
 }
 
 /** Сообщение, застигнутое обрывом, и всё, что написано после него, уходят сами, когда связь вернулась. */

@@ -27,7 +27,7 @@ class ConnectionService : Service() {
     private val model get() = (application as RyadomApplication).model
     private var work: Job? = null
     private val network = object : ConnectivityManager.NetworkCallback() {
-        override fun onAvailable(network: Network) { model.scope.launch { runCatching { model.connect() } } }
+        override fun onAvailable(network: Network) { model.scope.launch { runCatching { model.connect(); model.keepMedia() } } }
     }
 
     override fun onCreate() {

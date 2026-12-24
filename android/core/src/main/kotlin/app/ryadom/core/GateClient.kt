@@ -124,6 +124,11 @@ class GateClient(private val server: String, private val token: (() -> String)? 
     suspend fun people(ids: List<String>): List<Person> = send("POST", "people", ListSerializer(Person.serializer()), buildJsonObject { putJsonArray("ids") { ids.forEach { add(it) } } })
     suspend fun addContact(userId: String) = run("PUT", "contacts/${escape(userId)}")
     suspend fun removeContact(userId: String) = run("DELETE", "contacts/${escape(userId)}")
+    // Вложения живут на телефонах, а с сервера исчезают, когда их сохранили все. За один раз до 100 штук.
+    private fun ids(ids: List<String>, to: String? = null) = buildJsonObject { if (to != null) put("to", to); putJsonArray("ids") { ids.forEach { add(it) } } }
+    suspend fun mediaSent(ids: List<String>, to: String) { send("POST", "media/sent", JsonObject.serializer(), ids(ids, to)) }
+    suspend fun mediaSaved(ids: List<String>) { send("POST", "media/saved", JsonObject.serializer(), ids(ids)) }
+    suspend fun mediaDelete(ids: List<String>) { send("POST", "media/delete", JsonObject.serializer(), ids(ids)) }
     suspend fun invite(note: String): NewInvite = send("POST", "invites", NewInvite.serializer(), buildJsonObject { put("note", note.trim()) })
     suspend fun invites(): List<OpenInvite> = send("GET", "invites", ListSerializer(OpenInvite.serializer()))
     suspend fun revokeInvite(id: String) = run("DELETE", "invites/${escape(id)}")
