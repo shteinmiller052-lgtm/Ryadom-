@@ -197,6 +197,39 @@ final class LaunchTests: XCTestCase {
         shoot(app, "найденное в чате")
     }
 
+    /// То же сообщение, но из поиска в «Чатах», где профиль не открыт.
+    func testJumpFromChats() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-demo", "YES", "-screen", "chats"]
+        app.launch()
+        let field = app.searchFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 60))
+        field.tap()
+        field.typeText("бил")
+        let hit = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Мы взяли билеты'")).firstMatch
+        XCTAssertTrue(hit.waitForExistence(timeout: 30), "Сообщение не нашлось")
+        shoot(app, "поиск во всех чатах")
+        hit.tap()
+        XCTAssertTrue(app.buttons["Прикрепить"].waitForExistence(timeout: 30), "Найденное не открылось в чате")
+        sleep(1)
+        shoot(app, "найденное из чатов")
+    }
+
+    /// Переход по цитате в чате с фотографиями и видео.
+    func testQuoteAmongMedia() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-demo", "YES", "-screen", "chat"]
+        app.launch()
+        XCTAssertTrue(app.buttons["Прикрепить"].waitForExistence(timeout: 60))
+        sleep(3)
+        let quote = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Встретите нас' AND label CONTAINS 'Анна'")).allElementsBoundByIndex.last
+        XCTAssertNotNil(quote, "Цитаты нет на экране")
+        quote?.tap()
+        XCTAssertTrue(app.buttons["Вниз"].waitForExistence(timeout: 30), "Цитата не привела к старому сообщению")
+        XCTAssertTrue(app.buttons["Прикрепить"].waitForExistence(timeout: 30))
+        shoot(app, "цитата среди фото")
+    }
+
     /// Запись голосового: сдвиг влево отменяет, вверх закрепляет, отпускание отправляет.
     func testVoice() {
         let app = XCUIApplication()
