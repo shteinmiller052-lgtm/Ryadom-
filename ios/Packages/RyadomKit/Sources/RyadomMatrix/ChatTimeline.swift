@@ -75,6 +75,7 @@ public final class ChatTimeline: @unchecked Sendable {
     private let isGroup: Bool
     private let queue = DispatchQueue(label: "ryadom.timeline")
     private var items: [TimelineItem] = []
+    private var isRestoring = false
     private var handle: TaskHandle?
     private var observer: (@Sendable ([ChatMessage]) -> Void)?
 
@@ -99,8 +100,25 @@ public final class ChatTimeline: @unchecked Sendable {
     private func apply(_ diffs: [TimelineDiff]) {
         queue.async { [weak self] in
             guard let self else { return }
+            let before = items.count
             for diff in diffs { Self.apply(diff, to: &items) }
+            // После обрыва связи сервер присылает только последнее, и SDK начинает ленту заново. Возвращаем то, что было на экране.
+            if items.count + 1 < before { restore(before) }
             observer?(render())
+        }
+    }
+
+    /// Вызывается в `queue`.
+    private func restore(_ count: Int) {
+        guard !isRestoring else { return }
+        isRestoring = true
+        Task { [weak self] in
+            for _ in 0 ..< 10 {
+                guard let self, let isStart = try? await loadOlder(), !isStart else { break }
+                try? await Task.sleep(for: .milliseconds(100))
+                if queue.sync(execute: { self.items.count >= min(count, 200) }) { break }
+            }
+            self?.queue.async { self?.isRestoring = false }
         }
     }
 
@@ -198,6 +216,8 @@ public final class ChatTimeline: @unchecked Sendable {
     /// поэтому проверяем и то и другое перед каждой отправкой.
     func requireEncryption() async throws {
         guard room.encryptionState() == .encrypted else { throw MatrixError.notEncrypted }
+        if let change = try await change() { throw MatrixError.roomChanged(change) }
+        await session.release(roomID)
         if let user = await changedIdentities().first {
             throw MatrixError.untrustedIdentity((try? await room.memberDisplayName(userId: user)) ?? "собеседник")
         }
@@ -207,18 +227,13 @@ public final class ChatTimeline: @unchecked Sendable {
         for user in await others() where await session.lacksKeys(user) { throw MatrixError.peerNotReady }
     }
 
-    /// Остальные участники. Список сначала сверяется с сервером: у нового чата сохранённый ещё пуст,
-    /// и тогда проверка ключей молча никого бы не проверила. Без связи берётся сохранённый.
-    private func others() async -> [String] {
-        for _ in 0 ..< 15 {
-            var people = (try? await room.activeHumanMemberIds()) ?? []
-            if people.isEmpty { people = (try? await room.activeHumanMemberIdsNoSync()) ?? [] }
-            people.removeAll { $0 == session.userID }
-            if !people.isEmpty || isGroup { return people }
-            try? await Task.sleep(for: .milliseconds(200))
-        }
-        return []
-    }
+    private func others() async -> [String] { await session.others(in: room, isGroup: isGroup) }
+
+    /// Кто появился в чате с прошлой отправки. Пока это не разобрано, ничего не отправляется.
+    public func change() async throws -> RoomChange? { try await session.change(in: room) }
+    /// Новых людей группы увидели и согласны писать дальше.
+    public func acceptNewcomers(_ people: [String]) { session.book.learn(roomID, people: people) }
+    public func expel(_ user: String) async throws { try await session.expel(user, from: roomID) }
 
     /// Участники, чей ключ безопасности стал другим. Без сети сверка идёт по сохранённым данным.
     public func changedIdentities() async -> [String] {

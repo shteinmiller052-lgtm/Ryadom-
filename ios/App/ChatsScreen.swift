@@ -182,6 +182,7 @@ final class ChatModel {
     private(set) var messages: [ChatMessage] = []
     private(set) var isReady = false
     private(set) var changed: [String] = []
+    private(set) var roomChange: RoomChange?
     var error: String?
     private var session: MatrixSession?
     private var timeline: Dialog?
@@ -191,6 +192,8 @@ final class ChatModel {
         #if DEBUG
         if Demo.isOn {
             messages = Demo.messages(in: rooms.first ?? "")
+            if Demo.screen == "newcomers" { roomChange = .newcomers(["@anna", "@liza"]) }
+            if Demo.screen == "intruder" { roomChange = .strangers(["@oleg"]) }
             isReady = true
             return
         }
@@ -206,15 +209,41 @@ final class ChatModel {
             session = matrix
             loadOlder()
             changed = await timeline?.changedIdentities() ?? []
+            await checkPeople()
             await timeline?.markRead()
         } catch is CancellationError {} catch { self.error = error.userText }
     }
+
+    /// Лишний человек в личном чате или новый в группе.
+    func checkPeople() async { if let found = try? await timeline?.change() { roomChange = found } else { roomChange = nil } }
+
+    private func fail(_ error: Error) {
+        // О составе чата подробно говорит карточка над полем ввода.
+        if case let MatrixError.roomChanged(change) = error { roomChange = change } else { self.error = error.userText }
+    }
+
+    func acceptNewcomers() {
+        guard case let .newcomers(people)? = roomChange else { return }
+        timeline?.acceptNewcomers(people)
+        roomChange = nil
+    }
+
+    func expelStrangers() {
+        guard case let .strangers(people)? = roomChange, let timeline else { return }
+        Task {
+            do { try await timeline.expel(people) } catch { fail(error) }
+            await checkPeople()
+        }
+    }
+
+    /// Кто добавил человека, если это видно в загруженной переписке.
+    func host(of user: String) -> String? { messages.last { $0.event == .added(user) }?.sender }
 
     func act(_ work: @escaping (Dialog) async throws -> Void, onError: @escaping () -> Void = {}) {
         guard let timeline else { return }
         Task {
             do { try await work(timeline) } catch {
-                self.error = error.userText
+                fail(error)
                 onError()
             }
         }
@@ -233,7 +262,7 @@ final class ChatModel {
         guard let timeline else { return files.forEach(MediaPrep.discard) }
         Task {
             for (index, file) in files.enumerated() {
-                do { try await timeline.send(file, caption: index == 0 ? caption : nil, replyTo: index == 0 ? replyTo : nil) } catch { self.error = error.userText }
+                do { try await timeline.send(file, caption: index == 0 ? caption : nil, replyTo: index == 0 ? replyTo : nil) } catch { fail(error) }
                 MediaPrep.discard(file) // очередь уже держит свою зашифрованную копию
             }
         }
@@ -285,6 +314,36 @@ private struct StrangerBar: View {
             .padding(.horizontal, 10).padding(.top, 6)
             .frame(maxWidth: 836)
         }
+    }
+}
+
+/// В чате появился кто-то новый. До решения человека ничего не отправляется.
+private struct RoomChangeCard: View {
+    @Environment(AppModel.self) private var model
+    let change: RoomChange
+    let chat: ChatModel
+
+    private func names(_ people: [String]) -> String { people.map(model.name(of:)).formatted(.list(type: .and).locale(.russian)) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            switch change {
+            case let .newcomers(people):
+                Label("Новые в группе: \(names(people))", systemImage: "person.badge.plus").font(.headline)
+                let hosts = Set(people.compactMap(chat.host(of:))).sorted()
+                Text((hosts.isEmpty ? "" : "Кто добавил: \(names(hosts)). ") + "Они увидят следующие сообщения, прежние им не видны.").font(.subheadline)
+                Button("Понятно", action: chat.acceptNewcomers).font(.headline).frame(minHeight: 44)
+            case let .strangers(people):
+                Label("В чате посторонний: \(names(people))", systemImage: "exclamationmark.shield").font(.headline)
+                Text("Это личный чат на двоих. Отправка и звонки остановлены, пока здесь есть кто-то ещё.").font(.subheadline)
+                Button("Убрать из чата", role: .destructive, action: chat.expelStrangers).font(.headline).frame(minHeight: 44)
+            case .renamed:
+                Label("Личный чат стал группой", systemImage: "exclamationmark.shield").font(.headline)
+                Text("Так бывает только при вмешательстве. Отправка и звонки остановлены. Расскажите администратору.").font(.subheadline)
+            }
+        }
+        .padding(16).frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.panel, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
     }
 }
 
@@ -344,7 +403,10 @@ struct ChatScreen: View {
         }
         .toolbar(.hidden, for: .tabBar)
         .task(id: summary?.rooms ?? [roomID]) { await chat.open(summary?.rooms ?? [roomID], model) }
-        .onChange(of: chat.messages.last?.id) { chat.act { await $0.markRead() } }
+        .onChange(of: chat.messages.last?.id) {
+            chat.act { await $0.markRead() }
+            if chat.messages.last?.event != nil { Task { await chat.checkPeople() } }
+        }
         .modifier(VoiceGuard(chat: chat, recorder: recorder))
         .onChange(of: isGroup, initial: true) { _, now in watchGroup(now) }
         .sensoryFeedback(.impact(weight: .light), trigger: sent)
@@ -512,6 +574,7 @@ struct ChatScreen: View {
                 .padding(16).frame(maxWidth: .infinity, alignment: .leading)
                 .background(Color.panel, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
             }
+            if let change = chat.roomChange { RoomChangeCard(change: change, chat: chat) }
             VStack(spacing: 0) {
                 if let context = editing ?? replyTo {
                     HStack(spacing: 10) {

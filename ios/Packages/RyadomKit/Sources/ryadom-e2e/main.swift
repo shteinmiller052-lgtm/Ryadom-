@@ -415,7 +415,7 @@ func run() async throws {
         print("  при обрыве статус: \(at1.get.last.map { "\($0.status)" } ?? "нет")")
         try FileManager.default.removeItem(atPath: flag)
         try await at.send("Связь вернулась")
-        try await wait("после обрыва сообщения ушли сами", seconds: 90) { pt1.get.contains { $0.text == "Без связи" } && pt1.get.contains { $0.text == "Связь вернулась" } }
+        try await wait("после обрыва сообщения ушли сами", seconds: 60) { pt1.get.contains { $0.text == "Без связи" } && pt1.get.contains { $0.text == "Привет от третьего" } && pt1.get.contains { $0.text == "Связь вернулась" } }
     }
 
     try await strangers(admin, mama, papa, open: open, root: root, server: server)
@@ -607,6 +607,8 @@ func run() async throws {
     try await wait("приложение узнало об отзыве") { revoked.get }
     let still = try await phone2.gate.members()
     try check("новый телефон работает", still.contains { $0.userId == mama.matrix.userID })
+    try await papa.matrix.start() // раньше его телефон был выключен
+    try await newcomers(admin, papa, third: phone2)
 }
 
 if ProcessInfo.processInfo.environment["SDK_LOG"] != nil { try? enableSDKLog() }

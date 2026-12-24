@@ -207,6 +207,89 @@ struct NotificationCheckScreen: View {
     }
 }
 
+/// Удаление человека. Тех, кого он пригласил, сервер не трогает: там могут быть родные, поэтому выбирает администратор.
+struct RemoveSheet: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    let member: Member
+    let done: () -> Void
+    @State private var invited: [Member]?
+    @State private var chosen: Set<String> = []
+    @State private var people: [Member] = []
+    @State private var isBusy = false
+    @State private var error: String?
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Group {
+                    Section {
+                        Text("\(member.displayName) потеряет доступ на всех телефонах. Отменить это нельзя, можно только пригласить заново.")
+                    }
+                    if let invited, !invited.isEmpty {
+                        Section {
+                            ForEach(invited) { person in
+                                Button { chosen.formSymmetricDifference([person.userId]) } label: {
+                                    HStack(spacing: 12) {
+                                        Image(systemName: chosen.contains(person.userId) ? "checkmark.circle.fill" : "circle").font(.title3).foregroundStyle(chosen.contains(person.userId) ? Color.danger : .dim)
+                                        VStack(alignment: .leading, spacing: 0) {
+                                            Text(person.displayName).foregroundStyle(Color.ink)
+                                            if person.invitedBy != member.userId, let host = people.first(where: { $0.userId == person.invitedBy }) { Text("от: \(host.displayName)").font(.footnote).foregroundStyle(Color.dim) }
+                                        }
+                                        Spacer(minLength: 0)
+                                    }
+                                    .contentShape(Rectangle())
+                                }
+                                .accessibilityAddTraits(chosen.contains(person.userId) ? .isSelected : [])
+                            }
+                        } header: { Text("Пришли по приглашению") } footer: { Text("Они останутся в круге, если их не отметить.") }
+                    } else if invited == nil, error == nil { ProgressView() }
+                    Section {
+                        Button(chosen.isEmpty ? "Удалить из круга" : "Удалить вместе с отмеченными: \(chosen.count)", role: .destructive, action: remove).disabled(isBusy || invited == nil)
+                    } footer: { if let error { Text(error).foregroundStyle(Color.danger) } }
+                }
+                .listRowBackground(Color.field)
+            }
+            .clearList()
+            .navigationTitle("Удалить \(member.displayName)?").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Отмена") { dismiss() }.disabled(isBusy) } }
+        }
+        .interactiveDismissDisabled(isBusy)
+        .task { await load() }
+    }
+
+    private func load() async {
+        #if DEBUG
+        if Demo.isOn { people = Demo.members; invited = Array(Demo.members.suffix(3)); chosen = [Demo.members[4].userId]; return }
+        #endif
+        do {
+            people = try await model.connect().1.everyone()
+            invited = Member.invited(by: member.userId, among: people).filter { $0.userId != model.me?.userId }
+            error = nil
+        } catch { self.error = error.userText }
+    }
+
+    private func remove() {
+        isBusy = true
+        Task {
+            defer { isBusy = false }
+            do {
+                let gate = try await model.connect().1
+                // Сначала приглашённые: если связь оборвётся, сам человек останется в списке и удаление можно повторить.
+                for person in invited ?? [] where chosen.contains(person.userId) {
+                    try await gate.removeMember(person.userId)
+                    chosen.remove(person.userId)
+                    invited?.removeAll { $0.userId == person.userId }
+                }
+                try await gate.removeMember(member.userId)
+                await model.refresh()
+                dismiss()
+                done()
+            } catch { self.error = error.userText }
+        }
+    }
+}
+
 struct DevicesScreen: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
@@ -256,9 +339,7 @@ struct DevicesScreen: View {
         .confirmationDialog("Отключить этот телефон?", isPresented: Binding(get: { target != nil }, set: { if !$0 { target = nil } }), titleVisibility: .visible) {
             Button("Отключить", role: .destructive) { if let id = target?.id { act { if let member { try await $0.revokeDevice(id, of: member.userId) } else { try await $0.revokeDevice(id) } } } }
         }
-        .confirmationDialog("Удалить \(member?.displayName ?? "")?", isPresented: $isRemoving, titleVisibility: .visible) {
-            Button("Удалить из круга", role: .destructive) { act(thenClose: true) { if let member { try await $0.removeMember(member.userId) } } }
-        } message: { Text("Человек потеряет доступ на всех телефонах. Отменить это нельзя, можно только пригласить заново.") }
+        .sheet(isPresented: $isRemoving) { if let member { RemoveSheet(member: member) { dismiss() } } }
     }
 
     private func load() async {

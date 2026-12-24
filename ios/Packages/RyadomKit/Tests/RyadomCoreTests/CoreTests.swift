@@ -180,4 +180,13 @@ final class CoreTests: XCTestCase {
         m = machine(.outgoing)
         XCTAssertEqual(m.handle(.reconnectTimeout), [])
     }
+
+    func testInvitedChain() throws {
+        let people = try JSONDecoder().decode([Member].self, from: Data("""
+        [{"userId":"@a","displayName":"А"},{"userId":"@b","displayName":"Б","invitedBy":"@a"},{"userId":"@c","displayName":"В","invitedBy":"@b"},
+         {"userId":"@d","displayName":"Г","invitedBy":"@x"},{"userId":"@e","displayName":"Д","invitedBy":"@c"}]
+        """.utf8))
+        XCTAssertEqual(Member.invited(by: "@a", among: people).map(\.userId), ["@b", "@c", "@e"])
+        XCTAssertEqual(Member.invited(by: "@e", among: people), [])
+    }
 }

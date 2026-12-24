@@ -97,6 +97,19 @@ public final class Dialog: @unchecked Sendable {
     public func edit(_ eventID: String, text: String) async throws { try await part(event: eventID).edit(eventID, text: text) }
     public func delete(_ eventID: String) async throws { try await part(event: eventID).delete(eventID) }
     public func react(_ eventID: String, emoji: String) async throws { try await part(event: eventID).react(eventID, emoji: emoji) }
+    public func change() async throws -> RoomChange? {
+        for part in parts { if let change = try await part.change() { return change } }
+        return nil
+    }
+    public func acceptNewcomers(_ people: [String]) { for part in parts { part.acceptNewcomers(people) } }
+    /// Комнат с одним человеком бывает две, а лишний обычно только в одной.
+    public func expel(_ people: [String]) async throws {
+        for part in parts {
+            guard case let .strangers(here)? = try await part.change() else { continue }
+            for user in here where people.contains(user) { try await part.expel(user) }
+        }
+    }
+
     public func markRead() async { for part in parts { await part.markRead() } }
 
     public func changedIdentities() async -> [String] {
