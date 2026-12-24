@@ -20,6 +20,7 @@ type App struct {
 	apns     *APNS
 	calls    *Calls
 	limit    *Limiter
+	search   *Limiter // поиск по короткому имени, на человека
 	log      *slog.Logger
 	now      func() time.Time
 	redeemMu sync.Mutex
@@ -53,6 +54,10 @@ func (a *App) fail(w http.ResponseWriter, err error) {
 		code, status, msg = "name_required", 422, err.Error()
 	case errors.Is(err, errNameTaken):
 		code, status, msg = "name_taken", 409, err.Error()
+	case errors.Is(err, errUsernameTaken):
+		code, status, msg = "username_taken", 409, err.Error()
+	case errors.Is(err, errTooMany):
+		code, status, msg = "rate_limited", 429, err.Error()
 	case errors.Is(err, errCode):
 		code, status, msg = "code_wrong", 403, err.Error()
 	case errors.Is(err, errSignature):
@@ -150,7 +155,8 @@ func (a *App) authed(admin bool, h func(session, http.ResponseWriter, *http.Requ
 }
 
 func (a *App) me(s session) any {
-	return map[string]any{"userId": s.UserID, "displayName": s.DisplayName, "role": s.Role, "deviceId": s.DeviceID, "familyName": a.cfg.FamilyName, "canRename": true}
+	return map[string]any{"userId": s.UserID, "displayName": s.DisplayName, "role": s.Role, "deviceId": s.DeviceID, "familyName": a.cfg.FamilyName, "canRename": true,
+		"username": s.Username, "canInvite": true}
 }
 
 func (a *App) reply(w http.ResponseWriter) func(any, error) {
@@ -192,11 +198,11 @@ func (a *App) routes() http.Handler {
 		}
 		out, err := a.claimInvite(in, clientIP(r))
 		if err == nil {
-			text := "Кто-то ждёт вашего разрешения на вход"
-			if out.Status != "pending" {
-				text = "По приглашению вошёл новый человек"
+			if out.Status == "pending" {
+				go a.notifyAdmins("Кто-то ждёт вашего разрешения на вход")
+			} else {
+				go a.notify("По вашему приглашению вошёл новый человек", out.invitedBy)
 			}
-			go a.notifyAdmins(text)
 		}
 		return out, err
 	}))
@@ -243,12 +249,62 @@ func (a *App) routes() http.Handler {
 		return a.me(s), nil
 	}))
 	m.HandleFunc("GET /gate/v1/android", newRelease(a.cfg.AndroidURL).download)
-	m.HandleFunc("GET /gate/v1/members", a.authed(false, func(s session, _ http.ResponseWriter, _ *http.Request) (any, error) {
-		ms, err := a.store.members()
-		if err != nil || s.Role != "admin" {
-			return ms, err
+	m.HandleFunc("PUT /gate/v1/me/username", a.authed(false, func(s session, w http.ResponseWriter, r *http.Request) (any, error) {
+		in, err := decode[struct {
+			Username string `json:"username"`
+		}](w, r)
+		if err != nil {
+			return nil, err
 		}
-		return ms, a.addNotes(ms)
+		if !a.search.ok(s.UserID) { // ответ «занято» тоже подсказывает, какие имена есть
+			return nil, errTooMany
+		}
+		if s.Username, err = a.setUsername(s.UserID, in.Username); err != nil {
+			return nil, err
+		}
+		return a.me(s), nil
+	}))
+
+	// Контакты. Путь members остался от версий, где все видели всех.
+	m.HandleFunc("GET /gate/v1/members", a.authed(false, func(s session, _ http.ResponseWriter, _ *http.Request) (any, error) {
+		ms, err := a.store.contacts(s.UserID)
+		if err != nil {
+			return nil, err
+		}
+		return ms, a.addNotes(s.UserID, ms)
+	}))
+	m.HandleFunc("PUT /gate/v1/contacts/{user}", a.authed(false, func(s session, _ http.ResponseWriter, r *http.Request) (any, error) {
+		return a.addContact(s.UserID, r.PathValue("user"))
+	}))
+	m.HandleFunc("DELETE /gate/v1/contacts/{user}", a.authed(false, func(s session, _ http.ResponseWriter, r *http.Request) (any, error) {
+		_, err := a.store.db.Exec(`DELETE FROM contacts WHERE owner=? AND user=?`, s.UserID, r.PathValue("user"))
+		return nil, err
+	}))
+	m.HandleFunc("GET /gate/v1/people", a.authed(false, func(s session, _ http.ResponseWriter, r *http.Request) (any, error) {
+		if !a.search.ok(s.UserID) {
+			return nil, errTooMany
+		}
+		return a.findByUsername(s.UserID, r.URL.Query().Get("username"))
+	}))
+	m.HandleFunc("GET /gate/v1/people/{user}", a.authed(false, func(s session, _ http.ResponseWriter, r *http.Request) (any, error) {
+		return a.find(s.UserID, "user_id", r.PathValue("user")) // адрес случайный: его знает только тот, с кем уже есть общий чат
+	}))
+	m.HandleFunc("POST /gate/v1/invites", a.authed(false, func(s session, w http.ResponseWriter, r *http.Request) (any, error) {
+		in, err := decode[struct {
+			Note string `json:"note"`
+		}](w, r)
+		if err != nil {
+			return nil, err
+		}
+		return a.invite(s.UserID, in.Note)
+	}))
+	m.HandleFunc("GET /gate/v1/invites", a.authed(false, func(s session, _ http.ResponseWriter, _ *http.Request) (any, error) {
+		return a.openInvites(s.UserID)
+	}))
+	m.HandleFunc("DELETE /gate/v1/invites/{id}", a.authed(false, func(s session, _ http.ResponseWriter, r *http.Request) (any, error) {
+		a.store.audit(s.UserID, "invite.revoke", r.PathValue("id"))
+		_, err := a.store.db.Exec(`UPDATE invites SET status='revoked' WHERE id=? AND created_by=? AND status='open'`, r.PathValue("id"), s.UserID)
+		return nil, err
 	}))
 	m.HandleFunc("GET /gate/v1/turn", a.authed(false, func(s session, _ http.ResponseWriter, _ *http.Request) (any, error) {
 		account, _, _ := strings.Cut(strings.TrimPrefix(s.UserID, "@"), ":")
@@ -346,8 +402,8 @@ func (a *App) routes() http.Handler {
 		// ждут ещё и решения: иначе перехваченное приглашение открыло бы чужую учётную запись.
 		return a.createInvite(s.UserID, in, in.UserID == "" && in.Role != "admin")
 	}))
-	m.HandleFunc("GET /gate/v1/admin/invites", a.authed(true, func(session, http.ResponseWriter, *http.Request) (any, error) {
-		return a.openInvites()
+	m.HandleFunc("GET /gate/v1/admin/invites", a.authed(true, func(s session, _ http.ResponseWriter, _ *http.Request) (any, error) {
+		return a.openInvites(s.UserID)
 	}))
 	m.HandleFunc("DELETE /gate/v1/admin/invites/{id}", a.authed(true, func(s session, _ http.ResponseWriter, r *http.Request) (any, error) {
 		a.store.audit(s.UserID, "invite.revoke", r.PathValue("id"))
@@ -363,6 +419,9 @@ func (a *App) routes() http.Handler {
 			return nil, badRequest("неизвестное решение")
 		}
 		return nil, a.decideClaim(s.UserID, r.PathValue("id"), d == "approve")
+	}))
+	m.HandleFunc("GET /gate/v1/admin/members", a.authed(true, func(session, http.ResponseWriter, *http.Request) (any, error) {
+		return a.store.members()
 	}))
 	m.HandleFunc("GET /gate/v1/admin/members/{user}/devices", a.authed(true, func(_ session, _ http.ResponseWriter, r *http.Request) (any, error) {
 		if _, err := a.store.member(r.PathValue("user")); err != nil {
@@ -389,6 +448,7 @@ func (a *App) routes() http.Handler {
 			return nil, err
 		}
 		a.store.dropDevice(u, "")
+		_, _ = a.store.db.Exec(`UPDATE invites SET status='revoked' WHERE created_by=? AND status='open'`, u)
 		a.store.audit(s.UserID, "member.remove", u)
 		if err := a.synapse.Deactivate(r.Context(), u); err != nil {
 			_, _ = a.store.db.Exec(`UPDATE members SET removed_at=NULL WHERE user_id=?`, u) // чтобы можно было повторить
@@ -408,8 +468,8 @@ func (a *App) revokeDevice(ctx context.Context, actor, user, device string) erro
 	return nil
 }
 
-func (a *App) openInvites() (any, error) {
-	rows, err := a.store.db.Query(`SELECT id,display_name,expires_at,attempts FROM invites WHERE status='open' AND expires_at>? ORDER BY created_at DESC`, a.now().Unix())
+func (a *App) openInvites(by string) (any, error) {
+	rows, err := a.store.db.Query(`SELECT id,display_name,expires_at,attempts FROM invites WHERE created_by=? AND status='open' AND expires_at>? ORDER BY created_at DESC`, by, a.now().Unix())
 	if err != nil {
 		return nil, err
 	}
@@ -432,12 +492,20 @@ func (a *App) openInvites() (any, error) {
 }
 
 func (a *App) notifyAdmins(text string) {
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
 	ms, _ := a.store.members()
+	var to []string
 	for _, m := range ms {
 		if m.Role == "admin" {
-			a.pushTo(ctx, m.UserID, "alert", 24*time.Hour, alertPayload("Рядом", text, nil, map[string]any{"kind": "claim"}))
+			to = append(to, m.UserID)
 		}
+	}
+	a.notify(text, to...)
+}
+
+func (a *App) notify(text string, users ...string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	for _, u := range users {
+		a.pushTo(ctx, u, "alert", 24*time.Hour, alertPayload("Рядом", text, nil, map[string]any{"kind": "claim"}))
 	}
 }

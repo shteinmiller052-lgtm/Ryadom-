@@ -7,7 +7,7 @@ import (
 	"unicode"
 )
 
-// Имя человек выбирает сам. То, что администратор написал в приглашении, служит ему пометкой,
+// Имя человек выбирает сам. То, что пригласивший написал в приглашении, служит ему пометкой,
 // а именем становится, только если приложение приглашённого старое и о выборе имени не знает.
 
 const unnamed = "Новый участник"
@@ -38,11 +38,14 @@ var lookalikes = strings.NewReplacer("a", "а", "b", "в", "c", "с", "e", "е",
 
 func nameKey(s string) string { return lookalikes.Replace(strings.ToLower(s)) }
 
-// nameFree проверяет участников и тех, кто уже выбрал имя и ждёт решения.
-func (a *App) nameFree(name, exceptUser string) error {
-	rows, err := a.store.db.Query(`SELECT display_name FROM members WHERE removed_at IS NULL AND user_id<>?
-		UNION ALL SELECT display_name FROM claims WHERE display_name<>'' AND (status='pending' OR status='approved' AND decided_at>?)
-			AND (user_id IS NULL OR user_id<>?)`, exceptUser, a.now().Add(-a.cfg.ApprovalTTL).Unix(), exceptUser)
+// nameFree ищет такое же имя у тех, кто связан с человеком around контактами, и у приглашённых им, но ещё не вошедших.
+// Тёзки в разных кругах не мешают друг другу, а посторонний не узнаёт, кто здесь есть.
+func (a *App) nameFree(name, around, exceptUser string) error {
+	rows, err := a.store.db.Query(`SELECT display_name FROM members WHERE removed_at IS NULL AND user_id<>?1 AND user_id IN
+			(SELECT ?2 UNION SELECT user FROM contacts WHERE owner=?2 UNION SELECT owner FROM contacts WHERE user=?2)
+		UNION ALL SELECT c.display_name FROM claims c JOIN invites i ON i.id=c.invite_id WHERE i.created_by=?2 AND c.display_name<>''
+			AND (c.status='pending' OR c.status='approved' AND c.decided_at>?3) AND (c.user_id IS NULL OR c.user_id<>?1)`,
+		exceptUser, around, a.now().Add(-a.cfg.ApprovalTTL).Unix())
 	if err != nil {
 		return err
 	}
@@ -67,7 +70,7 @@ func (a *App) rename(ctx context.Context, userID, name string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := a.nameFree(name, userID); err != nil {
+	if err := a.nameFree(name, userID, userID); err != nil {
 		return "", err
 	}
 	// Сначала Synapse: при его сбое имя везде остаётся прежним.
@@ -81,10 +84,10 @@ func (a *App) rename(ctx context.Context, userID, name string) (string, error) {
 	return name, nil
 }
 
-// addNotes напоминает администратору, для кого было приглашение, по которому вошёл человек.
-func (a *App) addNotes(ms []Member) error {
+// addNotes напоминает пригласившему, для кого было приглашение, по которому вошёл человек.
+func (a *App) addNotes(owner string, ms []Member) error {
 	rows, err := a.store.db.Query(`SELECT c.user_id,i.display_name FROM claims c JOIN invites i ON i.id=c.invite_id
-		WHERE i.user_id IS NULL AND c.user_id IS NOT NULL AND c.display_name<>'' AND i.display_name<>?`, unnamed)
+		WHERE i.created_by=? AND i.user_id IS NULL AND c.user_id IS NOT NULL AND c.display_name<>'' AND i.display_name<>?`, owner, unnamed)
 	if err != nil {
 		return err
 	}

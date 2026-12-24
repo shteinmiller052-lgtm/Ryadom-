@@ -28,8 +28,9 @@ func newApp(cfg Config) (*App, error) {
 		log.Warn("push выключены: " + err.Error())
 	}
 	return &App{cfg: cfg, store: st, synapse: newSynapse(cfg, st), apns: push, log: log, now: time.Now,
-		calls: &Calls{m: map[string]*Call{}},
-		limit: &Limiter{hits: map[string][]time.Time{}, max: 40, per: time.Minute}}, nil
+		calls:  &Calls{m: map[string]*Call{}},
+		limit:  &Limiter{hits: map[string][]time.Time{}, max: 40, per: time.Minute},
+		search: &Limiter{hits: map[string][]time.Time{}, max: 30, per: time.Minute}}, nil
 }
 
 func main() {
@@ -97,6 +98,7 @@ func (a *App) serve(ctx context.Context) error {
 	in.HandleFunc("POST /_matrix/push/v1/notify", a.matrixNotify)
 	priv := &http.Server{Addr: a.cfg.ListenInternal, Handler: in, ReadHeaderTimeout: 10 * time.Second}
 	errs := make(chan error, 2)
+	go a.carryOverUntilDone(ctx)
 	go func() { errs <- pub.ListenAndServe() }()
 	go func() { errs <- priv.ListenAndServe() }()
 	a.log.Info("gate запущен", "public", a.cfg.Listen, "internal", a.cfg.ListenInternal)

@@ -17,9 +17,8 @@ import (
 	"time"
 )
 
-// Путь нового человека: приглашение -> контрольный код -> ключ устройства ->
-// решение администратора -> учётная запись. До решения администратора
-// учётной записи на сервере не существует.
+// Путь нового человека: приглашение -> контрольный код -> ключ устройства -> учётная запись.
+// Новый администратор и новый телефон известного человека ждут ещё и решения администратора.
 
 const maxCodeAttempts = 5
 
@@ -134,6 +133,7 @@ type ClaimResult struct {
 	DisplayName string `json:"displayName"`
 	FamilyName  string `json:"familyName"`
 	Status      string `json:"status"`
+	invitedBy   string
 }
 
 func parseKey(b64 string) (*ecdsa.PublicKey, error) {
@@ -159,7 +159,9 @@ func (a *App) claimInvite(r ClaimRequest, ip string) (ClaimResult, error) {
 	var nameErr error
 	if r.DisplayName != "" {
 		if r.DisplayName, nameErr = cleanName(r.DisplayName); nameErr == nil {
-			nameErr = a.nameFree(r.DisplayName, "")
+			var around string
+			_ = a.store.db.QueryRow(`SELECT created_by FROM invites WHERE token_hash=?`, hash(r.Token)).Scan(&around)
+			nameErr = a.nameFree(r.DisplayName, around, "")
 		}
 	} else if r.AsksName {
 		nameErr = errNameNeeded
@@ -174,8 +176,8 @@ func (a *App) claimInvite(r ClaimRequest, ip string) (ClaimResult, error) {
 	var expires int64
 	var auto, known bool
 	tokenHash := hash(r.Token)
-	err = tx.QueryRow(`SELECT id,code_hash,display_name,attempts,expires_at,status,auto_approve,user_id IS NOT NULL FROM invites WHERE token_hash=?`, tokenHash).
-		Scan(&id, &codeHash, &out.DisplayName, &attempts, &expires, &status, &auto, &known)
+	err = tx.QueryRow(`SELECT id,code_hash,display_name,attempts,expires_at,status,auto_approve,user_id IS NOT NULL,created_by FROM invites WHERE token_hash=?`, tokenHash).
+		Scan(&id, &codeHash, &out.DisplayName, &attempts, &expires, &status, &auto, &known, &out.invitedBy)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && (status != "open" || a.now().Unix() >= expires)) {
 		return ClaimResult{}, errInvite
 	}
@@ -237,20 +239,20 @@ type Claim struct {
 	ChosenName  string `json:"chosenName"` // как человек назвал себя сам
 	Note        string `json:"note"`       // что администратор написал в приглашении
 
-	name                                 string // будущее имя участника
-	role, userID, inviteUserID, birthday string
-	decidedAt                            int64
+	name                                            string // будущее имя участника
+	role, userID, inviteUserID, birthday, invitedBy string
+	decidedAt                                       int64
 }
 
 // У известного человека имя берётся нынешнее: после приглашения он мог его сменить.
 const claimSelect = `SELECT c.id,COALESCE(m.display_name,i.display_name),c.display_name,c.public_key,c.device_model,c.ip,c.created_at,i.user_id IS NOT NULL,c.status,
-	i.role,COALESCE(c.user_id,''),COALESCE(i.user_id,''),COALESCE(c.decided_at,0),c.birthday
+	i.role,COALESCE(c.user_id,''),COALESCE(i.user_id,''),COALESCE(c.decided_at,0),c.birthday,i.created_by
 	FROM claims c JOIN invites i ON i.id=c.invite_id LEFT JOIN members m ON m.user_id=i.user_id `
 
 func scanClaim(row interface{ Scan(...any) error }) (Claim, error) {
 	var c Claim
 	err := row.Scan(&c.ID, &c.name, &c.ChosenName, &c.PublicKey, &c.DeviceModel, &c.IP, &c.CreatedAt, &c.NewDevice, &c.Status,
-		&c.role, &c.userID, &c.inviteUserID, &c.decidedAt, &c.birthday)
+		&c.role, &c.userID, &c.inviteUserID, &c.decidedAt, &c.birthday, &c.invitedBy)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = errNotFound
 	}
@@ -376,6 +378,11 @@ func (a *App) redeemClaim(ctx context.Context, c Claim) (Credentials, error) {
 	if _, err := a.store.db.Exec(`INSERT INTO members(user_id,display_name,role,created_at,birthday) VALUES(?,?,?,?,?) ON CONFLICT(user_id) DO NOTHING`,
 		userID, c.name, c.role, time.Now().Unix(), c.birthday); err != nil {
 		return Credentials{}, err
+	}
+	if _, err := a.store.member(c.invitedBy); err == nil && c.inviteUserID == "" {
+		if err := a.store.link(c.invitedBy, userID, true); err != nil {
+			return Credentials{}, err
+		}
 	}
 	return Credentials{a.cfg.PublicURL, userID, password, c.name, c.role, c.NewDevice}, nil
 }

@@ -31,6 +31,8 @@ CREATE TABLE IF NOT EXISTS push_tokens (
   user_id TEXT NOT NULL, device_id TEXT NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('voip','alert')),
   token TEXT NOT NULL, sandbox INTEGER NOT NULL, updated_at INTEGER NOT NULL,
   PRIMARY KEY (user_id, device_id, kind));
+CREATE TABLE IF NOT EXISTS contacts (
+  owner TEXT NOT NULL, user TEXT NOT NULL, added_at INTEGER NOT NULL, PRIMARY KEY (owner, user));
 CREATE TABLE IF NOT EXISTS audit (at INTEGER NOT NULL, actor TEXT NOT NULL, action TEXT NOT NULL, subject TEXT NOT NULL);
 `
 
@@ -48,10 +50,14 @@ func openStore(path string) (*Store, error) {
 		return nil, err
 	}
 	// Столбцы, которых не было в первых базах. Повторное добавление — ожидаемая ошибка.
-	for _, c := range []string{"members ADD COLUMN birthday", "claims ADD COLUMN birthday", "claims ADD COLUMN display_name"} {
+	for _, c := range []string{"members ADD COLUMN birthday", "claims ADD COLUMN birthday", "claims ADD COLUMN display_name", "members ADD COLUMN username"} {
 		if _, err := db.Exec(`ALTER TABLE ` + c + ` TEXT NOT NULL DEFAULT ''`); err != nil && !strings.Contains(err.Error(), "duplicate column") {
 			return nil, err
 		}
+	}
+	// Имя удалённого человека остаётся занятым: иначе его мог бы взять другой и принимать чужие сообщения.
+	if _, err := db.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS members_username ON members(username) WHERE username<>''`); err != nil {
+		return nil, err
 	}
 	return &Store{db}, nil
 }
@@ -77,21 +83,34 @@ type Member struct {
 	Role        string `json:"role"`
 	CreatedAt   int64  `json:"createdAt"`
 	Birthday    string `json:"birthday"`       // «MM-DD» или «YYYY-MM-DD», год по желанию
-	Note        string `json:"note,omitempty"` // пометка из приглашения, только для администратора
+	Username    string `json:"username"`       // короткое имя без «@», пустое, пока человек его не выбрал
+	Note        string `json:"note,omitempty"` // пометка из приглашения, только для того, кто пригласил
+	InvitedBy   string `json:"invitedBy,omitempty"`
 }
 
 func (s *Store) member(userID string) (Member, error) {
 	var m Member
-	err := s.db.QueryRow(`SELECT user_id,display_name,role,created_at,birthday FROM members WHERE user_id=? AND removed_at IS NULL`, userID).
-		Scan(&m.UserID, &m.DisplayName, &m.Role, &m.CreatedAt, &m.Birthday)
-	if errors.Is(err, sql.ErrNoRows) {
-		return m, errNotFound
-	}
-	return m, err
+	err := s.db.QueryRow(`SELECT user_id,display_name,role,created_at,username,birthday FROM members WHERE user_id=? AND removed_at IS NULL`, userID).
+		Scan(&m.UserID, &m.DisplayName, &m.Role, &m.CreatedAt, &m.Username, &m.Birthday)
+	return m, noRows(err)
 }
 
+func noRows(err error) error {
+	if errors.Is(err, sql.ErrNoRows) {
+		return errNotFound
+	}
+	return err
+}
+
+// members возвращает всех. Наружу этот список уходит только администратору.
 func (s *Store) members() ([]Member, error) {
-	rows, err := s.db.Query(`SELECT user_id,display_name,role,created_at,birthday FROM members WHERE removed_at IS NULL ORDER BY display_name`)
+	return s.list(`SELECT m.user_id,m.display_name,m.role,m.created_at,m.username,m.birthday,
+		COALESCE((SELECT i.created_by FROM claims c JOIN invites i ON i.id=c.invite_id WHERE c.user_id=m.user_id AND i.user_id IS NULL LIMIT 1),'')
+		FROM members m WHERE m.removed_at IS NULL ORDER BY m.display_name`)
+}
+
+func (s *Store) list(query string, args ...any) ([]Member, error) {
+	rows, err := s.db.Query(query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -99,7 +118,7 @@ func (s *Store) members() ([]Member, error) {
 	out := []Member{}
 	for rows.Next() {
 		var m Member
-		if err := rows.Scan(&m.UserID, &m.DisplayName, &m.Role, &m.CreatedAt, &m.Birthday); err != nil {
+		if err := rows.Scan(&m.UserID, &m.DisplayName, &m.Role, &m.CreatedAt, &m.Username, &m.Birthday, &m.InvitedBy); err != nil {
 			return nil, err
 		}
 		out = append(out, m)

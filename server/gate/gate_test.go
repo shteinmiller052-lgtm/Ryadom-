@@ -15,8 +15,10 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -33,6 +35,7 @@ type world struct {
 	pushes  []map[string]any
 	headers []http.Header
 	apnsBad string
+	rooms   map[string][]string // комната -> участники, у групп адрес начинается с «!g»
 }
 
 func newWorld(t *testing.T) *world {
@@ -52,6 +55,21 @@ func newWorld(t *testing.T) *world {
 			writeJSON(rw, 200, map[string]string{"nonce": "n"})
 		case strings.HasSuffix(r.URL.Path, "/register"):
 			writeJSON(rw, 200, map[string]string{"access_token": "svc"})
+		case strings.HasSuffix(r.URL.Path, "/joined_rooms"):
+			rooms := []string{}
+			for id, people := range w.rooms {
+				if slices.Contains(people, strings.Split(r.URL.Path, "/")[5]) {
+					rooms = append(rooms, id)
+				}
+			}
+			writeJSON(rw, 200, map[string]any{"joined_rooms": rooms})
+		case strings.Contains(r.URL.Path, "/v1/rooms/"):
+			id := strings.Split(r.URL.Path, "/")[5]
+			name := ""
+			if strings.HasPrefix(id, "!g") {
+				name = "Группа"
+			}
+			writeJSON(rw, 200, map[string]any{"name": name, "members": w.rooms[id]})
 		case r.Method == "PUT":
 			w.created[strings.TrimPrefix(r.URL.Path, "/_synapse/admin/v2/users/")]++
 			writeJSON(rw, 200, map[string]any{})
@@ -142,7 +160,13 @@ func tokenOf(link string) string { return link[strings.LastIndex(link, "=")+1:] 
 func (w *world) join(name, role, adminToken string) (string, string) {
 	w.t.Helper()
 	auto := adminToken == ""
-	inv, err := w.app.createInvite("console", InviteRequest{DisplayName: name, Role: role}, auto)
+	by := "console"
+	if !auto {
+		w.mu.Lock()
+		by = w.users[adminToken]
+		w.mu.Unlock()
+	}
+	inv, err := w.app.createInvite(by, InviteRequest{DisplayName: name, Role: role}, auto)
 	if err != nil {
 		w.t.Fatal(err)
 	}
@@ -406,8 +430,8 @@ func TestRateLimit(t *testing.T) {
 
 func TestOwnName(t *testing.T) {
 	w := newWorld(t)
-	admin, _ := w.join("Админ", "admin", "")
-	inv, _ := w.app.createInvite("console", InviteRequest{DisplayName: "сосед Коля"}, false)
+	admin, adminID := w.join("Админ", "admin", "")
+	inv, _ := w.app.createInvite(adminID, InviteRequest{DisplayName: "сосед Коля"}, false)
 	p := newPhone()
 	claim := func(code, birthday, name string) (int, map[string]any) {
 		return w.call("POST", "/gate/v1/invites/claim", "", ClaimRequest{tokenOf(inv.Link), code, p.pub(), "x", birthday, name, true})
@@ -450,7 +474,7 @@ func TestOwnName(t *testing.T) {
 		t.Fatal(got)
 	}
 	// Имя занято, пока заявка ждёт.
-	other, _ := w.app.createInvite("console", InviteRequest{}, false)
+	other, _ := w.app.createInvite(adminID, InviteRequest{}, false)
 	st, b = w.call("POST", "/gate/v1/invites/claim", "", ClaimRequest{tokenOf(other.Link), other.Code, newPhone().pub(), "x", "05-17", "николай котов", true})
 	w.want(409, st, b)
 	id := c["claimId"].(string)
@@ -485,7 +509,7 @@ func TestOwnName(t *testing.T) {
 	w.want(401, st, b)
 
 	// Второй телефон: имя не спрашивают, и берётся нынешнее, а не то, что было при приглашении.
-	second, _ := w.app.createInvite("console", InviteRequest{UserID: uid}, false)
+	second, _ := w.app.createInvite(adminID, InviteRequest{UserID: uid}, false)
 	st, b = w.call("PUT", "/gate/v1/me/name", "kolya", map[string]string{"displayName": "Коля"})
 	w.want(200, st, b)
 	p2 := newPhone()
@@ -598,5 +622,169 @@ func TestAndroidDownload(t *testing.T) {
 		if code, to := get(); code != 302 || to != hub.URL+"/Ryadom-12.apk" {
 			t.Fatal(bad, code, to)
 		}
+	}
+}
+
+func (w *world) people(token string) map[string]map[string]any {
+	w.t.Helper()
+	st, b := w.call("GET", "/gate/v1/members", token, nil)
+	w.want(200, st, b)
+	out := map[string]map[string]any{}
+	for _, m := range b["list"].([]any) {
+		m := m.(map[string]any)
+		out[m["displayName"].(string)] = m
+	}
+	return out
+}
+
+// Каждый видит только своих, а найти чужого можно лишь по точному короткому имени.
+func TestContactsAndSearch(t *testing.T) {
+	w := newWorld(t)
+	admin, adminID := w.join("Админ", "admin", "")
+	mama, _ := w.join("Мама", "member", admin)
+	papa, papaID := w.join("Папа", "member", admin)
+
+	// Приглашает любой, и связь получается взаимной.
+	st, inv := w.call("POST", "/gate/v1/invites", mama, map[string]string{"note": "подруга", "role": "admin", "userId": papaID})
+	w.want(200, st, inv)
+	st, b := w.call("GET", "/gate/v1/invites", papa, nil)
+	if w.want(200, st, b); len(b["list"].([]any)) != 0 {
+		t.Fatal("чужие приглашения видны", b)
+	}
+	w.call("DELETE", "/gate/v1/invites/"+inv["id"].(string), papa, nil) // чужое не отменить
+	p := newPhone()
+	st, c := w.call("POST", "/gate/v1/invites/claim", "", ClaimRequest{tokenOf(inv["link"].(string)), inv["code"].(string), p.pub(), "x", "05-17", "Папа", true})
+	w.want(200, st, c) // тёзка из другого круга не мешает
+	id := c["claimId"].(string)
+	st, cr := w.call("POST", "/gate/v1/claims/"+id+"/redeem", "", p.sign(id, "redeem", time.Now().Unix()))
+	if w.want(200, st, cr); cr["role"] != "member" || cr["userId"] == papaID {
+		t.Fatal(cr)
+	}
+	friend := cr["userId"].(string)
+	w.mu.Lock()
+	w.users["friend"] = friend
+	w.mu.Unlock()
+	if m := w.people(mama); len(m) != 3 || m["Папа"]["userId"] != friend || m["Папа"]["note"] != "подруга" {
+		t.Fatal(m)
+	}
+	if m := w.people("friend"); len(m) != 2 || m["Мама"]["note"] != nil {
+		t.Fatal(m)
+	}
+	if m := w.people(admin); len(m) != 3 || m["Папа"]["userId"] != papaID {
+		t.Fatal(m)
+	}
+
+	// Короткое имя.
+	set := func(token, name string) int {
+		st, _ := w.call("PUT", "/gate/v1/me/username", token, map[string]string{"username": name})
+		return st
+	}
+	for _, bad := range []string{"", "abc", "1abcd", "мама", "ma ma", "ma-ma", strings.Repeat("a", 33)} {
+		w.want(400, set(mama, bad), bad)
+	}
+	w.want(409, set(mama, "Admin"), "служебное имя")
+	w.want(200, set(papa, "@Papa_77"), "")
+	w.want(200, set(papa, "papa_77"), "своё ещё раз")
+	w.want(409, set("friend", "PAPA_77"), "занятое")
+	find := func(token, name string) (int, map[string]any) {
+		return w.call("GET", "/gate/v1/people?username="+url.QueryEscape(name), token, nil)
+	}
+	for _, miss := range []string{"papa_7", "papa%", "", "Папа"} {
+		st, b = find("friend", miss)
+		w.want(404, st, b)
+	}
+	st, b = find("friend", "@PAPA_77")
+	if w.want(200, st, b); b["userId"] != papaID || b["isContact"] != false || b["birthday"] != nil {
+		t.Fatal(b)
+	}
+
+	// Добавление одностороннее, день рождения виден только взаимным контактам.
+	st, b = w.call("PUT", "/gate/v1/contacts/"+papaID, "friend", nil)
+	w.want(200, st, b)
+	if m := w.people("friend"); m["Папа"] == nil && len(m) != 3 {
+		t.Fatal(m)
+	}
+	st, b = w.call("GET", "/gate/v1/members", "friend", nil)
+	for _, x := range b["list"].([]any) {
+		if x := x.(map[string]any); x["userId"] == papaID && x["birthday"] != "" {
+			t.Fatal("день рождения виден незнакомцу", x)
+		}
+	}
+	if m := w.people(papa); len(m) != 2 {
+		t.Fatal(m)
+	}
+	st, b = w.call("PUT", "/gate/v1/contacts/"+friend, papa, nil)
+	w.want(200, st, b)
+	st, b = w.call("DELETE", "/gate/v1/contacts/"+adminID, papa, nil)
+	w.want(200, st, b)
+	if m := w.people(papa); m["Админ"] != nil {
+		t.Fatal(m)
+	}
+	st, b = w.call("PUT", "/gate/v1/contacts/@net:x.test", papa, nil)
+	w.want(404, st, b)
+	st, b = w.call("PUT", "/gate/v1/contacts/"+papaID, papa, nil)
+	w.want(400, st, b)
+
+	// Всех видит только администратор. Удалённый не находится, его имя никому не достаётся, а его приглашения гаснут.
+	st, b = w.call("GET", "/gate/v1/admin/members", mama, nil)
+	w.want(403, st, b)
+	st, b = w.call("GET", "/gate/v1/admin/members", admin, nil)
+	if w.want(200, st, b); len(b["list"].([]any)) != 4 {
+		t.Fatal(b)
+	}
+	st, late := w.call("POST", "/gate/v1/invites", papa, map[string]string{})
+	w.want(200, st, late)
+	st, b = w.call("DELETE", "/gate/v1/admin/members/"+papaID, admin, nil)
+	w.want(200, st, b)
+	st, b = find("friend", "papa_77")
+	w.want(404, st, b)
+	w.want(409, set("friend", "papa_77"), "имя удалённого")
+	st, b = w.call("POST", "/gate/v1/invites/claim", "", ClaimRequest{tokenOf(late["link"].(string)), late["code"].(string), p.pub(), "x", "05-17", "Кто-то", true})
+	w.want(410, st, b)
+
+	w.app.search.max = 1
+	if st, _ = find(mama, "nobody"); st != 404 && st != 429 {
+		t.Fatal(st)
+	}
+	st, b = find(mama, "nobody")
+	w.want(429, st, b)
+	for range maxOpenInvites {
+		w.call("POST", "/gate/v1/invites", mama, map[string]string{})
+	}
+	st, b = w.call("POST", "/gate/v1/invites", mama, map[string]string{})
+	w.want(400, st, b)
+}
+
+// После обновления остаются приглашённые и те, с кем уже есть личный чат; соседи по группе контактами не становятся.
+func TestCarryOver(t *testing.T) {
+	w := newWorld(t)
+	admin, _ := w.join("Админ", "admin", "")
+	mama, mamaID := w.join("Мама", "member", admin)
+	_, papaID := w.join("Папа", "member", admin)
+	_, olyaID := w.join("Оля", "member", admin)
+	if _, err := w.app.store.db.Exec(`DELETE FROM contacts`); err != nil {
+		t.Fatal(err)
+	}
+	w.mu.Lock()
+	w.rooms = map[string][]string{"!d1": {mamaID, papaID}, "!g1": {mamaID, olyaID}, "!d2": {mamaID, "@gone:x.test"}}
+	w.mu.Unlock()
+	for range 2 {
+		if err := w.app.carryOver(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if m := w.people(mama); len(m) != 3 || m["Админ"] == nil || m["Папа"] == nil {
+		t.Fatal(m)
+	}
+	if m := w.people(admin); len(m) != 4 {
+		t.Fatal(m)
+	}
+	// Второй раз ничего не возвращается: удалённый контакт остаётся удалённым.
+	w.call("DELETE", "/gate/v1/contacts/"+papaID, mama, nil)
+	if err := w.app.carryOver(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if m := w.people(mama); m["Папа"] != nil {
+		t.Fatal(m)
 	}
 }
