@@ -272,8 +272,8 @@ class FamilyTest {
         shot("notification")
         press { text("Привет, сынок") }
 
-        // Переписка
-        label("Отправить")
+        // Переписка. Пока поле пустое, на месте отправки стоит запись голосового.
+        label("Записать голосовое")
         text("Привет, сынок")
         type("Всё хорошо, мама!")
         press { label("Отправить") }
@@ -468,6 +468,7 @@ class FamilyTest {
         press { label("Отправить") }
         waitFor("ответ у Кати") { hers.messages.value.any { it.text == "Добро пожаловать" && it.isContent } }
         press { label("Назад") }
+        groupAndVoice(mama, katya, admin.matrix.userId)
         runBlocking { katya.matrix.close() }
         tap("Звонки")
         text("Пропущенный")
@@ -519,6 +520,95 @@ class FamilyTest {
         shell("wm size reset")
         shell("wm density reset")
         runBlocking { mama.matrix.close() }
+    }
+
+    /** Группа втроём и голосовые в ней. Начинается и заканчивается в списке чатов. */
+    private fun groupAndVoice(mama: Phone, katya: Phone, me: String) {
+        val model = app.model
+        press { label("Новый чат") }
+        tap("Создать группу")
+        text("Название, фото и состав группы на сервере открыты")
+        type("Наша семья")
+        tap("Мама")
+        tap("Катя")
+        shot("new-group")
+        press { text("Создать группу: 3 участника") }
+        waitFor("группа у всех") { listOf(mama, katya).all { p -> p.matrix.chats.value.orEmpty().any { it.isGroup && it.title == "Наша семья" && it.size == 3 } } }
+        val room = model.chats.single { it.isGroup }.id
+        val hers = runBlocking { mama.matrix.chat(room).also { it.open() } }
+        val third = runBlocking { katya.matrix.chat(room).also { it.open() } }
+        text("группа создана")
+        type("Всем привет")
+        press { label("Отправить") }
+        waitFor("сообщение у обеих") { listOf(hers, third).all { chat -> chat.messages.value.any { it.text == "Всем привет" && it.isContent } } }
+        runBlocking { third.send("Ура, все вместе") }
+        text("Ура, все вместе")
+
+        // Удержание: отпустили, и голосовое ушло
+        fun ChatTimeline.voices() = messages.value.mapNotNull { m -> m.media?.takeIf { it.isVoice && m.eventId != null } }
+        steady { label("Записать голосовое").click(3000) }
+        waitFor("голосовое у мамы") { hers.voices().size == 1 }
+        val first = hers.voices().single()
+        assertTrue("длительность ${first.duration}", first.duration in 2000..4500)
+        assertEquals("audio/mp4", first.mime)
+        assertTrue("волна ${first.wave.size}", first.wave.size == 100)
+        // Касание: запись идёт сама, её можно прослушать до отправки
+        press { label("Записать голосовое") }
+        label("Остановить запись")
+        Thread.sleep(3000)
+        shot("voice-recording")
+        press { label("Остановить запись") }
+        press { label("Прослушать запись") }
+        waitFor("запись звучит") { model.player.position > 300 }
+        shot("voice-note")
+        press { label("Отправить голосовое") }
+        waitFor("второе голосовое у Кати") { third.voices().size == 2 }
+        // Удалённая запись никуда не уходит
+        press { label("Записать голосовое") }
+        press { label("Удалить запись") }
+        label("Записать голосовое")
+
+        // Ответное голосовое: то же самое, только от мамы
+        runBlocking {
+            val file = File(app.cacheDir, "test/in/voice.m4a").also { mama.matrix.open(first, it) {} }
+            hers.send(Outgoing(Media.Kind.Audio, file, "audio/mp4", duration = first.duration, wave = first.wave), null)
+        }
+        waitFor("голосовое от мамы на экране") { instrumentation.uiAutomation.clearCache(); device.findObjects(By.descStartsWith("Слушать голосовое")).size >= 2 }
+        press { device.findObjects(By.descStartsWith("Слушать голосовое")).maxBy { it.visibleBounds.bottom } }
+        waitFor("голосовое звучит") { model.player.isPlaying && model.player.position > 300 }
+        shot("voice-playing")
+        waitFor("дослушано до конца", 30) { model.player.current == null }
+        assertEquals("неотправленных нет", 0, third.voices().size - 3)
+
+        // Состав: участника можно удалить, и его телефон забудет группу
+        press { text("Наша семья") }
+        text("Выйти из группы")
+        shot("group")
+        press { label("Действия: Катя") }
+        tap("Удалить из группы")
+        tap("Удалить")
+        waitFor("Кати в группе нет") { !katya.matrix.groups.isInside(room) }
+        text("2 участника")
+        press { label("Назад") }
+        text("Катя больше не в группе")
+        shot("group-chat")
+        press { label("Назад") }
+
+        // Добавили в чужую группу при закрытом приложении, потом удалили при открытом
+        device.pressHome()
+        val other = runBlocking { mama.matrix.groups.create("Дача", listOf(me), portrait()).id }
+        waitFor("уведомление о группе") { notifications().any { "Новая группа: Дача" in it && "Мама" in it } }
+        launch()
+        text("Дача")
+        waitFor("фото группы") { model.photos.ready(other, large = false) != null }
+        shot("groups")
+        press { text("Дача") }
+        label("Записать голосовое")
+        runBlocking { mama.matrix.groups.remove(other, me) }
+        text("Вы больше не в группе «Дача»")
+        tap("Понятно")
+        text("Наша семья")
+        hers.close(); third.close()
     }
 
     /** Приложение обновляет само себя. Установка завершит и эту проверку, поэтому итог смотрит emulator-test.sh. */

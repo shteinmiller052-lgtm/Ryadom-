@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import org.matrix.rustcomponents.sdk.AttachmentKind
+import org.matrix.rustcomponents.sdk.AudioInfo
 import org.matrix.rustcomponents.sdk.EditedContent
 import org.matrix.rustcomponents.sdk.EmbeddedEventDetails
 import org.matrix.rustcomponents.sdk.EventOrTransactionId
@@ -42,6 +43,8 @@ data class ChatMessage(
     val quote: Quote?, val reactions: List<Reaction>, val status: Status,
     /** Вложение. Подпись к нему лежит в `text` и может быть пустой. */
     val media: Media? = null,
+    /** Служебная строка группы. Имена в неё подставляет экран. */
+    val event: GroupEvent? = null,
 ) {
     sealed interface Status {
         data object Sending : Status
@@ -61,7 +64,7 @@ data class ChatMessage(
             is MessageType.Notice -> type.content.body
             is MessageType.Image -> type.content.caption ?: "Фотография"
             is MessageType.Video -> type.content.caption ?: "Видео"
-            is MessageType.Audio -> "Голосовое сообщение"
+            is MessageType.Audio -> if (type.content.voice != null) "Голосовое сообщение" else type.content.caption ?: ("Файл: " + type.content.filename)
             is MessageType.File -> type.content.caption ?: ("Файл: " + type.content.filename)
             is MessageType.Gallery -> "Фотографии"
             is MessageType.Location -> "Местоположение"
@@ -207,10 +210,22 @@ internal class RoomTimeline(private val room: Room, private val timeline: Timeli
         val me = room.ownUserId()
         val result = mutableListOf<ChatMessage>()
         var readUpTo = -1
+        val isGroup = !room.rawName().isNullOrEmpty()
         for (item in items) {
             val event = item.asEvent() ?: continue
-            if (event.readReceipts.keys.any { it != me }) readUpTo = result.size // включая это сообщение
-            val like = (event.content as? TimelineItemContent.MsgLike)?.content ?: continue
+            val isRead = event.readReceipts.keys.any { it != me }
+            val like = (event.content as? TimelineItemContent.MsgLike)?.content
+            if (like == null) {
+                val change = if (isGroup) GroupEvent.from(event.content, event.sender) else null
+                if (change != null) {
+                    val last = result.lastOrNull()
+                    val merged = GroupEvent.merge(last?.event, change, last?.sender == event.sender)
+                    if (last != null && merged != null) result[result.lastIndex] = last.copy(event = merged)
+                    else result += ChatMessage(roomId + item.uniqueId().id, null, event.sender, event.isOwn, "", event.timestamp.toLong(), isEdited = false, isContent = false, quote = null, reactions = emptyList(), status = ChatMessage.Status.Sent, event = change)
+                }
+                if (isRead) readUpTo = result.lastIndex // прочитано всё, что выше
+                continue
+            }
             val kind = like.kind
             val media = (kind as? MsgLikeKind.Message)?.let { Media.from(it.content.msgType) }
             val text = when (kind) {
@@ -233,6 +248,7 @@ internal class RoomTimeline(private val room: Room, private val timeline: Timeli
                 reactions = event.reactions.map { r -> ChatMessage.Reaction(r.key, r.senders.size, r.senders.any { it.senderId == me }) },
                 status = status, media = media,
             )
+            if (isRead) readUpTo = result.lastIndex
         }
         return result.distinctBy { it.id }.mapIndexed { i, m -> if (i <= readUpTo && m.isOwn && m.status == ChatMessage.Status.Sent) m.copy(status = ChatMessage.Status.Read) else m }
     }
@@ -257,7 +273,8 @@ internal class RoomTimeline(private val room: Room, private val timeline: Timeli
     private suspend fun requireEncryption() {
         if (room.encryptionState() != EncryptionState.ENCRYPTED) throw MatrixError.NotEncrypted()
         // Сообщение, отправленное раньше ключей, собеседник не прочитал бы уже никогда.
-        if (members().any { session.hasNoKeys(it) }) throw MatrixError.PeerNotReady()
+        // В группу таких не добавляют, а если ключи пропали у одного, остальные ждать не должны.
+        if (room.rawName().isNullOrEmpty() && members().any { session.hasNoKeys(it) }) throw MatrixError.PeerNotReady()
         changedIdentities().firstOrNull()?.let {
             throw MatrixError.UntrustedIdentity(runCatching { room.memberDisplayName(it) }.getOrNull() ?: "собеседник")
         }
@@ -285,7 +302,8 @@ internal class RoomTimeline(private val room: Room, private val timeline: Timeli
         val kind = when (file.kind) {
             Media.Kind.Image -> AttachmentKind.Image(ImageInfo(file.height.toULong(), file.width.toULong(), file.mime, size, cover, null, null, null), coverSource)
             Media.Kind.Video -> AttachmentKind.Video(VideoInfo(Duration.ofMillis(file.duration), file.height.toULong(), file.width.toULong(), file.mime, size, cover, null, null), coverSource)
-            Media.Kind.Audio, Media.Kind.File -> AttachmentKind.File(FileInfo(file.mime, size, null, null))
+            Media.Kind.Audio -> AudioInfo(Duration.ofMillis(file.duration), size, file.mime).let { info -> file.wave?.let { AttachmentKind.Voice(info, it) } ?: AttachmentKind.Audio(info) }
+            Media.Kind.File -> AttachmentKind.File(FileInfo(file.mime, size, null, null))
         }
         timeline.sendAttachment(UploadParameters(UploadSource.File(file.file.path), caption?.ifBlank { null }, null, null, replyTo), kind).join()
     }

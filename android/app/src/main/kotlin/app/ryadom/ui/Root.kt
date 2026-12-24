@@ -114,6 +114,9 @@ private fun Shown(model: AppModel, activity: MainActivity, layer: Layer) {
     when (val page = layer.page) {
         null -> layer.room?.let { room -> key(room) { ChatScreen(model, activity, room) } }
         is Page.Profile -> ProfileScreen(model, activity, page.user)
+        is Page.Group -> key(page) { GroupScreen(model, page.room) }
+        is Page.AddPeople -> AddPeopleScreen(model, page.room)
+        Page.NewGroup -> NewGroupScreen(model)
         is Page.Safety -> SafetyScreen(model, page.user)
         is Page.Devices -> key(page) { DevicesScreen(model, page.member) }
         Page.MyProfile -> MyProfileScreen(model)

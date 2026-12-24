@@ -103,6 +103,8 @@ sealed class MatrixError(message: String) : Exception(message) {
     class NotEncrypted : MatrixError("Этот чат не зашифрован, поэтому отправка запрещена.")
     class UntrustedIdentity(name: String) : MatrixError("Ключ безопасности изменился: $name. Сверьте его голосом, прежде чем продолжать.")
     class PeerNotReady : MatrixError("Собеседник ещё завершает вход, и зашифровать для него сообщение пока нельзя. Попробуйте через минуту.")
+    /** Кто это, приложение подставит само: здесь имён нет. */
+    class MemberNotReady(val user: String) : MatrixError("Этот человек ещё завершает вход. Добавьте его через минуту.")
     class NoDevices : MatrixError("У собеседника нет устройства, на которое можно позвонить.")
     class NeedsRecoveryKey : MatrixError("Сначала введите прежний ключ восстановления: без него старая переписка не откроется.")
     class NotReady : MatrixError("Подключение ещё не готово. Попробуйте через несколько секунд.")
@@ -115,6 +117,8 @@ class MatrixSession private constructor(internal val client: Client, folder: Fil
     val userId: String = client.userId()
     val deviceId: String = client.deviceId()
     private val pins = PinStore(File(folder, "pins.json"))
+    private val arrivals = ArrivalStore(File(folder, "groups.json"))
+    val groups = Groups(this, arrivals)
     /** Ошибка в фоновой работе: приложение её запоминает и продолжает работать. */
     @Volatile var onProblem: ((String, Throwable) -> Unit)? = null
     internal val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, e -> problem("Matrix", e) })
@@ -142,6 +146,8 @@ class MatrixSession private constructor(internal val client: Client, folder: Fil
     val link: StateFlow<LinkState> = _link
     @Volatile var onSignal: ((CallSignal, SignalSender) -> Unit)? = null
     @Volatile var onRevoked: (() -> Unit)? = null
+    /** Этот телефон добавили в группу: номер, название и кто добавил. */
+    @Volatile var onAdded: ((String, String, String?) -> Unit)? = null
 
     companion object {
         private val background = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -257,7 +263,8 @@ class MatrixSession private constructor(internal val client: Client, folder: Fil
 
     // Фото профиля. Его видят все контакты, и на сервере оно лежит открыто.
 
-    suspend fun photoAddress(user: String): String? = client.getProfile(user).avatarUrl?.ifEmpty { null }
+    /** Фото человека или группы: номер комнаты всегда начинается с «!». */
+    suspend fun photoAddress(id: String): String? = (if (id.startsWith("!")) client.getRoom(id)?.avatarUrl() else client.getProfile(id).avatarUrl)?.ifEmpty { null }
     suspend fun download(address: String): ByteArray = client.getMediaContent(MediaSource.fromUrl(address), null)
     /** Маленькая картинка для ленты: миниатюра, а если её нет, сам снимок. */
     suspend fun cover(media: Media): ByteArray? = (media.cover ?: media.source.takeIf { media.kind == Media.Kind.Image })?.let { client.getMediaContent(it, null) }
@@ -330,6 +337,7 @@ class MatrixSession private constructor(internal val client: Client, folder: Fil
         stop()
         onSignal = null
         onRevoked = null
+        onAdded = null
         handles.forEach { it.cancel() }
         scope.cancel()
     }
@@ -353,11 +361,19 @@ class MatrixSession private constructor(internal val client: Client, folder: Fil
             is RoomListEntriesUpdate.Reset -> { list.clear(); list += u.values }
         }
         rooms = list
-        for (room in list) if (room.membership() == Membership.INVITED && joining.add(room.id())) {
-            // Чужих на сервере нет, поэтому приглашения внутри семьи принимаются сами.
-            scope.launch { runCatching { room.join() }.onFailure { joining.remove(room.id()) } }
-        }
+        for (room in list) if (room.membership() == Membership.INVITED) {
+            if (joining.add(room.id())) scope.launch { try { accept(room) } catch (e: CancellationException) { throw e } catch (e: Exception) { joining.remove(room.id()); problem("приглашение", e) } }
+        } else joining.remove(room.id()) // удалённого из группы могут добавить снова
         snapshots.trySend(list)
+    }
+
+    /** Чужих на сервере нет, поэтому приглашения внутри семьи принимаются сами. */
+    private suspend fun accept(room: Room) {
+        // Кто и куда пригласил, становится известно чуть позже самого приглашения.
+        var info = room.roomInfo()
+        withTimeoutOrNull(3000) { while (info.inviter == null) { delay(50); info = room.roomInfo() } }
+        room.join()
+        if (info.isGroup) { arrivals.put(info.id); onAdded?.invoke(info.id, info.rawName.orEmpty(), info.inviter?.userId) }
     }
 
     private suspend fun publish(rooms: List<Room>) {
@@ -383,7 +399,8 @@ class MatrixSession private constructor(internal val client: Client, folder: Fil
                 else -> {}
             }
             ChatSummary(info.id, info.displayName ?: "Чат", peer(info),
-                preview, date, info.numUnreadMessages.toInt(), info.isFavourite, sender, isContent)
+                preview, date ?: if (info.isGroup) arrivals.get(info.id) else null, info.numUnreadMessages.toInt(), info.isFavourite, sender, isContent,
+                isGroup = info.isGroup, size = info.activeMembersCount.toInt(), photo = info.avatarUrl.takeIf { info.isGroup })
         }
         // Двое открыли чат одновременно, и получилось две комнаты: для человека это всё равно один диалог.
         _chats.value = ChatOrder.merge(all)
@@ -394,7 +411,7 @@ class MatrixSession private constructor(internal val client: Client, folder: Fil
 
     /** Собеседник, если в комнате двое. Пометку личного чата SDK ставит позже, чем комната появляется, поэтому на неё не полагаемся. */
     private fun peer(info: RoomInfo): String? =
-        if (info.rawName == null && info.activeMembersCount == 2uL) info.heroes.firstOrNull { it.userId != userId }?.userId else null
+        if (!info.isGroup && info.activeMembersCount == 2uL) info.heroes.firstOrNull { it.userId != userId }?.userId else null
 
     /** Служебные события не считаются: у создателя комнаты и у приглашённого последним видно разное. */
     private suspend fun lastMessage(room: Room): Long? = when (val last = room.latestEvent()) {
@@ -409,7 +426,7 @@ class MatrixSession private constructor(internal val client: Client, folder: Fil
         var found = known()
         // Чат от этого человека мог появиться только что: без этой паузы рядом возник бы второй.
         withTimeoutOrNull(5000) { while (found.any { isArriving(it.second) }) { delay(100); found = known() } }
-        val chats = found.filter { (room, info) -> peer(info) == user || room.membership() == Membership.INVITED && info.inviter?.userId == user }
+        val chats = found.filter { (room, info) -> peer(info) == user || room.membership() == Membership.INVITED && !info.isGroup && info.inviter?.userId == user }
             .map { it.first to lastMessage(it.first) }
         chats.preferred({ it.second }, { it.first.id() })?.let { (room, _) ->
             if (room.membership() == Membership.INVITED) room.join()

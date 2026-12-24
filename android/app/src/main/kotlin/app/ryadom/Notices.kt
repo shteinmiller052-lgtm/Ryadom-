@@ -65,6 +65,11 @@ class Notices(private val context: Context) {
             .setContentIntent(openApp(ROOM, n.room)).build())
     }
 
+    /** Человека добавили в группу. Первое сообщение займёт место этого уведомления. */
+    fun added(room: String, title: String, who: String) = post(room, ID_MESSAGE, base(MESSAGES).setContentTitle("Новая группа: $title").setContentText("Добавляет: $who")
+        .setVisibility(NotificationCompat.VISIBILITY_PRIVATE).setPublicVersion(base(MESSAGES).setContentTitle("Рядом").setContentText("Новая группа").build())
+        .setContentIntent(openApp(ROOM, room)).build())
+
     fun clearRoom(room: String) = manager.cancel(room, ID_MESSAGE)
 
     fun missed(callId: String, name: String) = post(callId, ID_MISSED, base(MISSED, R.drawable.ic_call).setContentTitle(name).setContentText("Пропущенный звонок")

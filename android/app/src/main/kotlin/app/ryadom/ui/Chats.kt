@@ -43,6 +43,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
@@ -133,13 +134,16 @@ private fun ChatRow(model: AppModel, chat: ChatSummary, modifier: Modifier) {
             Avatar(model.title(chat), chat.peerId ?: chat.id)
             Column(Modifier.weight(1f), Arrangement.spacedBy(3.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (chat.isGroup) Icon(Glyphs.People, "Группа", Modifier.padding(end = 5.dp).size(18.dp), tint = Theme.colors.secondary)
                     Name(model.title(chat), Modifier.weight(1f))
                     chat.date?.let { Text(brief(it), Modifier.padding(start = 8.dp), color = Theme.colors.secondary, fontSize = 13.sp, style = Tabular) }
                 }
                 Row(Modifier.heightIn(min = 22.dp), verticalAlignment = Alignment.CenterVertically) {
                     val ink = Theme.colors.text
                     val line = buildAnnotatedString {
-                        if (chat.preview.startsWith(MINE)) { withStyle(SpanStyle(ink)) { append(MINE) }; append(chat.preview.removePrefix(MINE)) } else append(chat.preview.ifEmpty { "Напишите первым" })
+                        if (chat.preview.startsWith(MINE)) { withStyle(SpanStyle(ink)) { append(MINE) }; append(chat.preview.removePrefix(MINE)) }
+                        else if (chat.preview.isEmpty()) append(if (chat.isGroup) "Группа создана" else "Напишите первым")
+                        else { if (chat.isGroup) chat.lastSender?.let { withStyle(SpanStyle(ink)) { append(model.name(it) + ": ") } }; append(chat.preview) }
                     }
                     Text(line, Modifier.weight(1f), color = Theme.colors.secondary, fontSize = 15.sp, lineHeight = 20.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (chat.unread > 0) Text("${chat.unread}", Modifier.padding(start = 8.dp).background(Deep, CircleShape).defaultMinSize(22.dp, 22.dp).wrapContentSize().padding(horizontal = 7.dp).semantics { contentDescription = "Непрочитанных: ${chat.unread}" },
@@ -157,7 +161,7 @@ private fun ChatRow(model: AppModel, chat: ChatSummary, modifier: Modifier) {
 private const val MINE = "Вы: "
 
 @Composable
-private fun MenuItem(icon: ImageVector, title: String, color: Color = Theme.colors.text, onClick: () -> Unit) =
+fun MenuItem(icon: ImageVector, title: String, color: Color = Theme.colors.text, onClick: () -> Unit) =
     DropdownMenuItem({ Text(title, color = color) }, onClick, leadingIcon = { Icon(icon, null, Modifier.size(22.dp), tint = if (color == Danger) Danger else Theme.colors.secondary) })
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -165,6 +169,7 @@ private fun MenuItem(icon: ImageVector, title: String, color: Color = Theme.colo
 private fun NewChat(model: AppModel, onClose: () -> Unit) = ModalBottomSheet(onClose, containerColor = Theme.colors.canvas, shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)) {
     LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(start = 8.dp, end = 8.dp, bottom = 24.dp)) {
         item { Title("Кому написать", Modifier.padding(start = 12.dp, bottom = 8.dp)) }
+        item { InfoRow(Glyphs.People, "Создать группу", "Общий чат для нескольких человек") { onClose(); model.pages.clear(); model.pages += Page.NewGroup } }
         items(model.contacts.sortedWith(ByName), { it.userId }) { member ->
             Row(Modifier.fillMaxWidth().clip(CardShape).clickable { onClose(); model.openChat(member) }.padding(horizontal = 12.dp, vertical = 8.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
                 Avatar(member.displayName, member.userId, 42.dp)
@@ -185,6 +190,9 @@ fun ChatScreen(model: AppModel, activity: MainActivity, roomId: String) {
     var draft by remember { mutableStateOf(model.drafts[roomId].orEmpty()) }
     var isAttaching by remember { mutableStateOf(false) }
     val pending = model.files.pending(roomId)
+    val recording = model.recorder.active?.takeIf { it.room == roomId }
+    val note = model.recorder.note(roomId)
+    var shift by remember { mutableFloatStateOf(0f) }
     var replyTo by remember { mutableStateOf<ChatMessage?>(null) }
     var editing by remember { mutableStateOf<ChatMessage?>(null) }
     var toDelete by remember { mutableStateOf<ChatMessage?>(null) }
@@ -214,6 +222,20 @@ fun ChatScreen(model: AppModel, activity: MainActivity, roomId: String) {
         haptic.performHapticFeedback(HapticFeedbackType.Confirm)
     }
 
+    val latest by rememberUpdatedState(messages)
+    fun listen(message: ChatMessage, part: Float?) {
+        val media = message.media ?: return
+        // Голосовые подряд слушают без лишних касаний.
+        val next: () -> Unit = { latest.getOrNull(latest.indexOfFirst { it.id == message.id } + 1)?.takeIf { it.media?.isVoice == true }?.let { listen(it, 0f) } }
+        if (part == null) model.player.toggle(media.address, next) { model.files.file(media) } else model.player.play(media.address, part, next) { model.files.file(media) }
+    }
+    fun sendVoice() {
+        val reply = replyTo?.eventId
+        act { model.recorder.send(it, roomId, reply) }
+        replyTo = null
+        haptic.performHapticFeedback(HapticFeedbackType.Confirm)
+    }
+
     LaunchedEffect(roomId) {
         model.clearNotices(roomId)
         try {
@@ -224,7 +246,7 @@ fun ChatScreen(model: AppModel, activity: MainActivity, roomId: String) {
             changed = timeline?.changedIdentities().orEmpty()
         } catch (e: CancellationException) { throw e } catch (e: Exception) { error = e.message }
     }
-    DisposableEffect(roomId) { onDispose { timeline?.close(); if (editing == null) model.drafts[roomId] = draft } }
+    DisposableEffect(roomId) { onDispose { model.recorder.keep(); model.player.stop(); timeline?.close(); if (editing == null) model.drafts[roomId] = draft } }
     LaunchedEffect(messages.lastOrNull()?.id, model.permissionsChanged) { if (messages.isNotEmpty() && model.isOnScreen) timeline?.markRead() }
 
     val glass = rememberLayerBackdrop()
@@ -238,11 +260,16 @@ fun ChatScreen(model: AppModel, activity: MainActivity, roomId: String) {
                     val newer = lines.getOrNull(i - 1)
                     val startsDay = older == null || !sameDay(message.date, older.date)
                     // Сообщения одного человека подряд стоят плотнее.
-                    val isFirst = startsDay || older.sender != message.sender
-                    val isLast = newer == null || newer.sender != message.sender || !sameDay(message.date, newer.date)
-                    Column(if (still) Modifier else Modifier.animateItem(fadeInSpec = tween(200), placementSpec = tween(200), fadeOutSpec = tween(150))) {
+                    val isFirst = startsDay || older.sender != message.sender || older.event != null
+                    val isLast = newer == null || newer.event != null || newer.sender != message.sender || !sameDay(message.date, newer.date)
+                    Column(if (still) Modifier.fillMaxWidth() else Modifier.fillMaxWidth().animateItem(fadeInSpec = tween(200), placementSpec = tween(200), fadeOutSpec = tween(150))) {
                         if (startsDay) Text(dayMark(message.date), Modifier.align(Alignment.CenterHorizontally).padding(top = 14.dp, bottom = 2.dp).background(Theme.colors.panel.copy(alpha = .85f), RoundedCornerShape(12.dp)).padding(horizontal = 12.dp, vertical = 4.dp),
                             fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium)
+                        if (message.event != null) {
+                            Text(model.describe(message), Modifier.align(Alignment.CenterHorizontally).padding(top = 10.dp).background(Theme.colors.panel.copy(alpha = .85f), RoundedCornerShape(12.dp)).padding(horizontal = 12.dp, vertical = 5.dp),
+                                color = Theme.colors.secondary, fontSize = 13.sp, lineHeight = 18.sp, textAlign = TextAlign.Center)
+                            return@Column
+                        }
                         Spacer(Modifier.height(if (isFirst) 10.dp else 3.dp))
                         Bubble(model, message, showsSender = peer == null && isFirst, isLast = isLast,
                             onReact = { emoji -> message.eventId?.let { id -> act { it.react(id, emoji) } } },
@@ -250,7 +277,8 @@ fun ChatScreen(model: AppModel, activity: MainActivity, roomId: String) {
                             onEdit = { editing = message; replyTo = null; draft = message.text },
                             onDelete = { toDelete = message },
                             onRetry = { act { it.retry(message.id) } },
-                            onDiscard = { act { it.discard(message.id) } })
+                            onDiscard = { act { it.discard(message.id) } },
+                            onListen = { part -> listen(message, part) })
                     }
                 }
             }
@@ -267,11 +295,11 @@ fun ChatScreen(model: AppModel, activity: MainActivity, roomId: String) {
                 val source = remember { MutableInteractionSource() }
                 val depth = pressDepth(source)
                 Box(Modifier.weight(1f), Alignment.Center) {
-                    Row(Modifier.glass(CircleShape, pressed = { depth.value * .5f }).clickable(source, null, peer != null, "Открыть профиль") { peer?.let { model.pages += Page.Profile(it.userId) } }.heightIn(min = 48.dp).padding(start = 5.dp, end = 18.dp, top = 4.dp, bottom = 4.dp), Arrangement.spacedBy(9.dp), Alignment.CenterVertically) {
+                    Row(Modifier.glass(CircleShape, pressed = { depth.value * .5f }).clickable(source, null, peer != null || summary?.isGroup == true, if (summary?.isGroup == true) "О группе" else "Открыть профиль") { if (summary?.isGroup == true) model.pages += Page.Group(summary.id) else peer?.let { model.pages += Page.Profile(it.userId) } }.heightIn(min = 48.dp).padding(start = 5.dp, end = 18.dp, top = 4.dp, bottom = 4.dp), Arrangement.spacedBy(9.dp), Alignment.CenterVertically) {
                         Avatar(title, peer?.userId ?: roomId, 38.dp)
                         Column {
                             Name(title)
-                            if (model.link != LinkState.Online) Small(if (model.link == LinkState.Offline) "нет сети" else "соединяемся…")
+                            if (model.link != LinkState.Online) Small(if (model.link == LinkState.Offline) "нет сети" else "соединяемся…") else if (summary?.isGroup == true) Small(participants(summary.size))
                         }
                     }
                 }
@@ -281,6 +309,7 @@ fun ChatScreen(model: AppModel, activity: MainActivity, roomId: String) {
                 }
             }
 
+            if (recording != null && !recording.isFree) Box(Modifier.align(Alignment.BottomCenter).widthIn(max = 836.dp).fillMaxWidth().padding(end = 15.dp, bottom = bottomHeight + 2.dp), Alignment.BottomEnd) { LockHint(Modifier) }
             Column(
                 Modifier.align(Alignment.BottomCenter).widthIn(max = 836.dp).onSizeChanged { bottomHeight = with(density) { it.height.toDp() } }.navigationBarsPadding().imePadding().padding(horizontal = 10.dp, vertical = 8.dp),
                 Arrangement.spacedBy(8.dp),
@@ -289,11 +318,11 @@ fun ChatScreen(model: AppModel, activity: MainActivity, roomId: String) {
                     Column(Modifier.fillMaxWidth().background(Theme.colors.panel, PanelShape).padding(16.dp), Arrangement.spacedBy(10.dp)) {
                         Text("Ключ безопасности изменился: ${model.name(user)}", fontWeight = FontWeight.SemiBold)
                         Secondary("Отправка остановлена. Позвоните этому человеку обычным звонком и спросите, менял ли он телефон.")
-                        BigButton("Да, это точно он", quiet = true) { model.act { for (u in changed) it.matrix.acceptIdentity(u); changed = emptyList() } }
+                        BigButton("Да, это точно он", quiet = true) { model.act { it.matrix.acceptIdentity(user); changed = changed - user } }
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
-                    if (editing == null) GlassAction(Glyphs.Attach, "Прикрепить фото, видео или файл", Modifier.padding(bottom = 4.dp), ink = Theme.colors.text, enabled = pending.size < Attachments.LIMIT) { isAttaching = true }
+                    if (editing == null && recording == null && note == null) GlassAction(Glyphs.Attach, "Прикрепить фото, видео или файл", Modifier.padding(bottom = 4.dp), ink = Theme.colors.text, enabled = pending.size < Attachments.LIMIT) { isAttaching = true }
                     Column(Modifier.weight(1f).glass(InputShape)) {
                         (editing ?: replyTo)?.let { context ->
                             Row(Modifier.fillMaxWidth().padding(start = 14.dp, top = 2.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
@@ -307,10 +336,19 @@ fun ChatScreen(model: AppModel, activity: MainActivity, roomId: String) {
                         }
                         if (pending.isNotEmpty() && editing == null) PendingRow(pending) { model.files.remove(roomId, it) }
                         Row(Modifier.padding(4.dp), Arrangement.spacedBy(4.dp), Alignment.Bottom) {
+                            if (recording != null) RecordingLine(recording, { shift }, onCancel = model.recorder::cancel, onStop = model.recorder::keep)
+                            else if (note != null && editing == null) NoteLine(model, note) { model.recorder.discard(roomId) }
+                            else {
                             val style = LocalTextStyle.current.copy(color = Theme.colors.text, fontSize = maxOf(16, model.look.textSize).sp, lineHeight = 1.35.em)
                             BasicTextField(draft, { draft = it }, Modifier.weight(1f).heightIn(min = 48.dp).padding(horizontal = 14.dp, vertical = 12.dp), textStyle = style, maxLines = 6,
                                 cursorBrush = SolidColor(Accent), keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences),
                                 decorationBox = { field -> Box { if (draft.isEmpty()) Text(if (pending.isNotEmpty()) "Подпись" else "Сообщение", style = style, color = Theme.colors.text.copy(alpha = .62f)); field() } })
+                            }
+                            // Кнопка записи остаётся на месте, пока её держит палец.
+                            if (editing == null && (recording != null && !recording.isFree || recording == null && note == null && draft.isBlank() && pending.isEmpty()))
+                                MicButton(model, activity, roomId, enabled = timeline != null, onShift = { shift = it }, onSend = ::sendVoice)
+                            else if (editing == null && (recording != null || note != null)) IconAction(Glyphs.Send, "Отправить голосовое", shape = CircleShape, fill = Deep, tint = Color.White, enabled = timeline != null) { model.player.stop(); sendVoice() }
+                            else
                             IconAction(if (editing == null) Glyphs.Send else Glyphs.Check, "Отправить", shape = CircleShape, fill = Deep, tint = Color.White, enabled = timeline != null && if (pending.isNotEmpty() && editing == null) pending.all { it.ready != null } else draft.isNotBlank(), onClick = ::send)
                         }
                     }
@@ -325,7 +363,7 @@ fun ChatScreen(model: AppModel, activity: MainActivity, roomId: String) {
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
-private fun Bubble(model: AppModel, message: ChatMessage, showsSender: Boolean, isLast: Boolean, onReact: (String) -> Unit, onReply: () -> Unit, onEdit: () -> Unit, onDelete: () -> Unit, onRetry: () -> Unit = {}, onDiscard: () -> Unit = {}) {
+private fun Bubble(model: AppModel, message: ChatMessage, showsSender: Boolean, isLast: Boolean, onReact: (String) -> Unit, onReply: () -> Unit, onEdit: () -> Unit, onDelete: () -> Unit, onRetry: () -> Unit = {}, onDiscard: () -> Unit = {}, onListen: (Float?) -> Unit = {}) {
     val context = LocalContext.current
     val p = Theme.colors
     var hasMenu by remember { mutableStateOf(false) }
@@ -338,8 +376,9 @@ private fun Bubble(model: AppModel, message: ChatMessage, showsSender: Boolean, 
             val shape = RoundedCornerShape(18.dp, 18.dp, if (own && isLast) 6.dp else 18.dp, if (!own && isLast) 6.dp else 18.dp)
             Column(
                 Modifier.widthIn(max = 520.dp).shadow(.6.dp, shape).background(if (own) p.bubbleOwn else p.panel, shape).clip(shape)
-                    .combinedClickable(onLongClickLabel = "Действия с сообщением", onLongClick = { hasMenu = message.eventId != null && message.isContent }, onClickLabel = if (media != null) "Открыть" else null) {
-                        if (media != null && message.eventId != null) if (isPicture) model.viewing = Viewing(media, model.name(message.sender), message.date) else model.openFile(media)
+                    .combinedClickable(onLongClickLabel = "Действия с сообщением", onLongClick = { hasMenu = message.eventId != null && message.isContent }, onClickLabel = if (media?.isVoice == true) "Слушать" else if (media != null) "Открыть" else null) {
+                        if (media?.isVoice == true) onListen(null)
+                        else if (media != null && message.eventId != null) if (isPicture) model.viewing = Viewing(media, model.name(message.sender), message.date) else model.openFile(media)
                     }
                     .padding(if (isPicture) PaddingValues(3.dp) else PaddingValues(start = 12.dp, end = 12.dp, top = 7.dp, bottom = 6.dp)),
                 Arrangement.spacedBy(5.dp),
@@ -352,10 +391,10 @@ private fun Bubble(model: AppModel, message: ChatMessage, showsSender: Boolean, 
                     }
                 }
                 if (media != null) {
-                    if (isPicture) MediaCover(model.files, message, media, if (message.text.isEmpty()) { { Mark(message, onPhoto = true) } } else null) else FileLine(model.files, message, media)
+                    if (isPicture) MediaCover(model.files, message, media, if (message.text.isEmpty()) { { Mark(message, onPhoto = true) } } else null) else if (media.isVoice) VoiceLine(model, message, media, { onListen(null) }, onListen) { Mark(message) } else FileLine(model.files, message, media)
                 }
                 if (message.text.isNotEmpty() || media == null) Box(if (isPicture) Modifier.widthIn(max = 300.dp).padding(start = 9.dp, end = 9.dp, bottom = 3.dp) else Modifier) { Words(message, model.look.textSize) }
-                else if (!isPicture) Box(Modifier.align(Alignment.End)) { Mark(message) }
+                else if (!isPicture && !media.isVoice) Box(Modifier.align(Alignment.End)) { Mark(message) }
                 if (message.reactions.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     for (r in message.reactions) Text(if (r.count > 1) "${r.emoji} ${r.count}" else r.emoji,
                         Modifier.clip(CircleShape).background(if (r.isMine) Deep else p.highlight).clickable { onReact(r.emoji) }.padding(horizontal = 10.dp, vertical = 4.dp),

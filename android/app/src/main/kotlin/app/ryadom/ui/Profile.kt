@@ -186,7 +186,7 @@ private fun Rename(model: AppModel, current: String, onClose: () -> Unit) {
 
 /** Системный выбор фото, затем кадрирование. Доступа ко всем снимкам приложение не получает. */
 @Composable
-private fun photoPicker(onDone: (Bitmap) -> Unit): () -> Unit {
+fun photoPicker(onDone: (Bitmap) -> Unit): () -> Unit {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var picked by remember { mutableStateOf<Bitmap?>(null) }

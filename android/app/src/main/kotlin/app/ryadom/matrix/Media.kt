@@ -8,6 +8,10 @@ import org.matrix.rustcomponents.sdk.MessageType
 class Media(
     val kind: Kind, val name: String, val mime: String, val size: Long, val width: Int, val height: Int, /** Миллисекунды. */ val duration: Long,
     internal val caption: String, internal val source: MediaSource, internal val cover: MediaSource?,
+    /** Записано в чате микрофоном, а не прислано файлом. */
+    val isVoice: Boolean = false,
+    /** Громкость голосового. Шкалу выбирает отправитель. */
+    val wave: List<Float> = emptyList(),
 ) {
     enum class Kind { Image, Video, Audio, File }
 
@@ -27,7 +31,8 @@ class Media(
                 Media(Kind.Video, filename, info?.mimetype ?: "video/mp4", number(info?.size), side(info?.width), side(info?.height), info?.duration?.toMillis() ?: 0, caption.orEmpty(), source, info?.thumbnailSource)
             }
             is MessageType.File -> type.content.run { Media(Kind.File, filename, info?.mimetype ?: UNKNOWN, number(info?.size), 0, 0, 0, caption.orEmpty(), source, null) }
-            is MessageType.Audio -> type.content.run { Media(Kind.Audio, filename, info?.mimetype ?: UNKNOWN, number(info?.size), 0, 0, info?.duration?.toMillis() ?: 0, caption.orEmpty(), source, null) }
+            is MessageType.Audio -> type.content.run { Media(Kind.Audio, filename, info?.mimetype ?: UNKNOWN, number(info?.size), 0, 0, (info?.duration ?: audio?.duration)?.toMillis() ?: 0, caption.orEmpty(), source, null,
+                voice != null, audio?.waveform.orEmpty().take(1000).map { it.toFloat() }) }
             else -> null
         }
 
@@ -40,6 +45,6 @@ class Media(
 }
 
 /** Файл, готовый к отправке: уже уменьшенный и без данных о месте съёмки. */
-class Outgoing(val kind: Media.Kind, val file: File, val mime: String, val width: Int = 0, val height: Int = 0, val duration: Long = 0, val cover: Cover? = null) {
+class Outgoing(val kind: Media.Kind, val file: File, val mime: String, val width: Int = 0, val height: Int = 0, val duration: Long = 0, val cover: Cover? = null, /** Только у голосового. */ val wave: List<Float>? = null) {
     class Cover(val data: ByteArray, val width: Int, val height: Int)
 }

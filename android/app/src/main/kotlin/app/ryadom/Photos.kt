@@ -101,7 +101,7 @@ class Photos(private val vault: Vault, private val matrix: suspend () -> MatrixS
         private val ADDRESSES = MapSerializer(String.serializer(), String.serializer())
 
         /** Новый файл, поэтому данных о месте и времени съёмки в нём нет. */
-        private fun jpeg(photo: Bitmap): ByteArray = ByteArrayOutputStream().also { photo.compress(Bitmap.CompressFormat.JPEG, 85, it) }.toByteArray()
+        fun jpeg(photo: Bitmap): ByteArray = ByteArrayOutputStream().also { photo.compress(Bitmap.CompressFormat.JPEG, 85, it) }.toByteArray()
 
         /** Уменьшает при чтении, не разворачивая в памяти снимок целиком. Поворот из камеры учитывается. */
         fun decode(data: ByteArray, side: Int): Bitmap {

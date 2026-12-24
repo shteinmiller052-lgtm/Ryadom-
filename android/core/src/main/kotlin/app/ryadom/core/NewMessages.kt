@@ -10,6 +10,11 @@ data class ChatSummary(
     val isContent: Boolean = false,
     /** Все комнаты этого диалога. Их больше одной, если двое когда-то начали переписку одновременно. */
     val rooms: List<String> = listOf(id),
+    val isGroup: Boolean = false,
+    /** Сколько людей в чате вместе с вами. */
+    val size: Int = 2,
+    /** Адрес фото группы: когда он меняется, картинку пора загрузить заново. */
+    val photo: String? = null,
 )
 
 /**

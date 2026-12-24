@@ -3,6 +3,7 @@ package app.ryadom
 import android.app.Application
 import android.content.Intent
 import android.content.SharedPreferences
+import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
 import android.util.Log
@@ -13,6 +14,7 @@ import androidx.compose.runtime.setValue
 import androidx.core.content.IntentCompat
 import app.ryadom.core.*
 import app.ryadom.ui.Viewing
+import app.ryadom.matrix.Groups
 import app.ryadom.matrix.LinkState
 import app.ryadom.matrix.MatrixError
 import app.ryadom.matrix.MatrixSession
@@ -68,6 +70,7 @@ class AppModel(val app: RyadomApplication, val crashes: Crashes) {
     val calls = CallCenter(this)
     val photos = Photos(vault) { connect().matrix }
     val files = Attachments(app, scope, { connect().matrix }) { alert = it }
+    val recorder = VoiceRecorder(app, scope, files) { alert = it }
     val updates = Updates(app, scope) { alert = it }
     /** Снимок или видео поверх всего экрана. */
     var viewing by mutableStateOf<Viewing?>(null)
@@ -117,6 +120,7 @@ class AppModel(val app: RyadomApplication, val crashes: Crashes) {
 
     private val settings = app.getSharedPreferences("settings", 0)
     val permissions = Permissions(app, settings)
+    val player = VoicePlayer(app, scope, settings) { alert = it }
     val look = Look(settings, app.packageManager.getPackageInfo(app.packageName, 0).let { @Suppress("DEPRECATION") it.versionCode })
     private var lockSetting by mutableStateOf(settings.getBoolean("lock", false))
     var lockEnabled: Boolean
@@ -227,9 +231,9 @@ class AppModel(val app: RyadomApplication, val crashes: Crashes) {
         pages += Page.Share
     }
 
-    fun shareWith(member: Member) = act {
-        val what = shared ?: return@act
-        val room = it.matrix.directRoom(member.userId)
+    fun shareWith(member: Member) = act { share(it.matrix.directRoom(member.userId)) }
+    fun share(room: String) {
+        val what = shared ?: return
         shared = null
         what.text?.let { text -> drafts[room] = text }
         if (what.files.isNotEmpty()) files.add(room, what.files, asFile = false)
@@ -254,6 +258,7 @@ class AppModel(val app: RyadomApplication, val crashes: Crashes) {
             Wake.hold(app, 30_000) // экран мог быть погашен: телефон не должен уснуть, пока звонок не показан
             scope.launch { calls.receive(signal, sender) }
         }
+        matrix.onAdded = { room, title, by -> scope.launch { if (!isVisible) notices.added(room, title, by?.let(::name) ?: "администратор") } }
         matrix.onProblem = crashes::note
         matrix.onRevoked = { scope.launch { wipe(revoked = true) } }
         watching?.cancel()
@@ -268,6 +273,9 @@ class AppModel(val app: RyadomApplication, val crashes: Crashes) {
         val list = new.distinctBy { it.id }
         // Лишний пустой чат с тем же человеком исчез: остаёмся в главном.
         chats.firstOrNull { openRoom in it.rooms }?.peerId?.let { peer -> if (list.none { openRoom in it.rooms }) list.firstOrNull { it.peerId == peer }?.let { openRoom = it.id } }
+        for (old in chats) if (old.isGroup && list.none { it.id == old.id }) scope.launch { left(old) }
+        // Фото группы сменилось: картинка на экранах обновится сама.
+        for (chat in list) if (chat.isGroup && chat.photo != chats.firstOrNull { it.id == chat.id }?.photo) scope.launch { photos.refresh(chat.id, isOpen = true) }
         chats = list
         // Написал тот, кого в списке ещё нет: он вошёл недавно.
         if (list.mapNotNull { it.peerId }.filter { !isMember(it) }.any(asked::add)) scope.launch { refresh() }
@@ -447,6 +455,52 @@ class AppModel(val app: RyadomApplication, val crashes: Crashes) {
         openRoom = room
     }
 
+    // Группы
+
+    private var leaving: String? = null
+
+    /** Группа пропала из списка: вышли сами, удалили или это только миг обновления. */
+    private suspend fun left(group: ChatSummary) {
+        if (connect().matrix.groups.isInside(group.id)) return
+        pages.removeAll { it == Page.Group(group.id) || it == Page.AddPeople(group.id) }
+        if (openRoom == group.id) openRoom = null
+        if (leaving != group.id) alert = "Вы больше не в группе «${group.title}»."
+        leaving = null
+        notices.clearRoom(group.id)
+    }
+
+    /** Действие с группой. Об ошибке скажет `act`, а имя того, кто ещё не готов, подставится здесь. */
+    fun inGroup(work: suspend (Groups) -> Unit) = act {
+        try { work(it.matrix.groups) } catch (e: MatrixError.MemberNotReady) { throw IllegalStateException("${name(e.user)} ещё завершает вход. Добавьте этого человека через минуту.") }
+    }
+
+    fun createGroup(name: String, users: List<String>, photo: Bitmap?) = inGroup { groups ->
+        val group = groups.create(name, users, photo?.let { withContext(Dispatchers.Default) { Photos.jpeg(it) } })
+        pages.clear()
+        tab = Tab.Chats
+        openRoom = group.id
+        tellMissed(group.missed)
+    }
+
+    fun addToGroup(room: String, users: List<String>) = inGroup { groups ->
+        val missed = groups.add(room, users)
+        pages.remove(Page.AddPeople(room))
+        tellMissed(missed)
+    }
+
+    private fun tellMissed(users: List<String>) {
+        if (users.isNotEmpty()) alert = "Пока не добавлены: ${users.joinToString(", ", transform = ::name)}. Попробуйте чуть позже: нажмите на название группы, затем «Добавить людей»."
+    }
+
+    fun setGroupPhoto(room: String, photo: Bitmap?) = inGroup { groups -> groups.setPhoto(room, photo?.let { withContext(Dispatchers.Default) { Photos.jpeg(it) } }) }
+
+    fun leaveGroup(room: String, heir: String?) = inGroup {
+        leaving = room
+        try { it.leave(room, heir) } catch (e: Exception) { leaving = null; throw e }
+        pages.clear()
+        openRoom = null
+    }
+
     // Видимость и блокировка
 
     fun becameVisible() {
@@ -463,6 +517,7 @@ class AppModel(val app: RyadomApplication, val crashes: Crashes) {
 
     fun becameHidden() {
         isVisible = false
+        recorder.keep() // в фоне Android всё равно отдаёт тишину
         freshening?.cancel()
         hiddenAt = System.currentTimeMillis()
     }
@@ -499,6 +554,8 @@ class AppModel(val app: RyadomApplication, val crashes: Crashes) {
         drafts.clear()
         shared = null
         viewing = null
+        player.stop()
+        recorder.clear()
         withContext(Dispatchers.IO) { files.clear() }
         asked.clear()
         isLocked = false
@@ -521,6 +578,9 @@ sealed interface Page {
     data class Safety(val user: String) : Page
     /** `null`: свои устройства. */
     data class Devices(val member: Member?) : Page
+    data class Group(val room: String) : Page
+    data class AddPeople(val room: String) : Page
+    data object NewGroup : Page
     data object MyProfile : Page
     data object Notifications : Page
     data object Appearance : Page

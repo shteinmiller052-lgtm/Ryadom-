@@ -83,10 +83,10 @@ fun fileSize(bytes: Long): String = when {
     bytes < 1L shl 20 -> "${(bytes + 512) / 1024} КБ"
     else -> String.format(Locale.forLanguageTag("ru-RU"), "%.1f МБ", bytes / 1048576.0)
 }
-private fun clock(ms: Long): String = (ms / 1000).let { s -> if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) else "%d:%02d".format(s / 60, s % 60) }
+fun clock(ms: Long): String = (ms / 1000).let { s -> if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) else "%d:%02d".format(s / 60, s % 60) }
 
 /** Одна строка о сообщении: для ответа и списка чатов. */
-fun ChatMessage.summary(): String = text.ifEmpty { when (media?.kind) { Media.Kind.Image -> "Фотография"; Media.Kind.Video -> "Видео"; null -> ""; else -> media.name } }
+fun ChatMessage.summary(): String = text.ifEmpty { when (media?.kind) { Media.Kind.Image -> "Фотография"; Media.Kind.Video -> "Видео"; Media.Kind.Audio -> if (media.isVoice) "Голосовое сообщение" else media.name; null -> ""; else -> media.name } }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -117,7 +117,7 @@ fun PendingRow(items: List<Pending>, onRemove: (Pending) -> Unit) = Row(Modifier
 
 /** Ход работы. Пока доля неизвестна, кольцо крутится. */
 @Composable
-private fun Ring(part: Float, size: androidx.compose.ui.unit.Dp, color: Color = Color.White) =
+fun Ring(part: Float, size: androidx.compose.ui.unit.Dp, color: Color = Color.White) =
     if (part > 0f) CircularProgressIndicator({ part }, Modifier.size(size), color = color, trackColor = color.copy(alpha = .25f), strokeWidth = 3.dp)
     else CircularProgressIndicator(Modifier.size(size), color = color, strokeWidth = 3.dp)
 
@@ -291,6 +291,12 @@ fun ShareScreen(model: AppModel) = PageFrame(model, "Кому отправить
             Secondary(if (what?.text != null) "Текст можно будет поправить перед отправкой." else "Файлов: ${what?.files?.size ?: 0}. Перед отправкой их можно посмотреть.", Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
         }
         if (model.contacts.size > 7) item { SearchField(search, { search = it }, "Поиск", Modifier.padding(8.dp)) }
+        items(model.chats.filter { it.isGroup && (search.isBlank() || it.title.contains(search.trim(), ignoreCase = true)) }, { it.id }) { group ->
+            Row(Modifier.fillMaxWidth().clip(CardShape).clickable { model.share(group.id) }.padding(horizontal = 12.dp, vertical = 8.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+                Avatar(group.title, group.id, 42.dp)
+                Column { Name(group.title); Small(participants(group.size)) }
+            }
+        }
         items(people, { it.userId }) { member ->
             Row(Modifier.fillMaxWidth().clip(CardShape).clickable { model.shareWith(member) }.padding(horizontal = 12.dp, vertical = 8.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
                 Avatar(member.displayName, member.userId, 42.dp)

@@ -139,6 +139,8 @@ class Attachments(private val app: Context, private val scope: CoroutineScope, p
     /** Место для снимка, который сделает камера телефона. */
     fun newPhoto(): Uri = share(File(File(outbox, UUID.randomUUID().toString()).apply { mkdirs() }, "Фото.jpg"))
 
+    fun newVoice(): File = place("Голосовое сообщение.m4a")
+
     private fun place(name: String) = File(File(outbox, UUID.randomUUID().toString()).apply { mkdirs() }, name)
 
     private suspend fun prepare(uri: Uri, type: String, asFile: Boolean, item: Pending): Outgoing = when {

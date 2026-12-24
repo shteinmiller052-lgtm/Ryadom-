@@ -193,7 +193,7 @@ suspend fun run(args: Array<String>) {
     wait("старая переписка открылась") { p2.messages.value.any { it.text == "Исправлено" } }
 
     twoPhones(admin, mama, phone2, m2, p2, server, root)
-    chosenNames(admin, server, root)
+    groups(admin, phone2, chosenNames(admin, server, root), root)
 
     println("— Отзыв потерянного телефона")
     val revoked = CompletableDeferred<Unit>()
@@ -245,7 +245,7 @@ suspend fun twoPhones(admin: Phone, mama: Phone, phone2: Phone, m2: ChatTimeline
     check("второй телефон администратора тоже администратор", own.matrix.userId == admin.matrix.userId && own.gate.me().isAdmin)
 }
 
-suspend fun chosenNames(admin: Phone, server: String, root: File) {
+suspend fun chosenNames(admin: Phone, server: String, root: File): Phone {
     val open = GateClient(server)
     val march8 = Birthday(8, 3)
     println("— Имя при входе")
@@ -258,6 +258,7 @@ suspend fun chosenNames(admin: Phone, server: String, root: File) {
     entered.signIn(ask(chosen, march8), server)
     check("администратор видит имя и свою пометку", admin.gate.members().first { it.userId == entered.matrix.userId }.run { displayName == chosen && note == "сосед Коля" })
     check("остальные пометку не видят", entered.gate.members().all { it.note == null })
+    return entered
 }
 
 /** Новый человек появляется, когда остальные уже переписываются, и ему пишут, не дожидаясь, пока он всё настроит. */

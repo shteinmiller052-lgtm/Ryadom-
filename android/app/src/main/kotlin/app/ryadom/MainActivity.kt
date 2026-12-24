@@ -110,6 +110,13 @@ class MainActivity : FragmentActivity() {
         if (model.updates.canInstall) model.updates.install() else try { installs.launch(model.updates.permission()) } catch (e: ActivityNotFoundException) { model.updates.install() }
     }
 
+    /** Можно ли записать голосовое прямо сейчас. Если микрофон ещё не разрешён, спрашивает. */
+    fun canRecord(): Boolean {
+        if (model.calls.current != null) { model.alert = "Сейчас идёт разговор. Голосовое можно записать после него."; return false }
+        if (!model.calls.hasMicrophone) { afterMicrophone = null; microphone.launch(arrayOf(Manifest.permission.RECORD_AUDIO)); return false }
+        return true
+    }
+
     fun call(member: Member, video: Boolean = false) {
         val needed = listOfNotNull(Manifest.permission.RECORD_AUDIO.takeIf { !model.calls.hasMicrophone }, Manifest.permission.CAMERA.takeIf { video && !model.calls.hasCamera })
         if (needed.isEmpty()) return model.calls.start(member, video)

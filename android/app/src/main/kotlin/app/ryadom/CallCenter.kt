@@ -204,6 +204,8 @@ class CallCenter(private val model: AppModel) {
 
     private fun adopt(call: Call) {
         current = call
+        model.recorder.keep()
+        model.player.pause()
         // Действия выполняются строго по порядку, иначе ICE-кандидат может обогнать SDP.
         call.scope.launch { for (effect in call.effects) run(effect, call) }
     }

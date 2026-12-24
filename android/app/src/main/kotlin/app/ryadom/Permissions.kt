@@ -22,7 +22,7 @@ import androidx.compose.runtime.setValue
 class Permissions(private val context: Context, private val settings: SharedPreferences) {
     enum class Kind(val title: String, val reason: String) {
         Notifications("Уведомления", "Чтобы вы не пропустили сообщение или звонок."),
-        Microphone("Микрофон", "Чтобы вас было слышно во время звонка."),
+        Microphone("Микрофон", "Чтобы вас было слышно в звонках и голосовых сообщениях."),
         Camera("Камера", "Чтобы вас видели в видеозвонке и чтобы снимать фото прямо в чате."),
         FullScreen("Звонок на весь экран", "Чтобы звонок был виден, даже когда телефон заблокирован."),
         Background("Работа в фоне", "Чтобы звонки приходили, когда приложение закрыто."),
