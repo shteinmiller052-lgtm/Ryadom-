@@ -164,6 +164,93 @@
      "text": "Я в домике"
     }
    ]
+  },
+  {
+   "id": "ovoshi",
+   "title": "Овощебаза",
+   "cover": "srochnyakovaya",
+   "stickers": [
+    {
+     "id": "drony",
+     "emoji": "🛸",
+     "text": "Чето дроны полетели"
+    },
+    {
+     "id": "lirika",
+     "emoji": "🥱",
+     "text": "Это все лирика"
+    },
+    {
+     "id": "srochnyakovaya",
+     "emoji": "🚨",
+     "text": "Срочняковая задачка"
+    },
+    {
+     "id": "ya-ustal",
+     "emoji": "🫠",
+     "text": "Я не могу, я устал"
+    },
+    {
+     "id": "abonent",
+     "emoji": "📲",
+     "text": "Втыкаем абонента в телефон"
+    },
+    {
+     "id": "s-prazdnikom",
+     "emoji": "🥳",
+     "text": "С праздником, хули"
+    },
+    {
+     "id": "opyat-dr",
+     "emoji": "🎂",
+     "text": "Опять, день рождения?"
+    },
+    {
+     "id": "skidyvaemsya",
+     "emoji": "💸",
+     "text": "Скидываемся!!"
+    },
+    {
+     "id": "nuzhno-pomoch",
+     "emoji": "🙏",
+     "text": "Нужно помочь"
+    },
+    {
+     "id": "rabochka",
+     "emoji": "👷",
+     "text": "Рабочка по плану"
+    },
+    {
+     "id": "zloy",
+     "emoji": "😡",
+     "text": "Злой помидор"
+    },
+    {
+     "id": "klass",
+     "emoji": "👍",
+     "text": "Огурец: класс"
+    },
+    {
+     "id": "rzhu",
+     "emoji": "🤣",
+     "text": "Морковь ржёт"
+    },
+    {
+     "id": "beee",
+     "emoji": "😜",
+     "text": "Баклажан дразнится"
+    },
+    {
+     "id": "rydayu",
+     "emoji": "😭",
+     "text": "Лук рыдает"
+    },
+    {
+     "id": "ne-trogay",
+     "emoji": "😒",
+     "text": "Капуста с кофе"
+    }
+   ]
   }
  ],
  "emoji": [

@@ -23,7 +23,7 @@ enum Demo {
             case "emoji0": EmojiCheck(page: 0)
             case "emoji1": EmojiCheck(page: 1)
             case "stickers", "panel": ChatScreen(roomID: "!stickers")
-            case "panelemoji": ChatScreen(roomID: "!stickers")
+            case "panelemoji", "panelovoshi": ChatScreen(roomID: "!stickers")
             case "reactions": ReactionSheet { _ in }
             case "stranger": ChatScreen(roomID: "!stranger")
             case "crop": CropScreen(image: photo) { _ in }
@@ -36,7 +36,7 @@ enum Demo {
             }
         }
     }
-    static let hasDetail = ["profile", "profile2", "safety", "me", "username", "everyone", "stranger", "about", "emoji0", "emoji1", "stickers", "panel", "panelemoji", "reactions", "crop", "attach", "appearance", "invite", "groupinfo", "newgroup", "notifications"].contains(screen)
+    static let hasDetail = ["profile", "profile2", "safety", "me", "username", "everyone", "stranger", "about", "emoji0", "emoji1", "stickers", "panel", "panelemoji", "panelovoshi", "reactions", "crop", "attach", "appearance", "invite", "groupinfo", "newgroup", "notifications"].contains(screen)
 
     @MainActor private static let draft: AttachDraft = {
         let draft = AttachDraft()
@@ -72,7 +72,7 @@ enum Demo {
         .init(sample: "!oleg", peer: "@oleg", preview: "Кофе спасает", date: ago(60 * 26), unread: 1),
         .init(sample: "!nina", peer: "@nina", preview: "Спасибо, дорогие мои", date: ago(60 * 24 * 5)),
     ] + (screen == "stranger" ? [.init(sample: "!stranger", peer: "@denis", preview: "Привет! Это Денис с дачи", date: ago(1), unread: 1)] : [])
-        + (["stickers", "panel", "panelemoji"].contains(screen) ? [.init(sample: "!stickers", peer: "@liza", preview: "😻 Стикер", date: ago(1))] : [])
+        + (["stickers", "panel", "panelemoji", "panelovoshi"].contains(screen) ? [.init(sample: "!stickers", peer: "@liza", preview: "😻 Стикер", date: ago(1))] : [])
     static let strangers: [Member] = decode(#"[{"userId":"@denis","displayName":"Денис Громов","username":"denis_gromov"}]"#)
 
     static let group = GroupInfo(id: "!group", name: "Новый год", people: [

@@ -93,7 +93,8 @@ final class LaunchTests: XCTestCase {
         app.buttons["Стикер: Мур"].tap()
         app.buttons["Эмодзи"].tap()
         let fire = app.buttons["🔥"].firstMatch
-        XCTAssertTrue(fire.waitForExistence(timeout: 30))
+        let ready = expectation(for: NSPredicate(format: "isHittable == true"), evaluatedWith: fire) // сетка на медленной машине появляется не сразу
+        wait(for: [ready], timeout: 60)
         fire.tap()
         XCTAssertTrue(send.waitForExistence(timeout: 20), "Эмодзи не попал в поле")
         app.buttons["Стереть"].tap()
