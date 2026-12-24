@@ -122,8 +122,7 @@ extension MatrixSession {
         for attempt in 0 ..< 12 {
             do {
                 try await room.inviteUserById(userId: user)
-                book.learn(room.id(), people: [user])
-                return
+                return book.expect(user, in: room.id())
             } catch let ClientError.MatrixApi(kind: .limitExceeded(pause), _, _, _) where attempt < 11 && pause ?? 0 <= 10000 {
                 try await Task.sleep(for: .milliseconds(Int(pause ?? 1000) + 100))
             }

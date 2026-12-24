@@ -18,6 +18,8 @@ final class RoomBook: @unchecked Sendable {
     private let file: URL
     private let lock = NSLock()
     private var pages: [String: Page]
+    /// Добавлены владельцем телефона, но в составе ещё не показались: приглашение возвращается с синхронизацией чуть позже.
+    private var expected: [String: Set<String>] = [:]
 
     init(file: URL) {
         self.file = file
@@ -43,8 +45,10 @@ final class RoomBook: @unchecked Sendable {
             if !extra.isEmpty { return .strangers(extra) }
             if isGroup { return .renamed }
         case let .group(known)?:
-            let new = others.filter { !known.contains($0) }
+            let mine = expected[room] ?? []
+            let new = others.filter { !known.contains($0) && !mine.contains($0) }
             if !new.isEmpty { return .newcomers(new) }
+            expected[room] = mine.subtracting(others)
             set(room, .group(others.sorted())) // ушедший и добавленный снова опять будет новым
         }
         return nil
@@ -55,6 +59,11 @@ final class RoomBook: @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         guard case let .group(known)? = pages[room] else { return }
         set(room, .group(Set(known).union(people).sorted()))
+    }
+
+    func expect(_ user: String, in room: String) {
+        lock.lock(); defer { lock.unlock() }
+        expected[room, default: []].insert(user)
     }
 
     /// Личные чаты с этим человеком.
@@ -74,13 +83,20 @@ extension MatrixSession {
     /// и тогда проверка ключей молча никого бы не проверила. Без связи берётся сохранённый.
     func others(in room: Room, isGroup: Bool) async -> [String] {
         for _ in 0 ..< 15 {
-            var people = (try? await room.activeHumanMemberIds()) ?? []
-            if people.isEmpty { people = (try? await room.activeHumanMemberIdsNoSync()) ?? [] }
+            // Вошедшие и приглашённые: именно они получают ключи сообщений.
+            var people = (try? await Self.present(room.members())) ?? []
+            if people.isEmpty { people = (try? await Self.present(room.membersNoSync())) ?? [] }
             people.removeAll { $0 == userID }
             if !people.isEmpty || isGroup { return people }
             try? await Task.sleep(for: .milliseconds(200))
         }
         return []
+    }
+
+    private static func present(_ list: RoomMembersIterator) -> [String] {
+        var people: [String] = []
+        while let part = list.nextChunk(chunkSize: 200) { people += part.filter { $0.membership == .join || $0.membership == .invite }.map(\.userId) }
+        return people
     }
 
     func change(in room: Room) async throws -> RoomChange? {
@@ -104,11 +120,14 @@ extension MatrixSession {
 
     /// Продолжает отправку неушедшего только там, где состав чата не изменился.
     func resumeQueues() async {
-        var same: [Room] = [], held: [Room] = []
-        for room in client.rooms() where room.membership() == .joined {
-            if case .some(.some) = try? await change(in: room) { held.append(room) } else { same.append(room) }
+        let all = client.rooms().filter { $0.membership() == .joined }
+        let changed = await withTaskGroup(of: String?.self) { group in // одна медленная проверка не держит остальные
+            for room in all { group.addTask { if case .some(.some) = try? await self.change(in: room) { room.id() } else { nil } } }
+            return await group.reduce(into: Set<String>()) { if let id = $1 { $0.insert(id) } }
         }
-        holding = Set(held.map { $0.id() })
+        let held = all.filter { changed.contains($0.id()) }, same = all.filter { !changed.contains($0.id()) }
+        holding = changed
+        resumed = Set(same.map { $0.id() })
         guard !held.isEmpty else { return await client.enableAllSendQueues(enable: true) }
         guard let timeline = try? await held[0].timeline() else { return }
         let once = Once {
@@ -120,8 +139,8 @@ extension MatrixSession {
         handle.cancel()
     }
 
-    /// Состав чата разобран: придержанное можно отправлять.
-    func release(_ room: String) async { if holding.contains(room) { await resumeQueues() } }
+    /// Состав чата разобран: придержанное можно отправлять. Пока хоть один чат придержан, очередь нового чата тоже включается отсюда.
+    func release(_ room: String) async { if !holding.isEmpty, !resumed.contains(room) { await resumeQueues() } }
 
     /// Убирает постороннего из личного чата.
     public func expel(_ user: String, from id: String) async throws {
