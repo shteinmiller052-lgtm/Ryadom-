@@ -126,6 +126,10 @@ func (s *Synapse) SetPassword(ctx context.Context, userID, displayName, password
 	}, nil)
 }
 
+func (s *Synapse) ResetPassword(ctx context.Context, userID, password string) error {
+	return s.adminDo(ctx, "PUT", "/_synapse/admin/v2/users/"+url.PathEscape(userID), map[string]any{"password": password, "logout_devices": false}, nil)
+}
+
 func (s *Synapse) SetName(ctx context.Context, userID, displayName string) error {
 	return s.adminDo(ctx, "PUT", "/_synapse/admin/v2/users/"+url.PathEscape(userID), map[string]any{"displayname": displayName}, nil)
 }
