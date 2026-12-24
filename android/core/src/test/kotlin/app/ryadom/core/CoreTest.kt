@@ -167,6 +167,13 @@ class CoreTest {
 
     @Test fun notices() {
         fun chat(date: Long, unread: Int, sender: String? = "@b", content: Boolean = true) = ChatSummary("r", "Мама", "@b", "Привет", date, unread, false, sender, content)
+        // Дата новой группы от часов телефона: спешащие часы не должны спрятать первое сообщение, а само появление группы не сообщение.
+        val group = chat(1000, 0, null, false).copy(isGroup = true, preview = "")
+        NewMessages().run {
+            assertEquals(NewMessages.Result(emptyList(), emptyList()), update(listOf(group), null))
+            assertEquals(1, update(listOf(group.copy(preview = "Привет", date = 900, unread = 1, lastSender = "@b", isContent = true)), null).show.size)
+        }
+        assertEquals(listOf("1 участник", "3 участника", "5 участников", "12 участников", "21 участник"), listOf(1, 3, 5, 12, 21).map { counted(it, "участник", "участника", "участников") })
         val n = NewMessages()
         assertEquals(listOf("Привет"), n.update(listOf(chat(10, 1)), null).show.map { it.text })
         assertTrue(n.update(listOf(chat(10, 1)), null).show.isEmpty(), "то же сообщение второй раз не показывается")

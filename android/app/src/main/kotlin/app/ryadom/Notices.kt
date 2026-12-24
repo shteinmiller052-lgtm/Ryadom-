@@ -65,7 +65,7 @@ class Notices(private val context: Context) {
             .setContentIntent(openApp(ROOM, n.room)).build())
     }
 
-    /** Человека добавили в группу. Первое сообщение займёт место этого уведомления. */
+    /** Человека добавили в группу. Уведомление живёт, пока группу не откроют или в ней не напишут. */
     fun added(room: String, title: String, who: String) = post(room, ID_MESSAGE, base(MESSAGES).setContentTitle("Новая группа: $title").setContentText("Добавляет: $who")
         .setVisibility(NotificationCompat.VISIBILITY_PRIVATE).setPublicVersion(base(MESSAGES).setContentTitle("Рядом").setContentText("Новая группа").build())
         .setContentIntent(openApp(ROOM, room)).build())

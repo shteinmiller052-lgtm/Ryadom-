@@ -32,6 +32,8 @@ class NewMessages(private val seen: MutableMap<String, Long> = mutableMapOf()) {
         val show = mutableListOf<Notice>()
         val clear = mutableListOf<String>()
         for (chat in chats) {
+            // Новая группа, где ещё молчат: дата в ней от часов этого телефона, и сравнивать с ней время сообщений нельзя.
+            if (chat.isGroup && chat.preview.isEmpty()) continue
             if (chat.unread == 0) clear += chat.rooms
             val date = chat.date ?: continue
             if (date <= (chat.rooms.maxOfOrNull { seen[it] ?: 0L } ?: 0L)) continue
