@@ -642,7 +642,7 @@ class FamilyTest {
         tap("Написать")
         stickers(pavel, me)
         // Посторонний в личном чате: отправка стоит, пока его не убрали
-        tap("Написать")
+        tap("Стикер")
         label("Записать голосовое")
         val direct = runBlocking { pavel.matrix.directRoom(me) }
         runBlocking { pavel.matrix.client.getRoom(direct)!!.inviteUserById(host.matrix.userId) }
