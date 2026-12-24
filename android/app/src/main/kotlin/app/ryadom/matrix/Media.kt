@@ -1,5 +1,6 @@
 package app.ryadom.matrix
 
+import app.ryadom.core.StickerName
 import java.io.File
 import org.matrix.rustcomponents.sdk.MediaSource
 import org.matrix.rustcomponents.sdk.MessageType
@@ -16,6 +17,8 @@ class Media(
     enum class Kind { Image, Video, Audio, File }
 
     val address: String = source.url()
+    /** Стикер узнаётся по имени файла. В каталоге этой версии его может и не быть. */
+    val sticker: StickerName? = if (kind == Kind.Image) StickerName.parse(name) else null
     val coverAddress: String? = cover?.url()
 
     // Каждое обновление ленты создаёт объекты заново, а вложение то же самое.

@@ -2,9 +2,13 @@ package app.ryadom.ui
 
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.icu.text.BreakIterator
 import android.text.format.DateUtils
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -24,25 +28,31 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
@@ -53,9 +63,11 @@ import app.ryadom.AppModel
 import app.ryadom.Attachments
 import app.ryadom.MainActivity
 import app.ryadom.Page
+import app.ryadom.core.BigEmoji
 import app.ryadom.core.ChatOrder
 import app.ryadom.core.ChatSummary
 import app.ryadom.core.Member
+import app.ryadom.core.StickerName
 import app.ryadom.matrix.ChatMessage
 import app.ryadom.matrix.ChatTimeline
 import app.ryadom.matrix.LinkState
@@ -182,6 +194,7 @@ private fun NewChat(model: AppModel, onClose: () -> Unit) = ModalBottomSheet(onC
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ChatScreen(model: AppModel, activity: MainActivity, roomId: String) {
     val haptic = LocalHapticFeedback.current
@@ -190,7 +203,14 @@ fun ChatScreen(model: AppModel, activity: MainActivity, roomId: String) {
     var timeline by remember { mutableStateOf<ChatTimeline?>(null) }
     var changed by remember { mutableStateOf(listOf<String>()) }
     var error by remember { mutableStateOf<String?>(null) }
-    var draft by remember { mutableStateOf(model.drafts[roomId].orEmpty()) }
+    var field by remember { mutableStateOf(model.drafts[roomId].orEmpty().let { TextFieldValue(it, TextRange(it.length)) }) }
+    fun write(text: String) { field = TextFieldValue(text, TextRange(text.length)) }
+    val draft = field.text
+    /** Панель стикеров стоит на месте клавиатуры. */
+    var hasPanel by remember { mutableStateOf(false) }
+    var isSearching by remember { mutableStateOf(false) }
+    val keyboard = LocalSoftwareKeyboardController.current
+    val focus = remember { FocusRequester() }
     var isAttaching by remember { mutableStateOf(false) }
     val pending = model.files.pending(roomId)
     val recording = model.recorder.active?.takeIf { it.room == roomId }
@@ -215,20 +235,38 @@ fun ChatScreen(model: AppModel, activity: MainActivity, roomId: String) {
         model.scope.launch { try { work(open) } catch (e: CancellationException) { throw e } catch (e: Exception) { error = e.message ?: "Не получилось. Попробуйте ещё раз." } }
     }
     fun send() {
-        val text = draft.trim()
+        val text = field.text.trim()
         val edit = editing?.eventId
         val hasFiles = pending.isNotEmpty() && edit == null
         if (timeline == null || if (hasFiles) pending.any { it.ready == null } else text.isEmpty()) return
         val reply = replyTo?.eventId
         act {
             try { if (edit != null) it.edit(edit, text) else if (hasFiles) model.files.send(it, text, reply) else it.send(text, reply) } catch (e: Exception) {
-                if (edit == null && draft.isEmpty() && e !is Attachments.PartlySent) draft = text // не ушло: текст возвращается в поле
+                if (edit == null && field.text.isEmpty() && e !is Attachments.PartlySent) write(text) // не ушло: текст возвращается в поле
                 throw e
             }
         }
-        draft = ""; editing = null; replyTo = null
+        write(""); editing = null; replyTo = null
         haptic.performHapticFeedback(HapticFeedbackType.Confirm)
     }
+
+    fun sendSticker(name: StickerName) {
+        val reply = replyTo?.eventId
+        act { it.send(model.stickers.outgoing(name), null, reply) }
+        replyTo = null
+    }
+    fun insert(emoji: String) {
+        val at = field.selection
+        field = TextFieldValue(field.text.replaceRange(at.min, at.max, emoji), TextRange(at.min + emoji.length))
+    }
+    fun erase() {
+        val at = field.selection
+        val from = if (!at.collapsed) at.min else if (at.min == 0) return else BreakIterator.getCharacterInstance().let { it.setText(field.text); it.preceding(at.min) } // эмодзи из нескольких знаков стирается целиком
+        field = TextFieldValue(field.text.removeRange(from, at.max), TextRange(from))
+    }
+    val hasKeyboard = WindowInsets.isImeVisible
+    LaunchedEffect(hasKeyboard) { if (hasKeyboard && !isSearching) hasPanel = false }
+    BackHandler(hasPanel) { hasPanel = false; isSearching = false }
 
     val latest by rememberUpdatedState(messages)
     fun listen(message: ChatMessage, part: Float?) {
@@ -254,7 +292,7 @@ fun ChatScreen(model: AppModel, activity: MainActivity, roomId: String) {
             changed = timeline?.changedIdentities().orEmpty()
         } catch (e: CancellationException) { throw e } catch (e: Exception) { error = e.message }
     }
-    DisposableEffect(roomId) { onDispose { model.recorder.keep(); model.player.stop(); timeline?.close(); if (editing == null) model.drafts[roomId] = draft } }
+    DisposableEffect(roomId) { onDispose { model.recorder.keep(); model.player.stop(); timeline?.close(); if (editing == null) model.drafts[roomId] = field.text } }
     LaunchedEffect(messages.lastOrNull()?.id, model.permissionsChanged) { if (messages.isNotEmpty() && model.isOnScreen) timeline?.markRead() }
 
     val glass = rememberLayerBackdrop()
@@ -282,7 +320,7 @@ fun ChatScreen(model: AppModel, activity: MainActivity, roomId: String) {
                         Bubble(model, message, showsSender = peerId == null && isFirst, isLast = isLast,
                             onReact = { emoji -> message.eventId?.let { id -> act { it.react(id, emoji) } } },
                             onReply = { replyTo = message; editing = null },
-                            onEdit = { editing = message; replyTo = null; draft = message.text },
+                            onEdit = { editing = message; replyTo = null; write(message.text) },
                             onDelete = { toDelete = message },
                             onRetry = { act { it.retry(message.id) } },
                             onDiscard = { act { it.discard(message.id) } },
@@ -347,7 +385,7 @@ fun ChatScreen(model: AppModel, activity: MainActivity, roomId: String) {
                                     Text(if (editing != null) "Изменить сообщение" else model.name(context.sender), fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold, color = Theme.colors.link)
                                     Text(context.summary(), color = Theme.colors.secondary, fontSize = 13.sp, lineHeight = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
-                                IconAction(Glyphs.Close, "Отменить", glyph = 18.dp, tint = Theme.colors.secondary) { if (editing != null) draft = ""; editing = null; replyTo = null }
+                                IconAction(Glyphs.Close, "Отменить", glyph = 18.dp, tint = Theme.colors.secondary) { if (editing != null) write(""); editing = null; replyTo = null }
                             }
                         }
                         if (pending.isNotEmpty() && editing == null) PendingRow(pending) { model.files.remove(roomId, it) }
@@ -355,10 +393,14 @@ fun ChatScreen(model: AppModel, activity: MainActivity, roomId: String) {
                             if (recording != null) RecordingLine(recording, { shift }, onCancel = model.recorder::cancel, onStop = model.recorder::keep)
                             else if (note != null && editing == null) NoteLine(model, note) { model.recorder.discard(roomId) }
                             else {
+                            IconAction(if (hasPanel) Glyphs.Keyboard else Glyphs.Smile, if (hasPanel) "Клавиатура" else "Стикеры и эмодзи", shape = CircleShape, tint = Theme.colors.text.copy(alpha = .7f)) {
+                                isSearching = false
+                                if (hasPanel) { hasPanel = false; focus.requestFocus(); keyboard?.show() } else { keyboard?.hide(); hasPanel = true }
+                            }
                             val style = LocalTextStyle.current.copy(color = Theme.colors.text, fontSize = maxOf(16, model.look.textSize).sp, lineHeight = 1.35.em)
-                            BasicTextField(draft, { draft = it }, Modifier.weight(1f).heightIn(min = 48.dp).padding(horizontal = 14.dp, vertical = 12.dp), textStyle = style, maxLines = 6,
+                            BasicTextField(field, { field = it }, Modifier.weight(1f).focusRequester(focus).heightIn(min = 48.dp).padding(end = 10.dp, top = 12.dp, bottom = 12.dp), textStyle = style, maxLines = 6,
                                 cursorBrush = SolidColor(Accent), keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences),
-                                decorationBox = { field -> Box { if (draft.isEmpty()) Text(if (pending.isNotEmpty()) "Подпись" else "Сообщение", style = style, color = Theme.colors.text.copy(alpha = .62f)); field() } })
+                                decorationBox = { inner -> Box { if (draft.isEmpty()) Text(if (pending.isNotEmpty()) "Подпись" else "Сообщение", style = style, color = Theme.colors.text.copy(alpha = .62f)); inner() } })
                             }
                             // Кнопка записи остаётся на месте, пока её держит палец.
                             if (editing == null && (recording != null && !recording.isFree || recording == null && note == null && draft.isBlank() && pending.isEmpty()))
@@ -369,6 +411,7 @@ fun ChatScreen(model: AppModel, activity: MainActivity, roomId: String) {
                         }
                     }
                 }
+                if (hasPanel && recording == null && note == null) StickerPanel(model.stickers, hasStickers = editing == null && pending.isEmpty() && timeline != null, onSearch = { isSearching = it }, onEmoji = ::insert, onErase = ::erase, onSticker = ::sendSticker)
             }
         }
     }
@@ -386,44 +429,64 @@ private fun Bubble(model: AppModel, message: ChatMessage, showsSender: Boolean, 
     var hasMenu by remember { mutableStateOf(false) }
     val own = message.isOwn
     val media = message.media
+    val stickers = model.stickers
+    val sticker = media?.sticker
+    val bigEmoji = remember(message.text, message.isContent) { if (media == null && message.isContent) BigEmoji.split(message.text) else null }
+    /** Стикеры и крупные эмодзи лежат прямо на фоне чата. */
+    val isLoose = sticker != null || bigEmoji != null
+    var turn by remember { mutableIntStateOf(0) }
+    var isReacting by remember { mutableStateOf(false) }
+    if (isReacting) ReactionSheet(stickers, { isReacting = false }, onReact)
+    val touch = remember { MutableInteractionSource() }
     val isPicture = media?.kind == Media.Kind.Image || media?.kind == Media.Kind.Video
     fun choose(action: () -> Unit): () -> Unit = { hasMenu = false; action() }
     Column(Modifier.fillMaxWidth().padding(start = if (own) 48.dp else 0.dp, end = if (own) 0.dp else 48.dp), Arrangement.spacedBy(4.dp), if (own) Alignment.End else Alignment.Start) {
         Box {
             val shape = RoundedCornerShape(18.dp, 18.dp, if (own && isLast) 6.dp else 18.dp, if (!own && isLast) 6.dp else 18.dp)
             Column(
-                Modifier.widthIn(max = 520.dp).shadow(.6.dp, shape).background(if (own) p.bubbleOwn else p.panel, shape).clip(shape)
-                    .combinedClickable(onLongClickLabel = "Действия с сообщением", onLongClick = { hasMenu = message.eventId != null && message.isContent }, onClickLabel = if (media?.isVoice == true) "Слушать" else if (media != null) "Открыть" else null) {
-                        if (media?.isVoice == true) onListen(null)
+                Modifier.widthIn(max = 520.dp).then(if (isLoose) Modifier else Modifier.shadow(.6.dp, shape).background(if (own) p.bubbleOwn else p.panel, shape).clip(shape))
+                    .combinedClickable(touch, if (isLoose) null else LocalIndication.current, onLongClickLabel = "Действия с сообщением", onLongClick = { hasMenu = message.eventId != null && message.isContent }, onClickLabel = if (isLoose) "Проиграть" else if (media?.isVoice == true) "Слушать" else if (media != null) "Открыть" else null) {
+                        if (isLoose) turn++
+                        else if (media?.isVoice == true) onListen(null)
                         else if (media != null && message.eventId != null) if (isPicture) model.viewing = Viewing(media, model.name(message.sender), message.date) else model.openFile(media)
                     }
-                    .padding(if (isPicture) PaddingValues(3.dp) else PaddingValues(start = 12.dp, end = 12.dp, top = 7.dp, bottom = 6.dp)),
-                Arrangement.spacedBy(5.dp),
+                    .padding(if (isLoose) PaddingValues(0.dp) else if (isPicture) PaddingValues(3.dp) else PaddingValues(start = 12.dp, end = 12.dp, top = 7.dp, bottom = 6.dp)),
+                Arrangement.spacedBy(5.dp), if (isLoose && own) Alignment.End else Alignment.Start,
             ) {
-                if (showsSender && !own) Text(model.name(message.sender), fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold, color = personColor(message.sender), modifier = if (isPicture) Modifier.padding(start = 9.dp, top = 4.dp) else Modifier)
+                if (showsSender && !own) Text(model.name(message.sender), fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold, color = personColor(message.sender), modifier = if (isLoose) Modifier.background(p.panel, CircleShape).padding(horizontal = 10.dp, vertical = 3.dp) else if (isPicture) Modifier.padding(start = 9.dp, top = 4.dp) else Modifier)
                 message.quote?.let { q ->
-                    Column(Modifier.background(p.highlight, RoundedCornerShape(10.dp)).padding(horizontal = 10.dp, vertical = 5.dp)) {
+                    Column(Modifier.background(if (isLoose) p.panel else p.highlight, RoundedCornerShape(10.dp)).padding(horizontal = 10.dp, vertical = 5.dp)) {
                         Text(model.name(q.sender), color = p.link, fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold)
                         Text(q.text, fontSize = 13.sp, lineHeight = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
-                if (media != null) {
+                if (isLoose) {
+                    if (bigEmoji != null) Box(Modifier.clearAndSetSemantics { text = AnnotatedString(message.text) }) { BigEmojiRow(stickers, bigEmoji, turn) }
+                    else if (sticker != null) StickerPicture(model, sticker, media, turn)
+                    Box(Modifier.background(p.panel.copy(alpha = .85f), CircleShape).padding(horizontal = 8.dp, vertical = 2.dp)) { Mark(message) }
+                } else if (media != null) {
                     if (isPicture) MediaCover(model.files, message, media, if (message.text.isEmpty()) { { Mark(message, onPhoto = true) } } else null) else if (media.isVoice) VoiceLine(model, message, media, { onListen(null) }, onListen) { Mark(message) } else FileLine(model.files, message, media)
                 }
-                if (message.text.isNotEmpty() || media == null) Box(if (isPicture) Modifier.widthIn(max = 300.dp).padding(start = 9.dp, end = 9.dp, bottom = 3.dp) else Modifier) { Words(message, model.look.textSize) }
+                if (isLoose) {}
+                else if (message.text.isNotEmpty() || media == null) Box(if (isPicture) Modifier.widthIn(max = 300.dp).padding(start = 9.dp, end = 9.dp, bottom = 3.dp) else Modifier) { Words(message, model.look.textSize) }
                 else if (!isPicture && !media.isVoice) Box(Modifier.align(Alignment.End)) { Mark(message) }
                 if (message.reactions.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    for (r in message.reactions) Text(if (r.count > 1) "${r.emoji} ${r.count}" else r.emoji,
-                        Modifier.clip(CircleShape).background(if (r.isMine) Deep else p.highlight).clickable { onReact(r.emoji) }.padding(horizontal = 10.dp, vertical = 4.dp),
-                        color = if (r.isMine) Color.White else p.text, fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium)
+                    for (r in message.reactions) Row(
+                        Modifier.clip(CircleShape).background(if (r.isMine) Deep else if (isLoose) p.panel else p.highlight).clickable { onReact(r.emoji) }.padding(horizontal = 10.dp, vertical = 4.dp).clearAndSetSemantics { text = AnnotatedString(if (r.count > 1) "${r.emoji} ${r.count}" else r.emoji) },
+                        Arrangement.spacedBy(5.dp), Alignment.CenterVertically,
+                    ) {
+                        EmojiFace(stickers, r.emoji, 20.dp)
+                        if (r.count > 1) Text("${r.count}", color = if (r.isMine) Color.White else p.text, fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium)
+                    }
                 }
             }
             DropdownMenu(hasMenu, { hasMenu = false }, shape = RoundedCornerShape(18.dp)) {
-                Row(Modifier.padding(horizontal = 8.dp)) {
-                    for (emoji in listOf("❤️", "👍", "😂", "😮")) Box(Modifier.size(52.dp).clip(CircleShape).clickable(onClick = choose { onReact(emoji) }), Alignment.Center) { Text(emoji, fontSize = 26.sp, lineHeight = 32.sp) }
+                for (row in stickers.catalog.quickReactions.chunked(4)) Row(Modifier.padding(horizontal = 8.dp)) {
+                    for (emoji in row) Box(Modifier.size(52.dp).clip(CircleShape).clickable(onClick = choose { onReact(emoji) }).semantics { contentDescription = emoji }, Alignment.Center) { EmojiFace(stickers, emoji, 34.dp) }
                 }
+                MenuItem(Glyphs.Smile, "Другая реакция", onClick = choose { isReacting = true })
                 MenuItem(Glyphs.Reply, "Ответить", onClick = choose(onReply))
-                if (media != null) {
+                if (media != null && sticker == null) {
                     if (model.files.canSave) MenuItem(Glyphs.Download, "Сохранить", onClick = choose { model.saveFile(media) })
                     MenuItem(Glyphs.Share, "Поделиться", onClick = choose { model.shareFile(media) })
                 }
@@ -442,6 +505,17 @@ private fun Bubble(model: AppModel, message: ChatMessage, showsSender: Boolean, 
             }
         }
     }
+}
+
+/** Свой стикер играет из приложения, а из набора новее показывается присланная картинка. */
+@Composable
+private fun StickerPicture(model: AppModel, name: StickerName, media: Media?, turn: Int) {
+    val known = model.stickers.catalog.find(name)
+    val modifier = Modifier.size(176.dp).semantics { contentDescription = if (known != null) "Стикер: ${known.text}" else "Стикер" }
+    if (known != null) return StickerView(model.stickers, name, turn, modifier)
+    var image by remember { mutableStateOf(media?.let(model.files::readyCover)) }
+    LaunchedEffect(media) { media?.let { model.files.cover(it) }?.let { image = it } }
+    Box(modifier) { image?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize()) } }
 }
 
 /**

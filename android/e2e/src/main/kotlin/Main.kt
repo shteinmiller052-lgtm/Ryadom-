@@ -122,6 +122,13 @@ suspend fun run(args: Array<String>) {
     val raw = java.net.URI("${server}/_matrix/client/v1/media/download/" + got.media!!.address.removePrefix("mxc://")).toURL().openConnection().apply { setRequestProperty("Authorization", "Bearer " + mama.stored!!.accessToken) }.getInputStream().readBytes()
     check("на сервере только шифротекст", raw.size == photo.length().toInt() && !raw.contentEquals(photo.readBytes()))
 
+    println("— Стикер")
+    StickerCatalog.current = StickerCatalog(packs = listOf(StickerCatalog.Pack("kot", "Кот Батон", "mur", listOf(StickerCatalog.Sticker("mur", "😻", "Мур")))))
+    val name = StickerName("kot", "mur")
+    a.send(Outgoing(Media.Kind.Image, File(root, name.fileName).apply { writeBytes(ByteArray(26_000).also(SecureRandom()::nextBytes)) }, "image/webp", 512, 512), null)
+    wait("стикер узнан по имени файла") { m.messages.value.any { it.media?.sticker == name && it.text.isEmpty() && it.media?.mime == "image/webp" } }
+    wait("в списке чатов подпись стикера") { mama.matrix.chats.value.orEmpty().any { it.preview == "😻 Стикер" } }
+
     println("— Перезапуск приложения")
     val before = mama.matrix
     before.close()

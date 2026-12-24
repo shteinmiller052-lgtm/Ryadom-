@@ -130,6 +130,7 @@ class AppModel(val app: RyadomApplication, val crashes: Crashes) {
     private val settings = app.getSharedPreferences("settings", 0)
     val permissions = Permissions(app, settings)
     val player = VoicePlayer(app, scope, settings) { alert = it }
+    val stickers = Stickers(app, settings)
     val look = Look(settings, app.packageManager.getPackageInfo(app.packageName, 0).let { @Suppress("DEPRECATION") it.versionCode })
     private var lockSetting by mutableStateOf(settings.getBoolean("lock", false))
     var lockEnabled: Boolean
@@ -636,6 +637,7 @@ class AppModel(val app: RyadomApplication, val crashes: Crashes) {
         pages.clear()
         photos.clear()
         drafts.clear()
+        stickers.clear()
         shared = null
         viewing = null
         player.stop()
@@ -674,6 +676,7 @@ sealed interface Page {
     data object MyProfile : Page
     data object Notifications : Page
     data object Appearance : Page
+    data object About : Page
     data object Recovery : Page
     data object Share : Page
 }

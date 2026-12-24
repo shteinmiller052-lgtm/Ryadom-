@@ -196,6 +196,7 @@ private fun Shown(model: AppModel, activity: MainActivity, layer: Layer) {
         Page.MyProfile -> MyProfileScreen(model)
         Page.Notifications -> NotificationCheck(model, activity)
         Page.Appearance -> AppearanceScreen(model)
+        Page.About -> AboutScreen(model)
         Page.Recovery -> RecoveryKeyScreen(model)
         Page.Share -> ShareScreen(model)
     }

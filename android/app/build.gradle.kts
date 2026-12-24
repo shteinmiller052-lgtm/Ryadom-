@@ -40,6 +40,8 @@ android {
             ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
         }
     }
+    // Стикеры и живые эмодзи: одна папка на iPhone и Android.
+    sourceSets.getByName("main").assets.srcDir("../../stickers")
     testBuildType = "release"
     packaging {
         // Библиотеки сжаты внутри APK: файл проще переслать родным.
@@ -60,6 +62,7 @@ dependencies {
     implementation(libs.compose.icons)
     implementation(libs.activity.compose)
     implementation(libs.backdrop)
+    implementation(libs.lottie)
     implementation(libs.biometric)
     implementation(libs.fragment)
     implementation(libs.core.telecom)

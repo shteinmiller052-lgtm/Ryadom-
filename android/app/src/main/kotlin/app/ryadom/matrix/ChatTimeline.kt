@@ -2,6 +2,7 @@ package app.ryadom.matrix
 
 import java.time.Duration
 import app.ryadom.core.ChatOrder
+import app.ryadom.core.StickerName
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -62,7 +63,7 @@ data class ChatMessage(
             is MessageType.Text -> type.content.body
             is MessageType.Emote -> type.content.body
             is MessageType.Notice -> type.content.body
-            is MessageType.Image -> type.content.caption ?: "Фотография"
+            is MessageType.Image -> type.content.caption ?: StickerName.parse(type.content.filename)?.label ?: "Фотография"
             is MessageType.Video -> type.content.caption ?: "Видео"
             is MessageType.Audio -> if (type.content.voice != null) "Голосовое сообщение" else type.content.caption ?: ("Файл: " + type.content.filename)
             is MessageType.File -> type.content.caption ?: ("Файл: " + type.content.filename)

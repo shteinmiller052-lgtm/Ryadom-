@@ -79,6 +79,7 @@ fun SettingsScreen(model: AppModel, activity: MainActivity, space: PaddingValues
         if (model.crashes.hasReport) item { InfoRow(Glyphs.Warning, "Отчёт об ошибке", "Без сообщений и имён") { model.showCrash() } }
         item { InfoRow(Glyphs.Exit, "Выйти на этом телефоне", tint = Danger) { isLeaving = true } }
         item { UpdateCard(model, activity) }
+        item { InfoRow(Glyphs.Shield, "О приложении") { open(Page.About) } }
         item {
             InfoRow(Glyphs.Download, "Проверить обновление", "Сейчас установлена версия ${model.updates.build}") {
                 model.scope.launch { model.toast(if (!model.updates.check(isAsked = true)) "Не получилось узнать о новой версии" else if (model.updates.available == null) "У вас последняя версия" else "Вышла новая версия") }
@@ -133,6 +134,23 @@ fun AppearanceScreen(model: AppModel) = Page(model, "Оформление") {
         InfoRow(Glyphs.Image, "Рисунок на фоне чата", trailing = {
             Switch(look.pattern, { look.pattern = it }, colors = SwitchDefaults.colors(checkedTrackColor = Accent, uncheckedTrackColor = Theme.colors.field, uncheckedBorderColor = Theme.colors.secondary, uncheckedThumbColor = Theme.colors.secondary))
         }) { look.pattern = !look.pattern }
+    }
+}
+
+// О приложении
+
+@Composable
+fun AboutScreen(model: AppModel) = Page(model, "О приложении") {
+    item { Column(Modifier.fillMaxWidth().card().padding(16.dp), Arrangement.spacedBy(8.dp)) { Wordmark(28); Secondary("Версия ${model.updates.build}. Чат только для своих: без рекламы и слежки. Сообщения и звонки читают и слышат только их участники.") } }
+    item {
+        Column(Modifier.fillMaxWidth().card().padding(16.dp), Arrangement.spacedBy(10.dp)) {
+            Text("Чужая работа, за которую спасибо", fontWeight = FontWeight.SemiBold)
+            Secondary("Анимированные эмодзи: Noto Emoji, © Google, лицензия CC BY 4.0 (creativecommons.org/licenses/by/4.0).")
+            Secondary("Анимация: Lottie, © Airbnb, лицензия Apache 2.0.")
+            Secondary("Шифрование и переписка: Matrix Rust SDK, © The Matrix.org Foundation, лицензия Apache 2.0.")
+            Secondary("Звонки: WebRTC, © The WebRTC project authors, лицензия BSD.")
+            Secondary("Стекло: Backdrop, © Kyant, лицензия Apache 2.0. Шрифт Inter, © The Inter Project Authors, лицензия SIL OFL 1.1.")
+        }
     }
 }
 

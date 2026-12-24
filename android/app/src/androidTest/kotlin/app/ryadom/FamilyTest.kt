@@ -18,6 +18,7 @@ import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.UiObject2
 import androidx.test.uiautomator.Until
 import app.ryadom.core.*
+import app.ryadom.core.StickerName
 import app.ryadom.matrix.*
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -615,7 +616,8 @@ class FamilyTest {
         tap("Добавить в контакты")
         waitFor("добавлен в контакты") { model.isMember(pavel.matrix.userId) }
         text("Звонок")
-        press { label("Назад") }
+        tap("Написать")
+        stickers(pavel, me)
         // Заблокированный исчезает из чатов, и его звонки не доходят
         instrumentation.runOnMainSync { model.setBlocked(pavel.matrix.userId, true) }
         waitFor("чат скрыт") { model.chats.none { it.peerId == pavel.matrix.userId } }
@@ -623,6 +625,44 @@ class FamilyTest {
         waitFor("чат вернулся") { model.chats.any { it.peerId == pavel.matrix.userId } }
         tap("Чаты")
         runBlocking { pavel.matrix.close() }
+    }
+
+    /** Живые эмодзи и стикеры в обе стороны. Начинается в чате с человеком, заканчивается там, откуда чат открыли. */
+    private fun stickers(friend: Phone, me: String) {
+        val model = app.model
+        val chat = runBlocking { friend.matrix.chat(friend.matrix.directRoom(me)).also { it.open() } }
+        press { label("Стикеры и эмодзи") }
+        label("🔥")
+        shot("emoji")
+        press { label("🔥") }
+        press { label("🫶") }
+        press { label("Стереть") }
+        press { label("Отправить") }
+        waitFor("эмодзи дошёл") { chat.messages.value.any { it.text == "🔥" } }
+        press { label("Кот Батон") }
+        label("Стикер: У меня лапки")
+        shot("stickers")
+        press { label("Стикер: У меня лапки") }
+        waitFor("стикер дошёл") { chat.messages.value.any { it.media?.sticker == StickerName("kot", "lapki") && it.eventId != null } }
+        runBlocking {
+            val media = chat.messages.value.first { it.media?.sticker != null }.media!!
+            val opened = File(app.cacheDir, "test/lapki.webp").apply { parentFile!!.mkdirs() }.also { friend.matrix.open(media, it) {} }
+            assertTrue("картинка для старых версий", app.assets.open("packs/kot/lapki.webp").use { it.readBytes() }.contentEquals(opened.readBytes()))
+            val file = File(app.cacheDir, "test/" + StickerName("ryadom", "obnimayu").fileName).apply { writeBytes(app.assets.open("packs/ryadom/obnimayu.webp").use { it.readBytes() }) }
+            chat.send(Outgoing(Media.Kind.Image, file, "image/webp", 512, 512), null)
+            // Набор, которого в этой версии ещё нет
+            val newer = File(app.cacheDir, "test/ryadom-sticker.novyy.nabor.webp").apply { writeBytes(file.readBytes()) }
+            chat.send(Outgoing(Media.Kind.Image, newer, "image/webp", 512, 512), null)
+        }
+        find(By.desc("Стикер"), "стикер из незнакомого набора")
+        device.pressBack()
+        label("Записать голосовое")
+        assertTrue("кнопка «Назад» закрыла только панель", model.openRoom != null)
+        label("Стикер: Обнимаю")
+        Thread.sleep(2000)
+        shot("sticker-chat")
+        press { label("Назад") }
+        waitFor("в списке чатов подпись") { model.chats.any { it.peerId == friend.matrix.userId && it.preview == "Стикер" } }
     }
 
     /** Группа втроём и голосовые в ней. Начинается и заканчивается в списке чатов. */
