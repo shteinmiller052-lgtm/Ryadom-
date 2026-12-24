@@ -144,6 +144,33 @@ private struct EnterName: View {
     }
 }
 
+/// Для тех, кто вошёл со старым приложением и остался без имени.
+struct NameScreen: View {
+    @Environment(AppModel.self) private var model
+    @State private var name = ""
+    @State private var error: String?
+    @State private var isBusy = false
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                EnterName(name: $name, isBusy: isBusy, error: error) {
+                    isBusy = true
+                    Task {
+                        error = await model.takeName(name)
+                        isBusy = false
+                    }
+                }
+                Button("Не сейчас") { model.isNameLater = true }.buttonStyle(BigButton(quiet: true))
+            }
+            .foregroundStyle(Color.ink)
+            .padding(24).padding(.top, 40)
+            .frame(maxWidth: 560).frame(maxWidth: .infinity)
+        }
+        .background(Backdrop())
+    }
+}
+
 private struct EnterBirthday: View {
     let isBusy: Bool
     let error: String?

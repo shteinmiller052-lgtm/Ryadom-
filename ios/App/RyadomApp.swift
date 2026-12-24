@@ -141,8 +141,8 @@ struct RootView: View {
         .animation(still ? nil : .smooth(duration: 0.22), value: model.isLocked)
         .task(id: model.stage) { if model.stage == .main { await model.permissions.check() } }
         .task(id: model.stage == .main && phase == .active) { if model.stage == .main, phase == .active { await model.keepFresh() } }
-        .fullScreenCover(isPresented: Binding(get: { model.stage == .main && !model.isLocked && !model.permissions.steps.isEmpty }, set: { _ in })) {
-            PermissionsScreen(permissions: model.permissions).preferredColorScheme(theme.scheme)
+        .fullScreenCover(isPresented: Binding(get: { model.stage == .main && !model.isLocked && (model.needsName || !model.permissions.steps.isEmpty) }, set: { _ in })) {
+            Group { if model.needsName { NameScreen() } else { PermissionsScreen(permissions: model.permissions) } }.preferredColorScheme(theme.scheme)
         }
         .alert("Рядом", isPresented: Binding(get: { model.alert != nil || model.calls.notice != nil }, set: { if !$0 { model.alert = nil; model.calls.notice = nil; model.calls.isForbidden = false } })) {
             if model.calls.isForbidden {

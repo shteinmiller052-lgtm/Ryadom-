@@ -62,6 +62,8 @@ final class AppModel {
     var alert: String?
     var tab = Tab.chats
     let permissions = Permissions()
+    /// «Не сейчас» действует до следующего запуска.
+    var isNameLater = false
     var chatPath: [String] = []
 
     enum Tab: Hashable { case chats, contacts, calls, settings }
@@ -383,6 +385,19 @@ final class AppModel {
 
     func setPinned(_ chat: ChatSummary) async {
         do { for room in chat.rooms { try await connect().0.setFavourite(room, !chat.isFavourite) } } catch { alert = error.userText }
+    }
+
+    /// Старое приложение не спрашивало имя, и сервер назвал человека сам. Слова должны совпадать с `unnamed` в gate.
+    var needsName: Bool { stage == .main && !isNameLater && me?.canRename == true && me?.displayName == "Новый участник" }
+
+    /// - Returns: `nil`, если имя принято.
+    func takeName(_ name: String) async -> String? {
+        do {
+            me = try await connect().1.rename(name)
+            SharedStore.write(me, "me.json")
+        } catch { return error.userText }
+        Task { await refresh() }
+        return nil
     }
 
     /// Новое имя сразу видно здесь, а у остальных после следующего обновления контактов.
