@@ -33,6 +33,9 @@ struct SettingsScreen: View {
                     NavigationLink { AppearanceScreen() } label: { InfoRow(icon: "paintpalette", title: "Оформление", value: theme.title) }
                     NavigationLink { DevicesScreen(member: nil) } label: { InfoRow(icon: "iphone", title: "Мои устройства") }
                     NavigationLink { RecoveryKeyScreen() } label: { InfoRow(icon: "key", title: "Ключ восстановления") }
+                    if !model.blocked.isEmpty {
+                        NavigationLink { BlockedScreen() } label: { InfoRow(icon: "hand.raised", title: "Заблокированные", value: "\(model.blocked.count)") }
+                    }
                     Toggle(isOn: $model.lockEnabled) { InfoRow(icon: "faceid", title: "Вход по Face ID") }.tint(Color.accent).padding(.horizontal, 8)
                 }
                 .buttonStyle(RowButton())
@@ -52,6 +55,28 @@ struct SettingsScreen: View {
                 Button("Выйти и удалить переписку с телефона", role: .destructive) { Task { await model.signOut() } }
             } message: { Text("Чтобы вернуться, понадобятся новое приглашение и ключ восстановления.") }
         }
+    }
+}
+
+private struct BlockedScreen: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        List {
+            ForEach(model.blocked.sorted { model.name(of: $0) < model.name(of: $1) }, id: \.self) { user in
+                HStack(spacing: 12) {
+                    Avatar(name: model.name(of: user), id: user, size: 42)
+                    Text(model.name(of: user)).font(.callout.weight(.semibold)).foregroundStyle(Color.ink).lineLimit(1)
+                    Spacer(minLength: 6)
+                    Button("Разблокировать") { Task { await model.setBlocked(user, false) } }
+                        .font(.subheadline.weight(.semibold)).foregroundStyle(Color.link).buttonStyle(.plain).frame(minHeight: 44)
+                }
+                .listRowBackground(Color.clear)
+            }
+        }
+        .listStyle(.plain).clearList()
+        .overlay { if model.blocked.isEmpty { ContentUnavailableView("Никто не заблокирован", systemImage: "hand.raised") } }
+        .navigationTitle("Заблокированные").navigationBarTitleDisplayMode(.inline)
     }
 }
 

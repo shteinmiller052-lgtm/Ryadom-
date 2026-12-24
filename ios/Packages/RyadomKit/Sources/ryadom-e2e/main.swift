@@ -211,6 +211,11 @@ func strangers(_ admin: Phone, _ mama: Phone, _ papa: Phone, open: GateClient, r
     let removed = try await friend.gate.members()
     try check("контакт убран", !removed.contains { $0.userId == papaID })
 
+    // Блокировка одного не должна задевать переписку с другими.
+    let hello = "Марина, привет", mamaID: String = mama.matrix.userID
+    try await mama.matrix.chat(try await mama.matrix.directRoom(with: id)).send(hello)
+    func hasHello() -> Bool { friend.chats.get.contains { $0.peerID == mamaID && $0.preview == hello } }
+    try await wait("сообщение мамы видно в списке") { hasHello() }
     try await friend.matrix.setBlocked(papaID, true)
     let list = try await friend.matrix.blocked()
     try check("список заблокированных", list == [papaID])
@@ -221,7 +226,12 @@ func strangers(_ admin: Phone, _ mama: Phone, _ papa: Phone, open: GateClient, r
     try await Task.sleep(for: .seconds(4))
     print("  сигнал заблокированного дошёл до телефона: \(friend.signals.get.contains { $0.0.callID == unwanted }), чат: \(friend.chats.get.filter { $0.peerID == papaID }.map(\.preview))")
     try check("сообщение заблокированного не пришло", !friend.chats.get.contains { $0.preview == "Ещё одно" })
+    print("  строка мамы после блокировки: \(friend.chats.get.filter { $0.peerID == mamaID }.map(\.preview))")
+    try await wait("после блокировки строка мамы на месте") { hasHello() }
     try await friend.matrix.setBlocked(papaID, false)
+    try await Task.sleep(for: .seconds(4))
+    print("  строка мамы после разблокировки: \(friend.chats.get.filter { $0.peerID == mamaID }.map(\.preview))")
+    try await wait("после разблокировки строка мамы на месте") { hasHello() }
     try await chat.send("После разблокировки")
     try await wait("после разблокировки переписка идёт") { friend.chats.get.contains { $0.preview == "После разблокировки" } }
 }

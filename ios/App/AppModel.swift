@@ -67,7 +67,8 @@ final class AppModel {
     let permissions = Permissions()
     /// «Не сейчас» действует до следующего запуска.
     var isNameLater = false
-    var isUsernameLater = false
+    /// Короткое имя предлагаем один раз, дальше оно ждёт в профиле.
+    var isUsernameLater = UserDefaults.standard.bool(forKey: "username-later") { didSet { UserDefaults.standard.set(isUsernameLater, forKey: "username-later") } }
     var chatPath: [String] = []
 
     enum Tab: Hashable { case chats, contacts, calls, settings }
@@ -86,7 +87,9 @@ final class AppModel {
     @ObservationIgnored private var toAsk: Set<String> = []
 
     var contacts: [Member] { members.filter { $0.userId != me?.userId } }
-    var unread: Int { chats.reduce(0) { $0 + $1.unread } }
+    /// Чаты с заблокированными скрыты, пока человека не разблокируют.
+    var visibleChats: [ChatSummary] { blocked.isEmpty ? chats : chats.filter { !($0.peerID.map(blocked.contains) ?? false) } }
+    var unread: Int { visibleChats.reduce(0) { $0 + $1.unread } }
     /// Писать можно любому найденному, а звонить только своим контактам. То же правило проверяет сервер.
     func canCall(_ user: String) -> Bool { me?.canInvite != true || isContact(user) }
     func isContact(_ user: String) -> Bool { members.contains { $0.userId == user } }
@@ -585,6 +588,7 @@ final class AppModel {
         others = [:]
         blocked = []
         hasLearned = false
+        isUsernameLater = false
         pendingClaims = []
         me = nil
         recoveryKey = nil

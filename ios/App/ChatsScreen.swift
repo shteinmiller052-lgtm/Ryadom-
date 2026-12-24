@@ -10,7 +10,7 @@ struct ChatsScreen: View {
     @State private var isWriting = false
 
     private var chats: [ChatSummary] {
-        let sorted = model.chats.sorted {
+        let sorted = model.visibleChats.sorted {
             $0.isFavourite != $1.isFavourite ? $0.isFavourite : ($0.date ?? .distantPast) > ($1.date ?? .distantPast)
         }
         return search.isEmpty ? sorted : sorted.filter { model.title(of: $0).localizedCaseInsensitiveContains(search) }
@@ -32,7 +32,7 @@ struct ChatsScreen: View {
             .contentMargins(.bottom, 80, for: .scrollContent) // последний чат не прячется под кнопкой
             .clearList()
             .overlay {
-                if model.chats.isEmpty { empty } else if chats.isEmpty { ContentUnavailableView.search(text: search) }
+                if model.visibleChats.isEmpty { empty } else if chats.isEmpty { ContentUnavailableView.search(text: search) }
             }
             .overlay(alignment: .bottomTrailing) {
                 if !model.contacts.isEmpty, search.isEmpty { newChat }
