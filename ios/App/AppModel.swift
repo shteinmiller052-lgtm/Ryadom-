@@ -6,6 +6,10 @@ import SwiftUI
 import UserNotifications
 
 enum AppInfo {
+    static var version: String {
+        let info = Bundle.main.infoDictionary
+        return "\(info?["CFBundleShortVersionString"] as? String ?? "") (\(info?["CFBundleVersion"] as? String ?? ""))"
+    }
     static let bundleID = Bundle.main.bundleIdentifier ?? ""
     /// Токены push из сборки, установленной напрямую из Xcode, действуют только в песочнице Apple.
     static var isSandbox: Bool {
@@ -581,6 +585,7 @@ final class AppModel {
         for file in ["me.json", "members.json", "others.json", "names.json", "calls.json"] { try? FileManager.default.removeItem(at: SharedStore.root.appendingPathComponent(file)) }
         PhotoStore.shared.wipe()
         MediaStore.shared.wipe()
+        StickerBox.shared.forget()
         chats = []
         members = []
         askedAbout = []

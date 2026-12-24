@@ -19,6 +19,12 @@ enum Demo {
             case "me": MyProfileScreen()
             case "username": UsernameScreen(isFirst: true)
             case "everyone": EveryoneScreen()
+            case "about": AboutScreen()
+            case "emoji0": EmojiCheck(page: 0)
+            case "emoji1": EmojiCheck(page: 1)
+            case "stickers", "panel": ChatScreen(roomID: "!stickers")
+            case "panelemoji": ChatScreen(roomID: "!stickers")
+            case "reactions": ReactionSheet { _ in }
             case "stranger": ChatScreen(roomID: "!stranger")
             case "crop": CropScreen(image: photo) { _ in }
             case "attach": AttachSheet(draft: draft) { _, _ in }
@@ -30,7 +36,7 @@ enum Demo {
             }
         }
     }
-    static let hasDetail = ["profile", "profile2", "safety", "me", "username", "everyone", "stranger", "crop", "attach", "appearance", "invite", "groupinfo", "newgroup", "notifications"].contains(screen)
+    static let hasDetail = ["profile", "profile2", "safety", "me", "username", "everyone", "stranger", "about", "emoji0", "emoji1", "stickers", "panel", "panelemoji", "reactions", "crop", "attach", "appearance", "invite", "groupinfo", "newgroup", "notifications"].contains(screen)
 
     @MainActor private static let draft: AttachDraft = {
         let draft = AttachDraft()
@@ -66,6 +72,7 @@ enum Demo {
         .init(sample: "!oleg", peer: "@oleg", preview: "Кофе спасает", date: ago(60 * 26), unread: 1),
         .init(sample: "!nina", peer: "@nina", preview: "Спасибо, дорогие мои", date: ago(60 * 24 * 5)),
     ] + (screen == "stranger" ? [.init(sample: "!stranger", peer: "@denis", preview: "Привет! Это Денис с дачи", date: ago(1), unread: 1)] : [])
+        + (["stickers", "panel", "panelemoji"].contains(screen) ? [.init(sample: "!stickers", peer: "@liza", preview: "😻 Стикер", date: ago(1))] : [])
     static let strangers: [Member] = decode(#"[{"userId":"@denis","displayName":"Денис Громов","username":"denis_gromov"}]"#)
 
     static let group = GroupInfo(id: "!group", name: "Новый год", people: [
@@ -76,7 +83,15 @@ enum Demo {
 
     private static func wave(_ seed: Double) -> [Float] { (0 ..< 100).map { Float(0.12 + 0.88 * abs(sin(Double($0) * seed) * cos(Double($0) * 0.13))) } }
 
-    static func messages(in room: String) -> [ChatMessage] { room == "!group" ? groupMessages : messages }
+    static func messages(in room: String) -> [ChatMessage] { room == "!group" ? groupMessages : room == "!stickers" ? stickerMessages : messages }
+
+    private static func sticker(_ pack: String, _ id: String) -> Attachment { .init(sample: .photo, "ryadom-sticker.\(pack).\(id).webp", size: 9000, width: 512, height: 512) }
+    private static let stickerMessages: [ChatMessage] = [
+        .init(sample: "s1", from: "@liza", isOwn: false, "", date: ago(30), reactions: [.init(sample: "🔥", isMine: true)], attachment: sticker("kot", "mur")),
+        .init(sample: "s2", from: "@misha", isOwn: true, "🫶", date: ago(20)),
+        .init(sample: "s3", from: "@liza", isOwn: false, "🔥😂🫩", date: ago(10)),
+        .init(sample: "s4", from: "@misha", isOwn: true, "", date: ago(4), quote: .init(sampleFrom: "@liza", "😻 Стикер"), attachment: sticker("ryadom", "s-novym-godom")),
+    ]
 
     private static let groupMessages: [ChatMessage] = [
         .init(sample: "g1", from: "@misha", .created, date: ago(200)),
