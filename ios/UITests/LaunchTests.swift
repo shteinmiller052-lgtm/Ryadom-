@@ -41,6 +41,9 @@ final class LaunchTests: XCTestCase {
             app.buttons["Продолжить"].tap()
             let allow = system.buttons.matching(NSPredicate(format: "label IN %@", ["Allow", "OK", "Разрешить"])).firstMatch
             XCTAssertTrue(allow.waitForExistence(timeout: 90), "Система не спросила: \(title)")
+            // Окно ещё выезжает, и нажатие в этот миг пришлось бы мимо.
+            let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isHittable == true"), object: allow)
+            XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 60), .completed, "Окно не выехало: \(title)")
             allow.tap()
         }
         XCTAssertTrue(app.buttons["Продолжить"].waitForNonExistence(timeout: 60))

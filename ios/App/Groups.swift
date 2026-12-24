@@ -27,7 +27,7 @@ extension AppModel {
         let who = sender == me?.userId ? "Вы" : name(of: sender)
         return switch event {
         case .created: "\(who): группа создана"
-        case let .added(user): "\(who): в группе \(name(of: user))"
+        case let .added(user): user == me?.userId ? "Вы теперь в группе" : "\(name(of: user)) теперь в группе"
         case let .removed(user): "\(name(of: user)) больше не в группе"
         case .left: "\(name(of: sender)) больше не в группе"
         case let .renamed(name): "\(who): новое имя «\(name)»"
