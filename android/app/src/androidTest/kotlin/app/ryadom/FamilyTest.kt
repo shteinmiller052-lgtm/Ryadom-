@@ -605,7 +605,9 @@ class FamilyTest {
 
         // Добавили в чужую группу при закрытом приложении, потом удалили при открытом
         device.pressHome()
+        waitFor("приложение свёрнуто") { !model.isOnScreen } // о том, что видно на экране, оно не уведомляет
         val other = runBlocking { mama.matrix.groups.create("Дача", listOf(me), portrait()).id }
+        waitFor("группа в списке") { model.chats.any { it.title == "Дача" } }
         waitFor("уведомление о группе") { notifications().any { "Новая группа: Дача" in it && "Мама" in it } }
         launch()
         text("Дача")
