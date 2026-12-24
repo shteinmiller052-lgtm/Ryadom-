@@ -6,7 +6,7 @@ import SwiftUI
 /// Всё, что прислали в чат: фото и видео, файлы, голосовые.
 struct MediaScreen: View {
     enum Part: String, CaseIterable, Identifiable {
-        case pictures = "Медиа", files = "Файлы", voices = "Голосовые"
+        case pictures = "Фото и видео", files = "Файлы", voices = "Голосовые"
         var id: Self { self }
         func holds(_ item: Attachment) -> Bool {
             switch item.kind {
@@ -52,7 +52,7 @@ struct MediaScreen: View {
                 .pickerStyle(.segmented).padding(.horizontal, 16).padding(.vertical, 8).frame(maxWidth: 520)
         }
         .background(Backdrop())
-        .navigationTitle("Вложения").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle("Фото, видео и файлы").navigationBarTitleDisplayMode(.inline)
         .task { await shelf.open(rooms, model) }
         .onChange(of: part) { shelf.more(part) }
         .quickLookPreview($preview)
@@ -60,14 +60,14 @@ struct MediaScreen: View {
 
     private var empty: (title: String, icon: String) {
         switch part {
-        case .pictures: ("Фото и видео пока нет", "photo")
-        case .files: ("Файлов пока нет", "doc")
-        case .voices: ("Голосовых пока нет", "mic")
+        case .pictures: ("Здесь появятся фото и видео из этого чата", "photo")
+        case .files: ("Здесь появятся файлы из этого чата", "doc")
+        case .voices: ("Здесь появятся голосовые из этого чата", "mic")
         }
     }
 
     private func grid(_ items: [ChatMessage]) -> some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 104, maximum: 180), spacing: 3)], spacing: 3) {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 104, maximum: 200), spacing: 3)], spacing: 3) {
             ForEach(items) { message in
                 if let item = message.attachment {
                     Button { open(item) } label: { MediaTile(item: item) }
@@ -173,10 +173,11 @@ private final class MediaShelf {
 
 private extension String { var capitalizedFirst: String { prefix(1).uppercased() + dropFirst() } }
 
-/// Строка «Вложения» в профиле и в сведениях о группе.
-struct MediaRow: View {
+/// Поиск и вложения чата: строки в профиле и в сведениях о группе.
+struct ChatContentRows: View {
     let rooms: [String]
     var body: some View {
-        NavigationLink { MediaScreen(rooms: rooms) } label: { InfoRow(icon: "photo.on.rectangle", title: "Вложения", detail: "Фото, видео, файлы и голосовые этого чата") }
+        NavigationLink { HistoryScreen(rooms: rooms) } label: { InfoRow(icon: "magnifyingglass", title: "Поиск по переписке", detail: "Ищет на этом телефоне, сервер запроса не видит") }
+        NavigationLink { MediaScreen(rooms: rooms) } label: { InfoRow(icon: "photo.on.rectangle", title: "Фото, видео и файлы") }
     }
 }

@@ -160,6 +160,41 @@ final class LaunchTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Найден по короткому имени"].waitForExistence(timeout: 30), "Незнакомый человек не нашёлся")
         XCTAssertTrue(app.buttons["Добавить в контакты: Марта Лис"].exists)
         shoot(app, "поиск незнакомого")
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 9))
+        field.typeText("zzzz")
+        XCTAssertTrue(app.staticTexts["Никого не нашли"].waitForExistence(timeout: 30))
+    }
+
+    /// Поиск по переписке: из профиля к сообщению, а вложения чата лежат рядом.
+    func testHistoryAndMedia() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-demo", "YES", "-screen", "chat"]
+        app.launch()
+        let title = app.navigationBars.buttons.matching(NSPredicate(format: "label CONTAINS 'Анна Соколова'")).firstMatch
+        XCTAssertTrue(title.waitForExistence(timeout: 60))
+        shoot(app, "в сети")
+        title.tap()
+        let media = app.buttons["Фото, видео и файлы"]
+        XCTAssertTrue(media.waitForExistence(timeout: 30))
+        media.tap()
+        XCTAssertTrue(app.buttons["Файлы"].waitForExistence(timeout: 30))
+        shoot(app, "вложения")
+        app.buttons["Файлы"].tap()
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Билеты Бостон Казань.pdf'")).firstMatch.exists || app.buttons.matching(NSPredicate(format: "label CONTAINS 'Билеты Бостон Казань.pdf'")).firstMatch.waitForExistence(timeout: 20))
+        shoot(app, "файлы")
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        app.buttons.matching(NSPredicate(format: "label CONTAINS 'Поиск по переписке'")).firstMatch.tap()
+        let field = app.searchFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 30))
+        field.tap()
+        field.typeText("бил")
+        let hit = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Мы взяли билеты'")).firstMatch
+        XCTAssertTrue(hit.waitForExistence(timeout: 30), "Сообщение не нашлось")
+        shoot(app, "поиск по переписке")
+        hit.tap()
+        XCTAssertTrue(app.buttons["Прикрепить"].waitForExistence(timeout: 30), "Найденное не открылось в чате")
+        sleep(1)
+        shoot(app, "найденное в чате")
     }
 
     /// Запись голосового: сдвиг влево отменяет, вверх закрепляет, отпускание отправляет.

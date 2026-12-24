@@ -46,7 +46,7 @@ struct ProfileScreen: View {
                         InfoRow(icon: "gift", title: birthday.withYear, detail: birthdayNote(birthday.daysLeft()))
                     }
                     if let note = member.note, note != member.displayName { InfoRow(icon: "tag", title: "Приглашение для: \(note)", detail: "Пометку видите только вы") }
-                    if let chat = model.chats.first(where: { $0.peerID == member.userId }) { MediaRow(rooms: chat.rooms) }
+                    if let chat = model.chats.first(where: { $0.peerID == member.userId }) { ChatContentRows(rooms: chat.rooms) }
                     NavigationLink { SafetyScreen(member: member) } label: {
                         InfoRow(icon: "checkmark.shield", title: "Сквозное шифрование", detail: "Сравните код безопасности при встрече")
                     }

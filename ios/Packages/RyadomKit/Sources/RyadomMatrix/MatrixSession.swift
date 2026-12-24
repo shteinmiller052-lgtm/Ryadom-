@@ -648,11 +648,15 @@ public final class MatrixSession: @unchecked Sendable {
     }
 
     /// Лента, в которой одни вложения.
-    public func media(_ rooms: [String]) async throws -> Dialog {
+    public func media(_ rooms: [String]) async throws -> Dialog { try await part(rooms, only: [.image, .video, .audio, .file]) }
+    /// Лента для поиска: всё, где бывает текст.
+    func texts(_ rooms: [String]) async throws -> Dialog { try await part(rooms, only: [.text, .image, .video, .audio, .file]) }
+
+    private func part(_ rooms: [String], only types: [RoomMessageEventMessageType]) async throws -> Dialog {
         var parts: [ChatTimeline] = []
         for id in rooms {
             guard let room = try client.getRoom(roomId: id) else { throw MatrixError.notReady }
-            parts.append(try await ChatTimeline(room: room, session: self, onlyMedia: true))
+            parts.append(try await ChatTimeline(room: room, session: self, only: types))
         }
         return Dialog(parts)
     }

@@ -205,6 +205,7 @@ func strangers(_ admin: Phone, _ mama: Phone, _ papa: Phone, open: GateClient, r
     let named = try await friend.gate.members().first { $0.username?.isEmpty == false }
     if let named { try await cards(papa, friend, about: named) }
     try check("карточку проверили", named != nil)
+    try await searching(papa, friend)
     try await keeping(papa, friend, chat: chat, root: root)
     let card = try await friend.gate.people([papaID, "@net:nowhere"])
     try check("имя незнакомца известно", card.count == 1 && card[0].userId == papaID && !card[0].displayName.isEmpty)

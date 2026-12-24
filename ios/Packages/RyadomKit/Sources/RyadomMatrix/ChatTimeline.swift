@@ -83,13 +83,13 @@ public final class ChatTimeline: @unchecked Sendable {
     private var handle: TaskHandle?
     private var observer: (@Sendable ([ChatMessage]) -> Void)?
 
-    init(room: Room, session: MatrixSession, onlyMedia: Bool = false) async throws {
+    init(room: Room, session: MatrixSession, only types: [RoomMessageEventMessageType] = []) async throws {
         self.room = room
         self.session = session
         roomID = room.id()
         isGroup = try await room.roomInfo().isGroup
-        timeline = onlyMedia ? try await room.timelineWithConfiguration(configuration: .init(
-            focus: .live(hideThreadedEvents: false), filter: .onlyMessage(types: [.image, .video, .audio, .file]), internalIdPrefix: "media",
+        timeline = !types.isEmpty ? try await room.timelineWithConfiguration(configuration: .init(
+            focus: .live(hideThreadedEvents: false), filter: .onlyMessage(types: types), internalIdPrefix: "part",
             dateDividerMode: .daily, trackReadReceipts: .disabled, reportUtds: false)) : try await room.timeline()
     }
 
@@ -129,7 +129,7 @@ public final class ChatTimeline: @unchecked Sendable {
     }
 
     @discardableResult
-    public func loadOlder() async throws -> Bool { try await timeline.paginateBackwards(numEvents: 40) }
+    public func loadOlder(count: Int = 40) async throws -> Bool { try await timeline.paginateBackwards(numEvents: UInt16(count)) }
 
     private func apply(_ diffs: [TimelineDiff]) {
         queue.async { [weak self] in

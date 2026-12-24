@@ -194,6 +194,20 @@ final class CoreTests: XCTestCase {
         }
     }
 
+    func testTextQuery() throws {
+        XCTAssertNil(TextQuery(" "))
+        XCTAssertNil(TextQuery("б"))
+        let query = try XCTUnwrap(TextQuery("БИЛЕТ каз"))
+        XCTAssertTrue(query.matches("В Казань взяли билеты"))
+        XCTAssertFalse(query.matches("Билеты в Бостон"))
+        let tree = try XCTUnwrap(TextQuery("елка"))
+        let text = "🎄 Ёлка и ещё ёлка"
+        XCTAssertEqual(tree.ranges(in: text).map { String(text[$0]) }, ["Ёлка", "ёлка"])
+        let long = String(repeating: "слово ", count: 20) + "билеты\nв Казань"
+        XCTAssertTrue(try XCTUnwrap(TextQuery("билет")).excerpt(of: long).hasPrefix("…"))
+        XCTAssertTrue(try XCTUnwrap(TextQuery("билет")).excerpt(of: long).contains("билеты в Казань"))
+    }
+
     func testMentions() {
         let samples: [String: [String]] = [
             "@marti_77": ["marti_77"], "Напиши @Marti_77.": ["marti_77"], "(@marti_77: привет)": ["marti_77"], "@anna1, @boris и@vika": ["anna1", "boris"],
