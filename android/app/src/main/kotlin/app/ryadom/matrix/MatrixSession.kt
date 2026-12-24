@@ -36,6 +36,7 @@ import uniffi.matrix_sdk_common.BackgroundTaskFailureReason
 import org.matrix.rustcomponents.sdk.Client
 import org.matrix.rustcomponents.sdk.ClientBuilder
 import org.matrix.rustcomponents.sdk.ClientDelegate
+import org.matrix.rustcomponents.sdk.DateDividerMode
 import org.matrix.rustcomponents.sdk.ClientException
 import org.matrix.rustcomponents.sdk.ErrorKind
 import org.matrix.rustcomponents.sdk.ClientSessionDelegate
@@ -84,6 +85,10 @@ import org.matrix.rustcomponents.sdk.ShieldState
 import uniffi.matrix_sdk_crypto.CollectStrategy
 import uniffi.matrix_sdk_crypto.DecryptionSettings
 import uniffi.matrix_sdk_crypto.TrustRequirement
+import uniffi.matrix_sdk_ui.TimelineReadReceiptTracking
+import org.matrix.rustcomponents.sdk.TimelineConfiguration
+import org.matrix.rustcomponents.sdk.TimelineFilter
+import org.matrix.rustcomponents.sdk.TimelineFocus
 
 /** Всё, что нужно для входа без пароля. Хранится только в зашифрованном виде. */
 @Serializable
@@ -594,6 +599,13 @@ class MatrixSession private constructor(internal val client: Client, folder: Fil
         val room = client.getRoom(roomId) ?: throw MatrixError.NotReady()
         if (room.latestEncryptionState() != EncryptionState.ENCRYPTED) throw MatrixError.NotEncrypted()
         return RoomTimeline(room, room.timeline(), this)
+    }
+
+    internal suspend fun subscribe(rooms: List<String>) { sync?.roomListService()?.setRoomSubscriptions(rooms) }
+
+    internal suspend fun pins(roomId: String): RoomTimeline {
+        val room = client.getRoom(roomId) ?: throw MatrixError.NotReady()
+        return RoomTimeline(room, room.timelineWithConfiguration(TimelineConfiguration(TimelineFocus.PinnedEvents, TimelineFilter.All, "pin", DateDividerMode.DAILY, TimelineReadReceiptTracking.DISABLED, reportUtds = false)), this, isPins = true)
     }
 
     // Сигналы звонка

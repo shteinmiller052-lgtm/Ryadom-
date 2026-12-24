@@ -2,12 +2,16 @@ package app.ryadom.matrix
 
 import java.time.Duration
 import app.ryadom.core.ChatOrder
+import app.ryadom.core.ContactCard
 import app.ryadom.core.StickerName
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import org.matrix.rustcomponents.sdk.AttachmentKind
 import org.matrix.rustcomponents.sdk.AudioInfo
 import org.matrix.rustcomponents.sdk.EditedContent
@@ -15,7 +19,9 @@ import org.matrix.rustcomponents.sdk.EmbeddedEventDetails
 import org.matrix.rustcomponents.sdk.EventOrTransactionId
 import org.matrix.rustcomponents.sdk.EventSendState
 import org.matrix.rustcomponents.sdk.FileInfo
+import org.matrix.rustcomponents.sdk.FormattedBody
 import org.matrix.rustcomponents.sdk.ImageInfo
+import org.matrix.rustcomponents.sdk.MessageFormat
 import org.matrix.rustcomponents.sdk.MessageType
 import org.matrix.rustcomponents.sdk.MsgLikeKind
 import org.matrix.rustcomponents.sdk.QueueWedgeError
@@ -45,6 +51,8 @@ data class ChatMessage(
     val media: Media? = null,
     /** Служебная строка группы. Имена в неё подставляет экран. */
     val event: GroupEvent? = null,
+    /** Человек, которым поделились. Текст при этом остаётся тем, что видят старые версии. */
+    val card: ContactCard? = null,
 ) {
     sealed interface Status {
         data object Sending : Status
@@ -55,7 +63,8 @@ data class ChatMessage(
         data class Failed(val reason: String) : Status
     }
     data class Reaction(val emoji: String, val count: Int, val isMine: Boolean)
-    data class Quote(val sender: String, val text: String)
+    /** `sender == null`: само сообщение ещё не загружено. */
+    data class Quote(val sender: String?, val text: String, val eventId: String)
 
     companion object {
         internal fun text(type: MessageType): String = when (type) {
@@ -90,6 +99,10 @@ data class ChatMessage(
  * Ответ, реакция, правка и удаление идут в комнату самого сообщения, а новое сообщение туда, где писали последним.
  */
 class ChatTimeline internal constructor(val roomId: String, first: RoomTimeline, private val session: MatrixSession) {
+    /** Закреплённые сообщения, старые первыми. Удалённых и нерасшифрованных здесь нет. */
+    private val _pins = MutableStateFlow<List<ChatMessage>>(emptyList())
+    val pins: StateFlow<List<ChatMessage>> = _pins
+    private val pinned = mutableMapOf<String, RoomTimeline>()
     @Volatile private var parts = listOf(first)
     private val _messages = MutableStateFlow<List<ChatMessage>>(emptyList())
     val messages: StateFlow<List<ChatMessage>> = _messages
@@ -97,6 +110,7 @@ class ChatTimeline internal constructor(val roomId: String, first: RoomTimeline,
 
     suspend fun open() {
         parts.first().open(::update)
+        session.scope.launch { watchPins(parts.first().roomId) }
         work = session.scope.launch {
             // Вторая комната может появиться и тогда, когда чат уже открыт.
             session.chats.collect { all ->
@@ -105,12 +119,43 @@ class ChatTimeline internal constructor(val roomId: String, first: RoomTimeline,
                     val part = session.room(id)
                     parts = parts + part
                     part.open(::update)
+                    watchPins(id)
                 } catch (e: CancellationException) { throw e } catch (e: Exception) { session.problem("вторая комната", e) }
             }
         }
     }
 
-    fun close() { work?.cancel(); parts.forEach { it.close() } }
+    fun close() { work?.cancel(); parts.forEach { it.close() }; synchronized(pinned) { isClosed = true; pinned.values.forEach { it.close() } } }
+    private var isClosed = false
+
+    private suspend fun watchPins(id: String) {
+        try {
+            session.subscribe(parts.map { it.roomId }) // о закреплённых сервер рассказывает только подписанным чатам
+            val pins = session.pins(id)
+            synchronized(pinned) { if (isClosed) return; pinned[id] = pins }
+            pins.open(::updatePins)
+            if (synchronized(pinned) { isClosed }) pins.close()
+        } catch (e: CancellationException) { throw e } catch (e: Exception) { session.problem("закреплённые", e) }
+    }
+    private fun updatePins() = synchronized(pinned) { _pins.value = pinned.values.flatMap { it.messages }.filter { it.isContent && it.eventId != null }.sortedBy { it.date } }
+
+    suspend fun canPin(): Boolean = parts.all { it.canPin() }
+    suspend fun pin(eventId: String, on: Boolean) {
+        val part = if (on) partOf(eventId) else synchronized(pinned) { pinned.entries.firstOrNull { (_, p) -> p.messages.any { it.eventId == eventId } }?.key }?.let { id -> parts.firstOrNull { it.roomId == id } } ?: partOf(eventId)
+        part.pin(eventId, on)
+    }
+
+    /** Догружает переписку, пока в ней не найдётся это сообщение. `false`, если до самого начала его нет. */
+    suspend fun locate(eventId: String): Boolean {
+        fun isHere(all: List<ChatMessage>) = all.any { it.eventId == eventId }
+        while (!isHere(messages.value)) {
+            val before = messages.value.size
+            // Последняя порция приходит в ленту чуть позже, чем становится известно, что она последняя.
+            if (loadOlder()) return withTimeoutOrNull(1500) { messages.first(::isHere) } != null
+            if (messages.value.size == before) delay(100)
+        }
+        return true
+    }
 
     @Synchronized
     private fun update() {
@@ -142,6 +187,7 @@ class ChatTimeline internal constructor(val roomId: String, first: RoomTimeline,
 
     suspend fun changedIdentities(): List<String> = parts.flatMap { it.changedIdentities() }.distinct()
     suspend fun send(text: String, replyTo: String? = null) = (replyTo?.let(::partOf) ?: main()).send(text, replyTo)
+    suspend fun send(card: ContactCard, replyTo: String? = null) = (replyTo?.let(::partOf) ?: main()).send(card.body, replyTo, card.html)
     suspend fun send(file: Outgoing, caption: String?, replyTo: String? = null) = (replyTo?.let(::partOf) ?: main()).send(file, caption, replyTo)
     suspend fun edit(eventId: String, text: String) = partOf(eventId).edit(eventId, text)
     suspend fun retry(id: String) { partById(id)?.retry(id) }
@@ -170,7 +216,9 @@ internal fun List<TimelineDiff>.applyTo(items: List<TimelineItem>): List<Timelin
 }
 
 /** Лента одной комнаты. */
-internal class RoomTimeline(private val room: Room, private val timeline: Timeline, private val session: MatrixSession) {
+internal class RoomTimeline(private val room: Room, private val timeline: Timeline, private val session: MatrixSession,
+    /** Лента закреплённых: в ней нечего догружать. */
+    private val isPins: Boolean = false) {
     val roomId: String = room.id()
     private var items = listOf<TimelineItem>()
     private var handle: TaskHandle? = null
@@ -195,6 +243,7 @@ internal class RoomTimeline(private val room: Room, private val timeline: Timeli
         handle = timeline.addListener(object : TimelineListener {
             override fun onUpdate(diff: List<TimelineDiff>) = session.guarded("лента") { apply(diff) }
         })
+        if (isPins) return
         // Прошлое догружается отдельно: на плохой связи это долго, а писать можно сразу.
         history = session.scope.launch {
             // Первая порция часто состоит из одних служебных событий.
@@ -217,7 +266,7 @@ internal class RoomTimeline(private val room: Room, private val timeline: Timeli
         items = diffs.applyTo(items)
         messages = render(items)
         onChange()
-        if (items.size + 1 < before) restore(before)
+        if (!isPins && items.size + 1 < before) restore(before)
     }
 
     /** После обрыва связи сервер присылает только последнее, и SDK начинает ленту заново. Возвращаем то, что было на экране. */
@@ -258,7 +307,12 @@ internal class RoomTimeline(private val room: Room, private val timeline: Timeli
                 is MsgLikeKind.UnableToDecrypt -> "Сообщение пока не расшифровано"
                 else -> "Это сообщение не поддерживается"
             }
-            val quote = (like.inReplyTo?.event() as? EmbeddedEventDetails.Ready)?.let { ChatMessage.Quote(it.sender, ChatMessage.preview(it.content)) }
+            val quote = like.inReplyTo?.let { reply ->
+                val source = reply.event()
+                if (source is EmbeddedEventDetails.Ready) ChatMessage.Quote(source.sender, ChatMessage.preview(source.content), reply.eventId())
+                else ChatMessage.Quote(null, "Сообщение", reply.eventId()).also { if (source is EmbeddedEventDetails.Unavailable) (event.eventOrTransactionId as? EventOrTransactionId.EventId)?.let { fetchQuote(it.eventId) } }
+            }
+            val plain = ((kind as? MsgLikeKind.Message)?.content?.msgType as? MessageType.Text)?.content
             val status = when (val s = event.localSendState) {
                 is EventSendState.NotSentYet -> s.progress?.progress?.takeIf { it.total > 0uL }?.let { ChatMessage.Status.Uploading(it.current.toFloat() / it.total.toFloat()) } ?: ChatMessage.Status.Sending
                 // Сетевая ошибка: сообщение остаётся в очереди и уйдёт само.
@@ -270,12 +324,19 @@ internal class RoomTimeline(private val room: Room, private val timeline: Timeli
                 sender = event.sender, isOwn = event.isOwn, text = text, date = event.timestamp.toLong(),
                 isEdited = (kind as? MsgLikeKind.Message)?.content?.isEdited == true, isContent = kind is MsgLikeKind.Message, quote = quote,
                 reactions = event.reactions.map { r -> ChatMessage.Reaction(r.key, r.senders.size, r.senders.any { it.senderId == me }) },
-                status = status, media = media,
+                status = status, media = media, card = plain?.let { ContactCard.parse(it.body, it.formatted?.body) },
             )
             if (isRead) readUpTo = result.lastIndex
         }
         return result.distinctBy { it.id }.mapIndexed { i, m -> if (i <= readUpTo && m.isOwn && m.status == ChatMessage.Status.Sent) m.copy(status = ChatMessage.Status.Read) else m }
     }
+
+    /** Ответили на то, что в ленту ещё не загружено. */
+    private fun fetchQuote(reply: String) {
+        if (!fetching.add(reply)) return
+        session.scope.launch { try { timeline.fetchDetailsForEvent(reply) } catch (e: CancellationException) { throw e } catch (e: Exception) { session.problem("цитата", e) } }
+    }
+    private val fetching: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
     private fun explain(error: QueueWedgeError): String = when (error) {
         is QueueWedgeError.InsecureDevices -> "Не отправлено: у собеседника есть неподтверждённое устройство."
@@ -288,7 +349,7 @@ internal class RoomTimeline(private val room: Room, private val timeline: Timeli
 
     // Действия
 
-    private fun content(text: String) = messageEventContentNew(MessageType.Text(TextMessageContent(text, null)))
+    private fun content(text: String, html: String? = null) = messageEventContentNew(MessageType.Text(TextMessageContent(text, html?.let { FormattedBody(MessageFormat.Html, it) })))
 
     /**
      * Чат мог потерять шифрование, а собеседник сменить ключ только при вмешательстве,
@@ -318,9 +379,9 @@ internal class RoomTimeline(private val room: Room, private val timeline: Timeli
     suspend fun changedIdentities(): List<String> =
         members().filter { runCatching { session.hasChangedIdentity(it) }.getOrDefault(false) }
 
-    suspend fun send(text: String, replyTo: String? = null) {
+    suspend fun send(text: String, replyTo: String? = null, html: String? = null) {
         requireEncryption()
-        if (replyTo != null) timeline.sendReply(content(text), replyTo) else timeline.send(content(text))
+        if (replyTo != null) timeline.sendReply(content(text, html), replyTo) else timeline.send(content(text, html))
     }
 
     /** Файл шифруется на телефоне до загрузки. Он нужен до конца отправки только SDK: тот сразу делает свою копию. */
@@ -357,5 +418,8 @@ internal class RoomTimeline(private val room: Room, private val timeline: Timeli
 
     suspend fun delete(eventId: String) = timeline.redactEvent(EventOrTransactionId.EventId(eventId), null)
     suspend fun react(eventId: String, emoji: String) { timeline.toggleReaction(EventOrTransactionId.EventId(eventId), emoji) }
+    /** Сервер видит только номера закреплённых сообщений, но не их текст. */
+    suspend fun canPin(): Boolean = runCatching { room.getPowerLevels().canOwnUserPinUnpin() }.getOrDefault(false)
+    suspend fun pin(eventId: String, on: Boolean) { if (on) timeline.pinEvent(eventId) else timeline.unpinEvent(eventId) }
     suspend fun markRead() { runCatching { timeline.markAsRead(ReceiptType.READ) } }
 }

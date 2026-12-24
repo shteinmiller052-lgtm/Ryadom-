@@ -330,6 +330,8 @@ class FamilyTest {
             val video = received(Media.Kind.Video)!!.media!!
             assertEquals(listOf("Каток.mp4", "video/mp4", 1280, 720), listOf(video.name, video.mime, video.width, video.height))
             assertTrue("длительность ${video.duration}", video.duration in 2500..3500)
+            // Исходник: 1080p, 60 кадров, 2 МБ. Без предела вышло бы почти 3 МБ.
+            assertTrue("вес видео ${video.size}", video.size < 1_400_000)
             val opened = File(gallery, "in/video.mp4").also { mama.matrix.open(video, it) {} }
             assertEquals(video.size, opened.length())
             assertTrue("место съёмки ушло вместе с видео", "+55.7558" !in opened.readText(Charsets.ISO_8859_1))
@@ -507,6 +509,7 @@ class FamilyTest {
         type("Добро пожаловать")
         press { label("Отправить") }
         waitFor("ответ у Кати") { hers.messages.value.any { it.text == "Добро пожаловать" && it.isContent } }
+        links(mama, hers)
         press { label("Назад") }
         groupAndVoice(mama, katya, admin.matrix.userId)
         stranger(mama, admin.matrix.userId, server)
@@ -568,6 +571,60 @@ class FamilyTest {
         shell("wm size reset")
         shell("wm density reset")
         runBlocking { mama.matrix.close() }
+    }
+
+    /** Короткое имя в сообщении, карточка контакта, переход по цитате и закрепление. Начинается и заканчивается в чате с Катей. */
+    private fun links(mama: Phone, hers: ChatTimeline) {
+        val model = app.model
+        fun mine(text: String) = hers.messages.value.first { it.text == text && it.eventId != null }
+        runBlocking {
+            mama.gate.chooseUsername("mama_1")
+            hers.send("@mama_1")
+        }
+        press { text("@mama_1") }
+        text("Сквозное шифрование")
+        waitFor("открыт профиль мамы") { model.pages.lastOrNull() == Page.Profile(mama.matrix.userId) }
+        shot("mention")
+        instrumentation.runOnMainSync { model.scope.launch { model.refresh() } }
+        waitFor("короткое имя мамы известно") { model.username(mama.matrix.userId) == "mama_1" }
+        // Делимся маминым контактом с Катей
+        tap("Поделиться контактом")
+        text("Кому отправить")
+        shot("share-contact")
+        tap("Катя")
+        waitFor("карточка дошла") { hers.messages.value.any { it.card?.run { userId == mama.matrix.userId && username == "mama_1" } == true } }
+        text("Открыть профиль")
+        shot("contact-card")
+        press { text("Открыть профиль") }
+        text("Сквозное шифрование")
+        waitFor("карточка ведёт в профиль") { model.pages.lastOrNull() == Page.Profile(mama.matrix.userId) }
+        press { label("Назад") }
+        label("Записать голосовое")
+
+        // Ответ на сообщение, которое давно ушло с экрана
+        runBlocking {
+            for (i in 1..25) hers.send("Список покупок, строка $i")
+            waitFor("список отправлен") { hers.messages.value.any { it.text == "Список покупок, строка 25" && it.eventId != null } }
+            hers.send("Это про пирог", mine("Я тоже здесь").eventId)
+            hers.pin(mine("Список покупок, строка 3").eventId!!, true)
+        }
+        text("Закреплённое сообщение")
+        text("Это про пирог")
+        shot("pinned")
+        press { text("Я тоже здесь") }
+        label("Вниз")
+        waitFor("цитата привела к исходному") { device.findObject(By.textContains("Список покупок, строка 1")) != null && device.findObject(By.textContains("Это про пирог")) == null }
+        shot("jump")
+        press { label("Вниз") }
+        text("Это про пирог")
+        press { text("Закреплённое сообщение") }
+        text("Список покупок, строка 4")
+        // Открепляет не тот, кто закрепил: в личном чате могут оба
+        steady { text("Закреплённое сообщение").longClick() }
+        tap("Открепить")
+        waitFor("откреплено у обоих") { hers.pins.value.isEmpty() && device.findObject(By.textContains("Закреплённое сообщение")) == null }
+        press { label("Вниз") }
+        text("Это про пирог")
     }
 
     /** Чат закрывается пальцем слева направо. Начинается в чате, заканчивается в списке. */

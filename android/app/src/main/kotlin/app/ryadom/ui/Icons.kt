@@ -58,6 +58,7 @@ object Glyphs {
     val Play = icon("Play", "M8 5l11 7-11 7z")
     val Stop = icon("Stop", "M8 7h8a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1z")
     val Up = icon("Up", "M5 15l7-7 7 7")
+    val Down = icon("Down", "M5 9l7 7 7-7")
     val More = icon("More", "M12 6v.01M12 12v.01M12 18v.01")
     val Pause = icon("Pause", "M9 6v12M15 6v12")
     val Download = icon("Download", "M12 4v11M7 10.500l5 5 5-5M5 20h14")

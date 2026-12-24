@@ -13,6 +13,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.IntentCompat
+import app.ryadom.core.ContactCard
 import app.ryadom.core.*
 import app.ryadom.ui.Viewing
 import app.ryadom.ui.toast
@@ -195,6 +196,31 @@ class AppModel(val app: RyadomApplication, val crashes: Crashes) {
     /** Поиск по точному короткому имени. */
     suspend fun find(username: String): Person? = connect().gate.find(username)?.also { people[it.userId] = it }
 
+    /** Открывает профиль по короткому имени из сообщения. `user`: кто это был, когда его контактом поделились. */
+    fun openPerson(username: String, user: String? = null) {
+        val known = user?.takeIf { it == me?.userId || isMember(it) } ?: if (user != null) null else if (me?.username == username) me?.userId else members.firstOrNull { it.username == username }?.userId
+        if (known != null) { pages += if (known == me?.userId) Page.MyProfile else Page.Profile(known); return }
+        act {
+            val found = find(username)
+            when {
+                found == null -> alert = if (user != null) "Человека с таким именем больше нет." else "Имени @$username ни у кого нет."
+                user != null && found.userId != user -> alert = "Это короткое имя теперь у другого человека."
+                else -> pages += Page.Profile(found.userId)
+            }
+        }
+    }
+
+    /** Карточка, которую пора отправить: её отправляет открытый чат. */
+    var handing by mutableStateOf<Pair<String, ContactCard>?>(null)
+    fun card(user: String): ContactCard? = if (user == me?.userId) me?.let { ContactCard.of(user, it.displayName, it.username.orEmpty()) }
+        else ContactCard.of(user, member(user)?.displayName ?: people[user]?.displayName.orEmpty(), username(user))
+    fun shareContact(user: String) {
+        val card = card(user)
+        if (card == null) { alert = if (user == me?.userId) "Сначала выберите короткое имя: по нему вас и найдут." else "Этот человек ещё не выбрал короткое имя, поэтому передать его контакт нельзя."; return }
+        shared = Shared(emptyList(), null, card)
+        pages += Page.Share
+    }
+
     fun addContact(user: String) = act { s ->
         s.gate.addContact(user)
         refresh()
@@ -307,6 +333,7 @@ class AppModel(val app: RyadomApplication, val crashes: Crashes) {
         val what = shared ?: return
         shared = null
         what.text?.let { text -> drafts[room] = text }
+        what.card?.let { handing = room to it }
         if (what.files.isNotEmpty()) files.add(room, what.files, asFile = false)
         pages.clear()
         tab = Tab.Chats
@@ -699,7 +726,7 @@ sealed interface Page {
     data object Share : Page
 }
 
-class Shared(val files: List<Uri>, val text: String?)
+class Shared(val files: List<Uri>, val text: String?, val card: ContactCard? = null)
 
 /** Оформление. Остаётся на телефоне и после выхода. */
 class Look(private val settings: SharedPreferences, private val build: Int) {

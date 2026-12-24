@@ -130,11 +130,21 @@ class MediaKeeper(val folder: File, private val conditions: Conditions) {
 
     private fun mutex(key: String) = fetching.getOrPut(key) { Mutex() }
 
+    /** Кто ждёт файл прямо сейчас: ход загрузки виден, даже если её начала фоновая работа. */
+    private val awaited = ConcurrentHashMap<Any, Pair<String, (Float) -> Unit>>()
+
+    /** Файл, на который нажал человек: пока он качается, новые фоновые загрузки не начинаются. */
+    suspend fun fetchNow(session: MatrixSession, media: Media, onProgress: (Float) -> Unit): File {
+        val me = Any()
+        awaited[me] = media.id to onProgress
+        try { return fetch(session, media) } finally { awaited -= me }
+    }
+
     /** Расшифрованный файл. Второй раз не скачивается, даже если его попросили одновременно человек и фоновая работа. */
-    suspend fun fetch(session: MatrixSession, media: Media, fromCache: Boolean = false, onProgress: (Float) -> Unit = {}): File = mutex(media.id).withLock {
+    suspend fun fetch(session: MatrixSession, media: Media, fromCache: Boolean = false): File = mutex(media.id).withLock {
         val target = place(media)
         val mine = generation
-        if (!target.exists()) session.open(media, target, fromCache, onProgress)
+        if (!target.exists()) session.open(media, target, fromCache) { part -> for ((id, show) in awaited.values) if (id == media.id) show(part) }
         if (mine != generation) { // пока качали, вышли из учётной записи
             target.parentFile?.deleteRecursively()
             throw MatrixError.NotReady()
@@ -222,6 +232,7 @@ class MediaKeeper(val folder: File, private val conditions: Conditions) {
                 if (media.size > SMALL && !conditions.isCheap() && System.currentTimeMillis() - found.date < PATIENCE) return false
                 if (conditions.freeSpace() < media.size + RESERVE) { isFull = true; return false }
             }
+            while (awaited.values.any { (id, _) -> id != media.id }) delay(200)
             try {
                 fetchCover(session, media)
                 fetch(session, media, fromCache = found.isOwn)

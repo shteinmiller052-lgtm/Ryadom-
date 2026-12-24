@@ -522,7 +522,8 @@ suspend fun strangers(args: Array<String>) {
 }
 
 fun main(args: Array<String>) {
-    val ok = runBlocking { runCatching { if (args.getOrNull(3) == "newcomers") newcomers(args) else if (args.getOrNull(3) == "strangers") strangers(args) else if (args.getOrNull(3) == "people") people(args) else if (args.getOrNull(3) == "start") start(args) else run(args) } }
+    val scenarios = mapOf<String?, suspend (Array<String>) -> Unit>("newcomers" to ::newcomers, "strangers" to ::strangers, "people" to ::people, "start" to ::start, "links" to ::links)
+    val ok = runBlocking { runCatching { val scenario = scenarios[args.getOrNull(3)]; if (scenario != null) scenario(args) else run(args) } }
     ok.exceptionOrNull()?.let { println("СБОЙ: $it"); if (it !is Failure) it.printStackTrace() } ?: println("ВСЁ ПРОШЛО")
     exitProcess(if (ok.isSuccess) 0 else 1)
 }

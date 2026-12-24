@@ -7,6 +7,7 @@ import android.content.ClipboardManager
 import android.icu.text.BreakIterator
 import android.text.format.DateUtils
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -14,6 +15,9 @@ import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -32,11 +36,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
@@ -45,10 +51,13 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -69,7 +78,9 @@ import app.ryadom.Page
 import app.ryadom.core.BigEmoji
 import app.ryadom.core.ChatOrder
 import app.ryadom.core.ChatSummary
+import app.ryadom.core.ContactCard
 import app.ryadom.core.Member
+import app.ryadom.core.Mentions
 import app.ryadom.core.StickerName
 import app.ryadom.core.Username
 import app.ryadom.matrix.ChatMessage
@@ -85,7 +96,9 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -283,9 +296,19 @@ fun ChatScreen(model: AppModel, activity: MainActivity, roomId: String) {
     var replyTo by remember { mutableStateOf<ChatMessage?>(null) }
     var editing by remember { mutableStateOf<ChatMessage?>(null) }
     var toDelete by remember { mutableStateOf<ChatMessage?>(null) }
+    val list = rememberLazyListState()
+    /** Прокручивает к сообщению, а если его ещё нет в ленте, сначала догружает переписку. */
+    val seeker = rememberCoroutineScope()
+    var seek by remember { mutableStateOf<Job?>(null) }
+    var isSeeking by remember { mutableStateOf(false) }
+    var glowing by remember { mutableStateOf<String?>(null) }
+    val pins = timeline?.pins?.collectAsState()?.value.orEmpty()
+    var canPin by remember { mutableStateOf(false) }
+    var isPickingContact by remember { mutableStateOf(false) }
     var topHeight by remember { mutableStateOf(90.dp) }
     var bottomHeight by remember { mutableStateOf(90.dp) }
     val messages = timeline?.messages?.collectAsState()?.value.orEmpty()
+    val latest by rememberUpdatedState(messages)
     val summary = model.chats.firstOrNull { roomId in it.rooms }
     val peerId = summary?.peerId
     val peer = peerId?.let(model::member)
@@ -301,6 +324,26 @@ fun ChatScreen(model: AppModel, activity: MainActivity, roomId: String) {
     fun act(work: suspend (ChatTimeline) -> Unit) {
         val open = timeline ?: return
         model.scope.launch { try { work(open) } catch (e: CancellationException) { throw e } catch (e: MatrixError.RoomChanged) { change = e.change } catch (e: Exception) { error = e.message ?: "Не получилось. Попробуйте ещё раз." } }
+    }
+    fun jump(eventId: String) {
+        val open = timeline ?: return
+        seek?.cancel()
+        seek = seeker.launch {
+            try {
+                if (latest.none { it.eventId == eventId }) isSeeking = true
+                val isFound = try { open.locate(eventId) } finally { isSeeking = false }
+                if (!isFound) { model.toast("Этого сообщения здесь больше нет"); return@launch }
+                snapshotFlow { list.layoutInfo.totalItemsCount to latest }.first { (count, all) -> count == all.size && all.any { it.eventId == eventId } }
+                val index = latest.asReversed().indexOfFirst { it.eventId == eventId }
+                fun away() = list.layoutInfo.run { visibleItemsInfo.firstOrNull { it.index == index }?.let { ((viewportEndOffset - viewportStartOffset - it.size) / 2 - beforeContentPadding).coerceAtLeast(0) } }
+                val near = away()
+                if (near != null && !still) list.animateScrollToItem(index, -near)
+                else { list.scrollToItem(index); away()?.let { list.scrollToItem(index, -it) } }
+                glowing = eventId
+                delay(1200)
+            } catch (e: CancellationException) { throw e } catch (e: Exception) { error = "Сообщение не загрузилось. Проверьте интернет и попробуйте ещё раз." }
+            finally { if (glowing == eventId) glowing = null }
+        }
     }
     fun send() {
         val text = field.text.trim()
@@ -336,7 +379,6 @@ fun ChatScreen(model: AppModel, activity: MainActivity, roomId: String) {
     LaunchedEffect(hasKeyboard) { if (hasKeyboard && !isSearching) hasPanel = false }
     BackHandler(hasPanel) { hasPanel = false; isSearching = false }
 
-    val latest by rememberUpdatedState(messages)
     fun listen(message: ChatMessage, part: Float?) {
         val media = message.media ?: return
         // Голосовые подряд слушают без лишних касаний.
@@ -362,7 +404,14 @@ fun ChatScreen(model: AppModel, activity: MainActivity, roomId: String) {
     }
     LaunchedEffect(timeline, summary) {
         val open = timeline ?: return@LaunchedEffect
+        canPin = open.canPin()
         try { review(open) } catch (e: CancellationException) { throw e } catch (e: Exception) { android.util.Log.w(AppModel.TAG, "состав чата", e) }
+    }
+    LaunchedEffect(timeline, model.handing) {
+        val (room, card) = model.handing ?: return@LaunchedEffect
+        if (timeline == null || room != roomId) return@LaunchedEffect
+        model.handing = null
+        act { it.send(card) }
     }
     DisposableEffect(roomId) { onDispose { model.recorder.keep(); model.player.stop(); timeline?.close(); if (editing == null) model.drafts[roomId] = field.text } }
     LaunchedEffect(messages.lastOrNull()?.id, model.permissionsChanged) { if (messages.isNotEmpty() && model.isOnScreen) timeline?.markRead() }
@@ -370,7 +419,6 @@ fun ChatScreen(model: AppModel, activity: MainActivity, roomId: String) {
     val glass = rememberLayerBackdrop()
     Box(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize().layerBackdrop(glass).chatWall(model.look.pattern), Alignment.TopCenter) {
-            val list = rememberLazyListState()
             val lines = messages.asReversed() // снизу вверх: новые сообщения всегда у поля ввода
             LazyColumn(Modifier.widthIn(max = 824.dp).fillMaxSize(), list, PaddingValues(12.dp, topHeight + 6.dp, 12.dp, bottomHeight + 4.dp), reverseLayout = true) {
                 itemsIndexed(lines, { _, m -> m.id }) { i, message ->
@@ -389,7 +437,10 @@ fun ChatScreen(model: AppModel, activity: MainActivity, roomId: String) {
                             return@Column
                         }
                         Spacer(Modifier.height(if (isFirst) 10.dp else 3.dp))
-                        Bubble(model, message, showsSender = message.sender != peerId && isFirst, isLast = isLast,
+                        Bubble(model, message, showsSender = message.sender != peerId && isFirst, isLast = isLast, isGlowing = message.eventId != null && message.eventId == glowing,
+                            isPinned = pins.any { it.eventId == message.eventId },
+                            onPin = if (canPin) { on -> message.eventId?.let { id -> act { it.pin(id, on) } } } else null,
+                            onQuote = ::jump,
                             onReact = { emoji -> message.eventId?.let { id -> act { it.react(id, emoji) } } },
                             onReply = { replyTo = message; editing = null },
                             onEdit = { editing = message; replyTo = null; write(message.text) },
@@ -413,7 +464,8 @@ fun ChatScreen(model: AppModel, activity: MainActivity, roomId: String) {
 
         CompositionLocalProvider(LocalGlass provides glass) {
             EdgeFade(Theme.colors.wall, topHeight + 14.dp, isTop = true)
-            Row(Modifier.align(Alignment.TopCenter).onSizeChanged { topHeight = with(density) { it.height.toDp() } }.statusBarsPadding().fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+            Column(Modifier.align(Alignment.TopCenter).onSizeChanged { topHeight = with(density) { it.height.toDp() } }.statusBarsPadding().fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp), Arrangement.spacedBy(6.dp), Alignment.CenterHorizontally) {
+            Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
                 if (!LocalWide.current) GlassAction(Glyphs.Back, "Назад", ink = Theme.colors.text) { model.openRoom = null }
                 val title = summary?.let(model::title) ?: "Чат"
                 val source = remember { MutableInteractionSource() }
@@ -431,6 +483,17 @@ fun ChatScreen(model: AppModel, activity: MainActivity, roomId: String) {
                     IconAction(Glyphs.Video, "Видеозвонок", shape = CircleShape) { activity.call(peer, video = true) }
                     IconAction(Glyphs.Phone, "Позвонить", shape = CircleShape) { activity.call(peer) }
                 } else if (stranger != null) Row(Modifier.glass(CircleShape)) { IconAction(Glyphs.PersonAdd, "Добавить в контакты", shape = CircleShape) { model.addContact(stranger) } }
+            }
+            if (pins.isNotEmpty()) PinBar(pins, canPin, ::jump) { id -> act { it.pin(id, false) } }
+            if (isSeeking) Row(Modifier.glass(CircleShape).padding(start = 16.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+                CircularProgressIndicator(Modifier.size(18.dp), color = Theme.colors.link, strokeWidth = 2.dp)
+                Text("Ищем сообщение…", fontSize = 14.sp)
+                IconAction(Glyphs.Close, "Не искать", glyph = 18.dp, shape = CircleShape, tint = Theme.colors.secondary) { seek?.cancel() }
+            }
+            }
+            val isAway by remember { derivedStateOf { list.firstVisibleItemIndex > 4 } }
+            if (isAway && recording == null) Box(Modifier.align(Alignment.BottomCenter).widthIn(max = 836.dp).fillMaxWidth().padding(end = 14.dp, bottom = bottomHeight + 6.dp), Alignment.BottomEnd) {
+                GlassAction(Glyphs.Down, "Вниз", ink = Theme.colors.text) { seek?.cancel(); seeker.launch { if (list.firstVisibleItemIndex > 30) list.scrollToItem(30); list.animateScrollToItem(0) } }
             }
 
             if (recording != null && !recording.isFree) Box(Modifier.align(Alignment.BottomCenter).widthIn(max = 836.dp).fillMaxWidth().padding(end = 15.dp, bottom = bottomHeight + 2.dp), Alignment.BottomEnd) { LockHint(Modifier) }
@@ -497,14 +560,20 @@ fun ChatScreen(model: AppModel, activity: MainActivity, roomId: String) {
         }
     }
     if (isBlocking && stranger != null) Block(model, stranger) { isBlocking = false }
-    if (isAttaching) AttachSheet(activity, roomId) { isAttaching = false }
+    if (isAttaching) AttachSheet(activity, roomId, onContact = if (model.me?.hasDirectory == true) { { isPickingContact = true } } else null) { isAttaching = false }
+    if (isPickingContact) ContactSheet(model, { isPickingContact = false }) { card ->
+        val reply = replyTo?.eventId
+        replyTo = null
+        act { it.send(card, reply) }
+    }
     toDelete?.let { m -> Confirm("Удалить сообщение у всех?", null, "Удалить у всех", { toDelete = null }) { act { model.delete(m, it) } } }
     error?.let { Notice(it) { error = null } }
 }
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
-private fun Bubble(model: AppModel, message: ChatMessage, showsSender: Boolean, isLast: Boolean, onReact: (String) -> Unit, onReply: () -> Unit, onEdit: () -> Unit, onDelete: () -> Unit, onRetry: () -> Unit = {}, onDiscard: () -> Unit = {}, onListen: (Float?) -> Unit = {}) {
+private fun Bubble(model: AppModel, message: ChatMessage, showsSender: Boolean, isLast: Boolean, onReact: (String) -> Unit, onReply: () -> Unit, onEdit: () -> Unit, onDelete: () -> Unit, onRetry: () -> Unit = {}, onDiscard: () -> Unit = {}, onListen: (Float?) -> Unit = {},
+    isGlowing: Boolean = false, isPinned: Boolean = false, onPin: ((Boolean) -> Unit)? = null, onQuote: (String) -> Unit = {}) {
     val context = LocalContext.current
     val p = Theme.colors
     var hasMenu by remember { mutableStateOf(false) }
@@ -523,14 +592,17 @@ private fun Bubble(model: AppModel, message: ChatMessage, showsSender: Boolean, 
     /** Реакции и время стоят в одной нижней строке. У снимка без подписи и голосового время на своём месте, внутри. */
     val hasFoot = message.reactions.isNotEmpty() && (isLoose || message.text.isNotEmpty() || media == null || !isPicture && !media.isVoice)
     fun choose(action: () -> Unit): () -> Unit = { hasMenu = false; action() }
-    Column(Modifier.fillMaxWidth().padding(start = if (own) 48.dp else 0.dp, end = if (own) 0.dp else 48.dp), Arrangement.spacedBy(4.dp), if (own) Alignment.End else Alignment.Start) {
+    val glow by animateColorAsState(if (isGlowing) Accent.copy(alpha = .28f) else Color.Transparent, tween(if (isGlowing) 150 else 500))
+    val card = message.card
+    Column(Modifier.fillMaxWidth().background(glow, RoundedCornerShape(18.dp)).padding(start = if (own) 48.dp else 0.dp, end = if (own) 0.dp else 48.dp), Arrangement.spacedBy(4.dp), if (own) Alignment.End else Alignment.Start) {
         Box {
             val shape = RoundedCornerShape(18.dp, 18.dp, if (own && isLast) 6.dp else 18.dp, if (!own && isLast) 6.dp else 18.dp)
             Column(
                 Modifier.widthIn(max = 520.dp).then(if (isLoose) Modifier else Modifier.shadow(.6.dp, shape).background(if (own) p.bubbleOwn else p.panel, shape).clip(shape))
-                    .combinedClickable(touch, if (isLoose) null else LocalIndication.current, onLongClickLabel = "Действия с сообщением", onLongClick = { hasMenu = message.eventId != null && message.isContent }, onClickLabel = if (isLoose) "Проиграть" else if (media?.isVoice == true) "Слушать" else if (media != null) "Открыть" else null) {
+                    .combinedClickable(touch, if (isLoose) null else LocalIndication.current, onLongClickLabel = "Действия с сообщением", onLongClick = { hasMenu = message.eventId != null && message.isContent }, onClickLabel = if (isLoose) "Проиграть" else if (media?.isVoice == true) "Слушать" else if (media != null) "Открыть" else if (card != null) "Открыть профиль" else null) {
                         if (isLoose) turn++
                         else if (media?.isVoice == true) onListen(null)
+                        else if (card != null) model.openPerson(card.username, card.userId)
                         else if (media != null && message.eventId != null) if (isPicture) model.viewing = Viewing(media, model.name(message.sender), message.date) else model.openFile(media)
                     }
                     .padding(if (isLoose) PaddingValues(0.dp) else if (isPicture) PaddingValues(3.dp) else PaddingValues(start = 12.dp, end = 12.dp, top = 7.dp, bottom = 6.dp)),
@@ -538,8 +610,8 @@ private fun Bubble(model: AppModel, message: ChatMessage, showsSender: Boolean, 
             ) {
                 if (showsSender && !own) Text(model.name(message.sender), fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold, color = personColor(message.sender), modifier = if (isLoose) Modifier.background(p.panel, CircleShape).padding(horizontal = 10.dp, vertical = 3.dp) else if (isPicture) Modifier.padding(start = 9.dp, top = 4.dp) else Modifier)
                 message.quote?.let { q ->
-                    Column(Modifier.background(if (isLoose) p.panel else p.highlight, RoundedCornerShape(10.dp)).padding(horizontal = 10.dp, vertical = 5.dp)) {
-                        Text(model.name(q.sender), color = p.link, fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold)
+                    Column(Modifier.clip(RoundedCornerShape(10.dp)).background(if (isLoose) p.panel else p.highlight).combinedClickable(onClickLabel = "Перейти к сообщению", onLongClickLabel = "Действия с сообщением", onLongClick = { hasMenu = message.eventId != null && message.isContent }) { onQuote(q.eventId) }.padding(horizontal = 10.dp, vertical = 5.dp)) {
+                        Text(q.sender?.let(model::name) ?: "Ответ", color = p.link, fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold)
                         Text(q.text, fontSize = 13.sp, lineHeight = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
@@ -553,7 +625,7 @@ private fun Bubble(model: AppModel, message: ChatMessage, showsSender: Boolean, 
                 }
                 if (isLoose) {}
                 else if (message.text.isNotEmpty() || media == null) Box(if (isPicture) Modifier.widthIn(max = 300.dp).padding(start = 9.dp, end = 9.dp, bottom = 3.dp) else Modifier) {
-                    if (hasFoot) Foot({ Reactions(model, message, false, onReact) }, { Mark(message) }) { Words(message, model.look.textSize, hasMark = false) } else Words(message, model.look.textSize)
+                    if (hasFoot) Foot({ Reactions(model, message, false, onReact) }, { Mark(message) }) { if (card != null) CardLine(model, card) else Words(model, message, hasMark = false) } else if (card != null) Column { CardLine(model, card); Box(Modifier.align(Alignment.End)) { Mark(message) } } else Words(model, message)
                 }
                 else if (hasFoot) Foot({ Reactions(model, message, false, onReact) }, { Mark(message) })
                 else if (!isPicture && !media.isVoice) Box(Modifier.align(Alignment.End)) { Mark(message) }
@@ -569,9 +641,10 @@ private fun Bubble(model: AppModel, message: ChatMessage, showsSender: Boolean, 
                     if (model.files.canSave) MenuItem(Glyphs.Download, "Сохранить", onClick = choose { model.saveFile(media) })
                     MenuItem(Glyphs.Share, "Поделиться", onClick = choose { model.shareFile(media) })
                 }
-                if (message.text.isNotEmpty()) MenuItem(Glyphs.Copy, "Скопировать", onClick = choose { context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Рядом", message.text)) })
+                if (onPin != null) MenuItem(Glyphs.Pin, if (isPinned) "Открепить" else "Закрепить", onClick = choose { onPin(!isPinned) })
+                if (message.text.isNotEmpty()) MenuItem(Glyphs.Copy, if (card != null) "Скопировать @${card.username}" else "Скопировать", onClick = choose { context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Рядом", card?.let { "@" + it.username } ?: message.text)) })
                 if (own) {
-                    if (media == null) MenuItem(Glyphs.Edit, "Изменить", onClick = choose(onEdit))
+                    if (media == null && card == null) MenuItem(Glyphs.Edit, "Изменить", onClick = choose(onEdit))
                     MenuItem(Glyphs.Trash, "Удалить у всех", Danger, choose(onDelete))
                 }
             }
@@ -631,17 +704,76 @@ private fun StickerPicture(model: AppModel, name: StickerName, media: Media?, tu
  * Место под него держит невидимый хвост из тех же знаков и неразрывных пробелов.
  */
 @Composable
-private fun Words(message: ChatMessage, size: Int, hasMark: Boolean = true) {
+private fun Words(model: AppModel, message: ChatMessage, hasMark: Boolean = true) {
     val p = Theme.colors
+    val size = model.look.textSize
+    /** Короткие имена в тексте ведут в профиль. */
+    val mentions = remember(message.text, message.isContent, model.me?.hasDirectory) { if (message.isContent && model.me?.hasDirectory == true) Mentions.find(message.text) else emptyList() }
+    var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
+    fun mentionAt(at: Offset) = layout?.let { l -> mentions.firstOrNull { m -> (m.start until m.end).any { l.getBoundingBox(it).contains(at) } } }
+    val tap = if (mentions.isEmpty()) Modifier else Modifier.pointerInput(mentions) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            val mention = mentionAt(down.position) ?: return@awaitEachGesture
+            // Долгое нажатие остаётся сообщению: по нему открываются действия.
+            val up = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) { waitForUpOrCancellation() } ?: return@awaitEachGesture
+            up.consume()
+            model.openPerson(mention.username)
+        }
+    }
     val faint = if (message.isOwn) p.bubbleOwnDim else p.secondary
     val note = note(message)
     Box {
         Text(buildAnnotatedString {
             append(message.text)
+            for (m in mentions) addStyle(SpanStyle(p.link, fontWeight = FontWeight.Medium), m.start, m.end)
             if (hasMark) append("\u2003")
             if (hasMark) withStyle(NoteStyle.toSpanStyle().copy(color = Color.Transparent)) { append(note + if (message.isOwn) "\u00a0".repeat(7) else "") }
-        }, Modifier.clearAndSetSemantics { text = AnnotatedString(message.text) }, color = if (message.isContent) p.text else faint, fontSize = size.sp, lineHeight = 1.35.em, fontStyle = if (message.isContent) null else FontStyle.Italic)
+        }, tap.clearAndSetSemantics {
+            text = AnnotatedString(message.text)
+            if (mentions.isNotEmpty()) customActions = mentions.map { m -> CustomAccessibilityAction("Открыть профиль @${m.username}") { model.openPerson(m.username); true } }
+        }, onTextLayout = { layout = it }, color = if (message.isContent) p.text else faint, fontSize = size.sp, lineHeight = 1.35.em, fontStyle = if (message.isContent) null else FontStyle.Italic)
         if (hasMark) Box(Modifier.align(Alignment.BottomEnd)) { Mark(message) }
+    }
+}
+
+/** Человек, которым поделились. Имя написал отправитель, поэтому рядом всегда стоит короткое. */
+@Composable
+private fun CardLine(model: AppModel, card: ContactCard) {
+    val name = model.member(card.userId)?.displayName ?: card.name
+    Row(Modifier.padding(vertical = 4.dp), Arrangement.spacedBy(11.dp), Alignment.CenterVertically) {
+        Avatar(name, card.userId, 48.dp)
+        Column {
+            Name(name)
+            Small("@" + card.username)
+            Text("Открыть профиль", color = Theme.colors.link, fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium)
+        }
+    }
+}
+
+/** Закреплённые сообщения: нажатие ведёт к показанному, а полоска переходит к предыдущему. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun PinBar(pins: List<ChatMessage>, canUnpin: Boolean, onOpen: (String) -> Unit, onUnpin: (String) -> Unit) {
+    var shown by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(pins.last().eventId) { shown = null } // закрепили новее: показываем его
+    val at = pins.indexOfFirst { it.eventId == shown }.let { if (it < 0) pins.lastIndex else it }
+    val pin = pins[at]
+    var hasMenu by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(18.dp)
+    Box(Modifier.widthIn(max = 804.dp)) {
+        Row(Modifier.fillMaxWidth().glass(shape).clip(shape).combinedClickable(onClickLabel = "Перейти к сообщению", onLongClickLabel = if (canUnpin) "Открепить" else null, onLongClick = if (canUnpin) { { hasMenu = true } } else null) {
+            pin.eventId?.let(onOpen)
+            shown = pins[if (at == 0) pins.lastIndex else at - 1].eventId
+        }.heightIn(min = 48.dp).padding(horizontal = 14.dp, vertical = 6.dp), Arrangement.spacedBy(11.dp), Alignment.CenterVertically) {
+            Icon(Glyphs.Pin, null, Modifier.size(20.dp), tint = Theme.colors.link)
+            Column(Modifier.weight(1f)) {
+                Text("Закреплённое сообщение", color = Theme.colors.link, fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(pin.summary().replace('\n', ' '), fontSize = 14.sp, lineHeight = 19.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            if (pins.size > 1) Text("${at + 1} из ${pins.size}", color = Theme.colors.secondary, fontSize = 13.sp, style = Tabular)
+        }
+        DropdownMenu(hasMenu, { hasMenu = false }, shape = RoundedCornerShape(18.dp)) { MenuItem(Glyphs.Pin, "Открепить") { hasMenu = false; pin.eventId?.let(onUnpin) } }
     }
 }
 

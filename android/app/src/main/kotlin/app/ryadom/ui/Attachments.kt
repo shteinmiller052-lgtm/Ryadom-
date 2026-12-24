@@ -55,6 +55,8 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import androidx.media3.exoplayer.ExoPlayer
+import app.ryadom.core.ContactCard
+import app.ryadom.core.Username
 import app.ryadom.AppModel
 import app.ryadom.Attachments
 import app.ryadom.MainActivity
@@ -91,11 +93,31 @@ fun ChatMessage.summary(): String = text.ifEmpty { when (media?.kind) { Media.Ki
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AttachSheet(activity: MainActivity, room: String, onClose: () -> Unit) = ModalBottomSheet(onClose, containerColor = Theme.colors.canvas, shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)) {
+fun AttachSheet(activity: MainActivity, room: String, onContact: (() -> Unit)?, onClose: () -> Unit) = ModalBottomSheet(onClose, containerColor = Theme.colors.canvas, shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)) {
     Column(Modifier.padding(start = 8.dp, end = 8.dp, bottom = 24.dp)) {
         InfoRow(Glyphs.Image, "Фото или видео", "Из галереи, до ${Attachments.LIMIT} сразу") { onClose(); activity.pickMedia(room) }
         InfoRow(Glyphs.Camera, "Снять фото") { onClose(); activity.takePhoto(room) }
         InfoRow(Glyphs.File, "Файл", "Документ, архив или фото без сжатия, до 200 МБ") { onClose(); activity.pickFiles(room) }
+        if (onContact != null) InfoRow(Glyphs.People, "Контакт", "Карточка человека, чтобы ему могли написать") { onClose(); onContact() }
+    }
+}
+
+/** Чьим контактом поделиться. Человека без короткого имени по карточке не найти, поэтому его здесь нет. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ContactSheet(model: AppModel, onClose: () -> Unit, onPick: (ContactCard) -> Unit) = ModalBottomSheet(onClose, containerColor = Theme.colors.canvas, shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)) {
+    var search by remember { mutableStateOf("") }
+    val cards = (model.contacts.sortedWith(ByName).map { it.userId } + listOfNotNull(model.me?.userId)).mapNotNull(model::card)
+    LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(start = 8.dp, end = 8.dp, bottom = 24.dp)) {
+        item { Title("Чьим контактом поделиться", Modifier.padding(start = 12.dp, bottom = 8.dp)) }
+        if (cards.size > 7) item { SearchField(search, { search = it }, "Имя или @короткое_имя", Modifier.padding(8.dp)) }
+        items(cards.filter { Username.matches(search, it.name, it.username) }, { it.userId }) { card ->
+            Row(Modifier.fillMaxWidth().clip(CardShape).clickable { onClose(); onPick(card) }.padding(horizontal = 12.dp, vertical = 8.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+                Avatar(card.name, card.userId, 42.dp)
+                Column { Name(if (card.userId == model.me?.userId) "Ваш контакт" else card.name); Small("@" + card.username) }
+            }
+        }
+        if (cards.isEmpty()) item { Secondary("Здесь появятся те, кто выбрал короткое имя.", Modifier.padding(12.dp)) }
     }
 }
 
@@ -290,7 +312,7 @@ fun ShareScreen(model: AppModel) = PageFrame(model, "Кому отправить
     LazyColumn(Modifier.column().fillMaxHeight(), contentPadding = PaddingValues(8.dp)) {
         item {
             val what = model.shared
-            Secondary(if (what?.text != null) "Текст можно будет поправить перед отправкой." else "Файлов: ${what?.files?.size ?: 0}. Перед отправкой их можно посмотреть.", Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
+            Secondary(if (what?.card != null) "${what.card.body}. Карточка отправится сразу." else if (what?.text != null) "Текст можно будет поправить перед отправкой." else "Файлов: ${what?.files?.size ?: 0}. Перед отправкой их можно посмотреть.", Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
         }
         if (model.contacts.size > 7) item { SearchField(search, { search = it }, "Поиск", Modifier.padding(8.dp)) }
         items(model.chats.filter { it.isGroup && (search.isBlank() || it.title.contains(search.trim(), ignoreCase = true)) }, { it.id }) { group ->

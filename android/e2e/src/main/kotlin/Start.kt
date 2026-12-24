@@ -35,8 +35,8 @@ private class Freezer(private val host: String, private val port: Int) {
 suspend fun start(args: Array<String>) {
     val invite = InviteLink.parse(args[0])!!
     val open = GateClient(invite.server)
-    val one = Phone("Миша", File(args[2]))
-    one.signIn(open.claim(invite, args[1], one.key, "iPhone", "Миша", Birthday(8, 3)), invite.server)
+    val one = Phone("Миша Запуск", File(args[2]))
+    one.signIn(open.claim(invite, args[1], one.key, "iPhone", one.name, Birthday(8, 3)), invite.server)
     one.matrix.start()
     one.matrix.link.first { it == LinkState.Online }
     val real = URI(invite.server)

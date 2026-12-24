@@ -27,8 +27,10 @@ import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.core.content.FileProvider
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
+import androidx.media3.effect.FrameDropEffect
 import androidx.media3.effect.Presentation
 import androidx.media3.transformer.Composition
+import androidx.media3.transformer.DefaultEncoderFactory
 import androidx.media3.transformer.EditedMediaItem
 import androidx.media3.transformer.EditedMediaItemSequence
 import androidx.media3.transformer.Effects
@@ -37,6 +39,7 @@ import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.InAppMp4Muxer
 import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
+import androidx.media3.transformer.VideoEncoderSettings
 import app.ryadom.core.ChatSummary
 import app.ryadom.core.StickerName
 import app.ryadom.matrix.ChatMessage
@@ -204,8 +207,9 @@ class Attachments(private val app: Context, private val scope: CoroutineScope, p
 
     private suspend fun video(uri: Uri, item: Pending): Outgoing {
         val (width, height) = withContext(Dispatchers.IO) { look(uri) { frame, w, h, _ -> withContext(Dispatchers.Main) { item.cover = frame }; w to h } }
+        val isHeavy = withContext(Dispatchers.IO) { isHeavy(uri) }
         val target = place(item.name.substringBeforeLast('.') + ".mp4")
-        converting.withLock { convert(uri, target, width, height) { item.part = it } }
+        converting.withLock { convert(uri, target, width, height, isHeavy) { item.part = it } }
         if (target.length() > MAX) { target.delete(); throw AttachmentError(TOO_BIG) }
         return withContext(Dispatchers.IO) {
             look(Uri.fromFile(target)) { frame, w, h, duration -> Outgoing(Media.Kind.Video, target, "video/mp4", w, h, duration, frame?.let(::cover)) }
@@ -225,18 +229,34 @@ class Attachments(private val app: Context, private val scope: CoroutineScope, p
         } finally { reader.release() }
     }
 
+    /** Камера снимает и 60 кадров в секунду, и с большим запасом качества: такое видео вдвое-втрое дольше идёт до собеседника. */
+    private fun isHeavy(uri: Uri): Boolean {
+        val reader = MediaMetadataRetriever()
+        try {
+            reader.setDataSource(app, uri)
+            fun number(key: Int) = reader.extractMetadata(key)?.toLongOrNull() ?: 0
+            val seconds = number(MediaMetadataRetriever.METADATA_KEY_DURATION) / 1000.0
+            return number(MediaMetadataRetriever.METADATA_KEY_BITRATE) > BITRATE * 3 / 2 || Build.VERSION.SDK_INT >= 28 && seconds > 0 && number(MediaMetadataRetriever.METADATA_KEY_VIDEO_FRAME_COUNT) / seconds > 35
+        } finally { reader.release() }
+    }
+
     /** H.264 и AAC понимает любой телефон. Работает на главном потоке, кодирует сам телефон. */
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-    private suspend fun convert(uri: Uri, target: File, width: Int, height: Int, progress: (Float) -> Unit) = withContext(Dispatchers.Main) {
+    private suspend fun convert(uri: Uri, target: File, width: Int, height: Int, isHeavy: Boolean, progress: (Float) -> Unit) = withContext(Dispatchers.Main) {
         val longest = maxOf(width, height)
-        val effects = if (longest > VIDEO) listOf(Presentation.createForHeight((height.toLong() * VIDEO / longest).toInt() / 2 * 2)) else emptyList()
+        val effects = listOfNotNull(
+            if (isHeavy) FrameDropEffect.createDefaultFrameDropEffect(30f) else null,
+            if (longest > VIDEO) Presentation.createForHeight((height.toLong() * VIDEO / longest).toInt() / 2 * 2) else null)
+        // Без этого media3 берёт 4 Мбит/с, а для 60 кадров все 8: полминуты весили бы 30 МБ.
+        val part = minOf(1.0, VIDEO.toDouble() / longest).let { width * it * height * it / (VIDEO * VIDEO * 9 / 16) }
+        val encoder = DefaultEncoderFactory.Builder(app).setRequestedVideoEncoderSettings(VideoEncoderSettings.Builder().setBitrate((BITRATE * part).toInt().coerceIn(BITRATE / 4, BITRATE * 4 / 3)).build()).build()
         val source = EditedMediaItem.Builder(MediaItem.fromUri(uri)).setEffects(Effects(emptyList(), effects)).build()
         val composition = Composition.Builder(EditedMediaItemSequence.Builder(source).build()).setHdrMode(Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL).build()
         coroutineScope {
             var watching: Job? = null
             try {
                 suspendCancellableCoroutine { c ->
-                    val transformer = Transformer.Builder(app).setVideoMimeType(MimeTypes.VIDEO_H264).setAudioMimeType(MimeTypes.AUDIO_AAC)
+                    val transformer = Transformer.Builder(app).setVideoMimeType(MimeTypes.VIDEO_H264).setAudioMimeType(MimeTypes.AUDIO_AAC).setEncoderFactory(encoder)
                         .setMuxerFactory(InAppMp4Muxer.Factory { it.clear() }) // место съёмки и модель телефона никому не отправляются
                         .addListener(object : Transformer.Listener {
                             override fun onCompleted(composition: Composition, result: ExportResult) { if (c.isActive) c.resume(Unit) }
@@ -302,7 +322,7 @@ class Attachments(private val app: Context, private val scope: CoroutineScope, p
         if (withContext(Dispatchers.IO) { keeper.isKept(media) }) return keeper.place(media)
         loading[media.address] = 0f
         try {
-            return withContext(Dispatchers.IO) { noticingGone(media) { keeper.fetch(matrix(), media) { part -> scope.launch { if (media.address in loading) loading[media.address] = part } } } }
+            return withContext(Dispatchers.IO) { noticingGone(media) { keeper.fetchNow(matrix(), media) { part -> scope.launch { if (media.address in loading) loading[media.address] = part } } } }
         } finally { loading.remove(media.address) }
     }
 
@@ -348,6 +368,8 @@ class Attachments(private val app: Context, private val scope: CoroutineScope, p
         const val LIMIT = 10
         const val PHOTO = 2560
         private const val VIDEO = 1280
+        /** Для 1280x720: полминуты весят около 10 МБ. */
+        private const val BITRATE = 2_500_000
         private const val COVER = 800
         /** Снимок без миниатюры показываем в ленте целиком, если он не больше этого. */
         private const val WHOLE = 12L shl 20

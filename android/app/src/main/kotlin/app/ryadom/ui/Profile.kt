@@ -101,6 +101,7 @@ fun ProfileScreen(model: AppModel, activity: MainActivity, user: String) {
                 clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Рядом", "@$username"))
                 if (android.os.Build.VERSION.SDK_INT < 33) model.toast("Скопировано") // новее Android показывает это сам
             }
+            if (hasDirectory) InfoRow(Glyphs.Share, "Поделиться контактом", "Карточкой в чат или группу") { model.shareContact(user) }
             if (member == null && !isBlocked) Small("Позвонить можно будет, когда вы добавите этого человека в контакты.", Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
             member?.birthday?.let { InfoRow(Glyphs.Gift, it.shownWithYear, birthdayNote(it)) }
             InfoRow(Glyphs.Shield, "Сквозное шифрование", "Сравните код безопасности при встрече") { model.pages += Page.Safety(user) }
@@ -180,6 +181,7 @@ fun MyProfileScreen(model: AppModel) {
         Column(Modifier.padding(horizontal = 8.dp)) {
             if (me.canRename) InfoRow(Glyphs.Edit, "Изменить имя", "Его видят все контакты") { isRenaming = true }
             if (me.hasDirectory) InfoRow(Glyphs.At, me.username?.ifEmpty { null }?.let { "@$it" } ?: "Выбрать короткое имя", "По нему вас найдут те, кому вы его назовёте") { isChoosing = true }
+            if (!me.username.isNullOrEmpty()) InfoRow(Glyphs.Share, "Поделиться своим контактом", "Карточкой в чат или группу") { model.shareContact(me.userId) }
             InfoRow(Glyphs.Camera, if (hasPhoto) "Заменить фото" else "Выбрать фото", "Его увидят все контакты") { if (!isBusy) pick() }
             if (hasPhoto) InfoRow(Glyphs.Trash, "Убрать фото", tint = Danger) { if (!isBusy) save(null) }
             model.members.firstOrNull { it.userId == me.userId }?.birthday?.let { InfoRow(Glyphs.Gift, it.shownWithYear, birthdayNote(it)) }
