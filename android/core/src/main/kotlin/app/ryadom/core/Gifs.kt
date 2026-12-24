@@ -54,8 +54,18 @@ data class Gif(val url: String, val width: Int, val height: Int) {
 class FoundGif(val id: String, val title: String, val small: Gif, val large: Gif)
 class GifPage(val gifs: List<FoundGif>, val hasNext: Boolean)
 
-/** Причину не называем нарочно: в ней мог бы оказаться адрес с ключом. */
-class GifsUnavailable(kind: String) : IOException("База гифок сейчас недоступна ($kind)")
+/** Причина названа своими словами: в чужой ошибке мог бы оказаться адрес с ключом. */
+class GifsUnavailable(val reason: String, val code: Int = 0) : IOException("База гифок сейчас недоступна ($reason)") {
+    companion object {
+        const val NO_LINK = "Нет связи с KLIPY"
+        const val STRANGE = "Непонятный ответ KLIPY"
+        fun of(code: Int) = GifsUnavailable(when (code) {
+            401, 403 -> "KLIPY не принимает ключ, код $code"
+            429 -> "Запросы на этот час закончились, код $code"
+            else -> "Ошибка KLIPY, код $code"
+        }, code)
+    }
+}
 
 /** Запросы к KLIPY идут прямо с телефона, посредника их правила не разрешают. Наш вход и cookie туда не попадают. */
 class GifBase(cache: File, private val api: HttpUrl = "https://api.klipy.com/".toHttpUrl()) {
@@ -69,7 +79,7 @@ class GifBase(cache: File, private val api: HttpUrl = "https://api.klipy.com/".t
             .apply { if (query.isNotEmpty()) addQueryParameter("q", query) }
             .addQueryParameter("page", "$page").addQueryParameter("per_page", "24").addQueryParameter("locale", "ru").addQueryParameter("content_filter", "medium").addQueryParameter("format_filter", "webp,jpg").build()
         val text = load(open, url, 4 shl 20).decodeToString()
-        return try { read(text) } catch (e: Exception) { throw GifsUnavailable(e.javaClass.simpleName) }
+        return try { read(text) } catch (_: Exception) { throw GifsUnavailable(GifsUnavailable.STRANGE) }
     }
 
     suspend fun picture(gif: Gif): ByteArray = load(pictures, gif.url.toHttpUrl(), 16 shl 20)
@@ -78,16 +88,16 @@ class GifBase(cache: File, private val api: HttpUrl = "https://api.klipy.com/".t
         val call = client.newCall(Request.Builder().url(url).build())
         c.invokeOnCancellation { call.cancel() }
         call.enqueue(object : Callback {
-            override fun onFailure(call: Call, e: IOException) { if (c.isActive) c.resumeWith(Result.failure(GifsUnavailable(e.javaClass.simpleName))) }
+            override fun onFailure(call: Call, e: IOException) { if (c.isActive) c.resumeWith(Result.failure(GifsUnavailable(GifsUnavailable.NO_LINK))) }
             override fun onResponse(call: Call, response: Response) {
                 val result = try {
                     response.use {
-                        if (it.code != 200) throw GifsUnavailable("${it.code}")
+                        if (it.code != 200) throw GifsUnavailable.of(it.code)
                         val source = it.body.source()
-                        if (source.request(limit + 1L)) throw GifsUnavailable("size")
+                        if (source.request(limit + 1L)) throw GifsUnavailable("Слишком большой ответ KLIPY")
                         source.readByteArray()
                     }
-                } catch (e: GifsUnavailable) { if (c.isActive) c.resumeWith(Result.failure(e)); return } catch (e: Exception) { if (c.isActive) c.resumeWith(Result.failure(GifsUnavailable(e.javaClass.simpleName))); return }
+                } catch (e: GifsUnavailable) { if (c.isActive) c.resumeWith(Result.failure(e)); return } catch (_: Exception) { if (c.isActive) c.resumeWith(Result.failure(GifsUnavailable(GifsUnavailable.NO_LINK))); return }
                 if (c.isActive) c.resume(result)
             }
         })

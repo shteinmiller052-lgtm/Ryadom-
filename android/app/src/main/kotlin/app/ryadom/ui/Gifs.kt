@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.ryadom.Gifs
 import app.ryadom.core.Gif
+import app.ryadom.core.GifsUnavailable
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 
@@ -89,12 +90,12 @@ fun GifGrid(gifs: Gifs, onSearch: (Boolean) -> Unit, onPick: (Gif) -> Unit) {
     var turn by remember { mutableIntStateOf(0) }
     val asked = query.trim().takeIf { it.length >= 2 }.orEmpty()
     var shelf by remember(asked) { mutableStateOf(if (asked.isEmpty()) gifs.popular else null) }
-    var isBroken by remember(asked) { mutableStateOf(false) }
+    var trouble by remember(asked) { mutableStateOf<String?>(null) }
     var isAsking by remember(asked) { mutableStateOf(false) }
     suspend fun more() {
         if (isAsking) return
         isAsking = true
-        try { shelf = gifs.more(asked, shelf); isBroken = false } catch (e: CancellationException) { throw e } catch (_: Exception) { isBroken = true } finally { isAsking = false }
+        try { shelf = gifs.more(asked, shelf); trouble = null } catch (e: CancellationException) { throw e } catch (e: Exception) { trouble = (e as? GifsUnavailable)?.reason.orEmpty() } finally { isAsking = false }
     }
     LaunchedEffect(asked, turn) { if (shelf == null) { if (asked.isNotEmpty()) delay(500); more() } }
     DisposableEffect(Unit) { onDispose { onSearch(false) } }
@@ -103,7 +104,7 @@ fun GifGrid(gifs: Gifs, onSearch: (Boolean) -> Unit, onPick: (Gif) -> Unit) {
         SearchField(query, { query = it }, Modifier.padding(horizontal = 10.dp).onFocusChanged { onSearch(it.isFocused) }, hint = "Search KLIPY")
         val found = shelf
         Box(Modifier.weight(1f).fillMaxWidth().padding(top = 6.dp), Alignment.Center) {
-            if (found == null && isBroken) Column(horizontalAlignment = Alignment.CenterHorizontally) { Secondary("База гифок сейчас недоступна"); TextButton({ isBroken = false; turn++ }) { Text("Повторить", color = Theme.colors.link) } }
+            if (found == null && trouble != null) Column(horizontalAlignment = Alignment.CenterHorizontally) { Text("База гифок сейчас недоступна", color = Theme.colors.text, fontSize = 15.sp); if (trouble != "") Secondary(trouble!!); TextButton({ trouble = null; turn++ }) { Text("Повторить", color = Theme.colors.link) } }
             else if (found == null) CircularProgressIndicator(Modifier.size(28.dp), color = Theme.colors.link, strokeWidth = 2.5.dp)
             else if (found.gifs.isEmpty()) Secondary("Ничего не нашлось")
             else LazyVerticalStaggeredGrid(StaggeredGridCells.Adaptive(108.dp), Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 8.dp), verticalItemSpacing = 4.dp, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -118,7 +119,7 @@ fun GifGrid(gifs: Gifs, onSearch: (Boolean) -> Unit, onPick: (Gif) -> Unit) {
                 }
                 if (found.hasNext) item("next ${found.page}", span = StaggeredGridItemSpan.FullLine) {
                     LaunchedEffect(turn) { more() }
-                    Box(Modifier.fillMaxWidth().height(48.dp), Alignment.Center) { if (isBroken) TextButton({ isBroken = false; turn++ }) { Text("Повторить", color = Theme.colors.link) } }
+                    Box(Modifier.fillMaxWidth().height(48.dp), Alignment.Center) { if (trouble != null) TextButton({ trouble = null; turn++ }) { Text("Повторить", color = Theme.colors.link) } }
                 }
             }
         }

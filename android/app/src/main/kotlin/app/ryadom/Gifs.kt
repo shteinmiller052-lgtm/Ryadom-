@@ -16,6 +16,7 @@ import app.ryadom.core.GifPage
 import app.ryadom.core.GifsUnavailable
 import java.io.File
 import java.nio.ByteBuffer
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -34,9 +35,9 @@ class Gifs(private val app: Context, private val gate: suspend () -> GateClient)
 
     /** Следующая порция. `after == null`: начать сначала. */
     suspend fun more(query: String, after: Shelf?): Shelf {
-        val key = key ?: gate().gifs()?.also { key = it } ?: throw GifsUnavailable("ключ")
+        val key = key ?: (try { gate().gifs() } catch (e: CancellationException) { throw e } catch (_: Exception) { throw GifsUnavailable("Нет связи с сервером") })?.also { key = it } ?: throw GifsUnavailable("На сервере нет ключа")
         val number = (after?.page ?: 0) + 1
-        val page: GifPage = base.page(key, query, number)
+        val page: GifPage = try { base.page(key, query, number) } catch (e: GifsUnavailable) { if (e.code == 401 || e.code == 403) this.key = null; throw e } // на сервере ключ могли сменить
         return Shelf((after?.gifs.orEmpty() + page.gifs).distinctBy { it.id }, number, page.hasNext).also { if (query.isEmpty()) popular = it }
     }
 
@@ -48,7 +49,7 @@ class Gifs(private val app: Context, private val gate: suspend () -> GateClient)
                 val longest = maxOf(info.size.width, info.size.height)
                 if (longest > SIDE) decoder.setTargetSize((info.size.width.toLong() * SIDE / longest).toInt().coerceAtLeast(1), (info.size.height.toLong() * SIDE / longest).toInt().coerceAtLeast(1))
             } else BitmapDrawable(app.resources, checkNotNull(BitmapFactory.decodeByteArray(bytes, 0, bytes.size)))
-        } catch (e: Exception) { data.remove(gif.url); throw GifsUnavailable(e.javaClass.simpleName) }
+        } catch (e: Exception) { data.remove(gif.url); throw GifsUnavailable(GifsUnavailable.STRANGE) }
     }
 
     fun wipe() {

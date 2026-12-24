@@ -49,6 +49,7 @@ class GifsTest {
             assertTrue(asked[0].startsWith("/api/v1/TAYNA/gifs/trending?page=1&per_page=24&locale=ru&content_filter=medium&format_filter=webp"), asked[0])
             val errors = listOf(assertFailsWith<GifsUnavailable> { base.page(key, "кот & пёс", 2) }, assertFailsWith<GifsUnavailable> { base.page(key, "", 1) }).also { server.stop(0) } + assertFailsWith<GifsUnavailable> { base.page(key, "", 1) }
             assertTrue("q=%D0%BA%D0%BE%D1%82%20%26" in asked[1] || "q=%D0%BA%D0%BE%D1%82+%26" in asked[1], asked[1])
+            assertEquals(listOf(GifsUnavailable.STRANGE, "Ошибка KLIPY, код 302", GifsUnavailable.NO_LINK), errors.map { it.reason })
             for (e in errors) assertFalse("TAYNA" in e.stackTraceToString() || "127.0.0.1" in e.stackTraceToString(), e.toString())
         } finally { server.stop(0) }
         assertFalse(key.toString().contains("TAYNA"))
