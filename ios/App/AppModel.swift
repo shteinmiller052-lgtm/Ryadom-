@@ -351,7 +351,7 @@ final class AppModel {
         let (newMe, newMembers) = try await (me, members)
         let claims = newMe.isAdmin ? try await gate.pendingClaims() : []
         guard stage != .revoked, stage != .welcome else { return gate } // пока шёл запрос, из приложения вышли
-        learnKeys(before: members, now: newMembers)
+        learnKeys(before: self.members, now: newMembers)
         self.me = newMe
         self.members = newMembers
         pendingClaims = claims
