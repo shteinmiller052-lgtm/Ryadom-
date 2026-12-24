@@ -133,7 +133,12 @@ class MediaKeeper(val folder: File, private val conditions: Conditions) {
     /** Расшифрованный файл. Второй раз не скачивается, даже если его попросили одновременно человек и фоновая работа. */
     suspend fun fetch(session: MatrixSession, media: Media, fromCache: Boolean = false, onProgress: (Float) -> Unit = {}): File = mutex(media.id).withLock {
         val target = place(media)
+        val mine = generation
         if (!target.exists()) session.open(media, target, fromCache, onProgress)
+        if (mine != generation) { // пока качали, вышли из учётной записи
+            target.parentFile?.deleteRecursively()
+            throw MatrixError.NotReady()
+        }
         target
     }
 
