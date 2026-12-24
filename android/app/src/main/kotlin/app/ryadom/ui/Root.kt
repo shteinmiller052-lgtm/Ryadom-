@@ -128,24 +128,26 @@ private fun Deck(layer: Layer, below: Layer?, goBack: () -> Unit, content: @Comp
                 val down = awaitFirstDown(requireUnconsumed = false)
                 val under = target ?: return@awaitEachGesture
                 val top = current
-                if (state.currentState != top) return@awaitEachGesture // прежний переход ещё идёт
                 val start = awaitHorizontalTouchSlopOrCancellation(down.id) { change, over ->
                     val moved = change.position - down.position
                     if (over > 0 && moved.x > abs(moved.y) * 1.5f) change.consume()
                 } ?: return@awaitEachGesture
                 focus.clearFocus() // клавиатура закрыла бы список под чатом
+                // Экран ещё въезжал: ставим его на место и ведём дальше за пальцем. Иначе движение досталось бы сообщению под пальцем.
+                val ready = scope.launch { if (state.currentState != top) state.snapTo(top) }
                 val speed = VelocityTracker()
                 var part = 0f
                 val isDone = horizontalDrag(start.id) { change ->
                     speed.addPosition(change.uptimeMillis, change.position)
                     change.consume()
                     part = ((change.position.x - start.position.x) / size.width).coerceIn(0f, 1f)
-                    if (current == top) scope.launch { state.seekTo(part, under) }
+                    if (current == top) scope.launch { ready.join(); state.seekTo(part, under) }
                 }
                 if (current != top) return@awaitEachGesture // экран тем временем сменился сам
                 val pace = speed.calculateVelocity().x
                 val leaves = isDone && (pace > 800.dp.toPx() || part > .4f && pace > -200.dp.toPx())
                 scope.launch {
+                    ready.join()
                     if (leaves) { state.animateTo(under, tween((220 * (1 - part)).toInt().coerceAtLeast(80), easing = LinearOutSlowInEasing)); if (current == top) back() }
                     else state.animateTo(top, tween((220 * part).toInt().coerceAtLeast(80), easing = LinearOutSlowInEasing))
                 }
