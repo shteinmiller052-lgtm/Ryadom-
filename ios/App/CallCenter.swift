@@ -76,6 +76,8 @@ final class CallCenter: NSObject {
     @ObservationIgnored private var finished: [String] = []
     @ObservationIgnored private let ringback = Ringback()
     @ObservationIgnored private var voipToken: String?
+    /// Можно ли принимать вызов от этого человека. Имя незнакомца узнаёт у сервера.
+    @ObservationIgnored var whoIs: ((String) async -> Bool)?
     @ObservationIgnored var onIdle: (() -> Void)?
     /// Возвращает подключённые службы, при необходимости поднимая их после push.
     @ObservationIgnored var services: (() async throws -> (MatrixSession, GateClient))?
@@ -237,13 +239,16 @@ final class CallCenter: NSObject {
 
     func receive(_ signal: CallSignal, from sender: SignalSender) {
         if let call = current, call.id == signal.callID { return feed(.signal(signal, sender), call) }
-        guard !finished.contains(signal.callID), sender.isTrusted, SharedStore.names[sender.userID] != nil else { return }
+        guard !finished.contains(signal.callID), sender.isTrusted else { return }
         guard abs(signal.sentAt.timeIntervalSinceNow) < 90 else { return } // старый сигнал после долгого отсутствия сети
         early[signal.callID, default: []].append((signal, sender))
         guard case let .offer(_, video, _) = signal.body else { return }
         Task {
             // Сервер подтверждает, что вызов ещё идёт и адресован нам.
-            guard let (matrix, gate) = try await services?() else { return }
+            guard let (matrix, gate) = try await services?(), await whoIs?(sender.userID) == true else {
+                early[signal.callID] = nil
+                return
+            }
             let record = try await gate.waitCall(id: signal.callID, known: .ended)
             guard record.state == .ringing, record.from == sender.userID, record.to == matrix.userID else { return }
             if let call = current, call.direction == .outgoing, call.peer == sender.userID, call.machine.phase == .ringing {

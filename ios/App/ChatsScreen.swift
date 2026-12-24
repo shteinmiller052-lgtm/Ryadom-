@@ -252,6 +252,35 @@ final class ChatModel {
     }
 }
 
+/// Написать может любой, кто знает короткое имя. Поэтому видно, что человека нет в контактах, и что с этим сделать.
+private struct StrangerBar: View {
+    @Environment(AppModel.self) private var model
+    let member: Member
+
+    private var isBlocked: Bool { model.blocked.contains(member.userId) }
+
+    var body: some View {
+        if model.me?.canInvite == true, isBlocked || !model.isContact(member.userId) {
+            HStack(spacing: 6) {
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(isBlocked ? "Вы заблокировали" : "Нет в контактах").font(.footnote.weight(.semibold)).foregroundStyle(Color.ink)
+                    if let handle = member.handle { Text(handle).font(.footnote).foregroundStyle(Color.dim).lineLimit(1) }
+                }
+                Spacer(minLength: 0)
+                if !isBlocked {
+                    Button("Добавить") { Task { await model.setContact(member, true) } }.foregroundStyle(Color.link).frame(minHeight: 44).padding(.horizontal, 6)
+                }
+                BlockButton(member: member) { Text(isBlocked ? "Разблокировать" : "Заблокировать").frame(minHeight: 44) }.foregroundStyle(isBlocked ? Color.link : .danger)
+            }
+            .font(.footnote.weight(.semibold))
+            .padding(.leading, 14).padding(.trailing, 12)
+            .background(Color.panel, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .padding(.horizontal, 10).padding(.top, 6)
+            .frame(maxWidth: 836)
+        }
+    }
+}
+
 struct ChatScreen: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var still
@@ -270,7 +299,7 @@ struct ChatScreen: View {
     let roomID: String
 
     private var summary: ChatSummary? { model.chats.first { $0.rooms.contains(roomID) } }
-    private var peer: Member? { summary?.peerID.flatMap { id in model.members.first { $0.userId == id } } }
+    private var peer: Member? { summary?.peerID.flatMap(model.person) }
     private var isGroup: Bool { summary?.isGroup == true }
     private var recorder: VoiceRecorder { .of(roomID) }
     private var title: String { summary.map(model.title(of:)) ?? "Чат" }
@@ -291,11 +320,12 @@ struct ChatScreen: View {
         .scrollDismissesKeyboard(.interactively)
         .background(ChatWall())
         .safeAreaInset(edge: .bottom) { composer }
+        .safeAreaInset(edge: .top) { if let peer { StrangerBar(member: peer) } }
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .principal) { header }
-            if let peer {
+            if let peer, model.canCall(peer.userId) {
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     Button { model.calls.start(to: peer, video: true) } label: { Label("Видеозвонок", systemImage: "video").symbolVariant(.none) }
                     Button { model.calls.start(to: peer) } label: { Label("Позвонить", systemImage: "phone").symbolVariant(.none) }

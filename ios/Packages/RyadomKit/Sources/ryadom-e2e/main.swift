@@ -85,7 +85,7 @@ func twoPhones(_ first: Phone, _ second: Phone, admin: Phone) async throws {
     let renamed = try await second.gate.rename(name)
     try check("имя сменилось", renamed.displayName == name && renamed.canRename == true)
     let everyone = try await admin.gate.members(), plain = try await second.gate.members()
-    try check("пометку видит только администратор", everyone.contains { $0.note == "Папа" } && plain.allSatisfy { $0.note == nil })
+    try check("пометку видит только пригласивший", everyone.contains { $0.note == "Папа" } && !plain.contains { $0.note == "Папа" })
     let seen = everyone.first { $0.userId == user }
     try check("новое имя видят остальные", seen?.displayName == name)
 }
@@ -167,6 +167,63 @@ func firstCall(_ callers: [Phone], learns: Bool, admin: Phone, open: GateClient,
     let ready = await trust
     print("  телефон новичка подписан: \(ready), не дошло: \(sent.values.map { String(format: "%@ %.1f", $0.0, $0.1.timeIntervalSince(start)) }.sorted())")
     try check("все звонки после входа дошли и вызывают доверие", arrived >= callers.count * 3)
+}
+
+/// Человека приглашает не администратор, а находит его посторонний по короткому имени.
+func strangers(_ admin: Phone, _ mama: Phone, _ papa: Phone, open: GateClient, root: URL, server: URL) async throws {
+    print("— Свои контакты, короткое имя и поиск")
+    let friend = Phone("Подруга", root), invite = try await mama.gate.invite(note: "подруга"), tag = UUID().uuidString.prefix(8).lowercased()
+    let claim = try await open.claim(InviteLink(invite.link)!, code: invite.code, key: friend.key, deviceModel: "iPhone", name: "Марина", birthday: Birthday(day: 4, month: 4))
+    try await friend.signIn(claim: claim, server: server)
+    try await friend.matrix.start()
+    friend.matrix.onChats = { [chats = friend.chats] in chats.set($0) }
+    let id: String = friend.matrix.userID, papaID: String = papa.matrix.userID, name = "marina_" + tag
+    let mine = try await mama.gate.members(), hers = try await friend.gate.members(), others = try await admin.gate.members(), all = try await admin.gate.everyone()
+    try check("пригласившая и гостья видят друг друга", mine.contains { $0.userId == id && $0.note == "подруга" } && Set(hers.map(\.userId)) == [id, mama.matrix.userID])
+    try check("у администратора её нет в контактах, но есть в общем списке", !others.contains { $0.userId == id } && all.contains { $0.userId == id && $0.invitedBy == mama.matrix.userID })
+    let me = try await friend.gate.setUsername("@" + name.uppercased())
+    try check("короткое имя принято", me.username == name && me.canInvite == true)
+    do { _ = try await papa.gate.setUsername(name); try check("занятое имя не отдают", false) } catch let e as GateError { try check("занятое имя не отдают", e.code == "username_taken") }
+    let part = try await papa.gate.find(username: String(name.dropLast())), found = try await papa.gate.find(username: name)
+    try check("находится только точное имя", part == nil && found?.userId == id && found?.displayName == "Марина" && found?.birthday == nil)
+
+    // Пишет сразу, а звонит после добавления в контакты. Подруга его в контакты не добавляла.
+    let call = UUID().uuidString.lowercased(), text = "Здравствуйте, это папа Миши"
+    try await wait("телефон подруги подписан") { await friend.matrix.isDeviceTrusted() }
+    do { _ = try await papa.gate.startCall(id: call, to: id, video: false); try check("звонок не из контактов отклонён", false) }
+    catch let e as GateError { try check("звонок не из контактов отклонён", e.code == "not_contact") }
+    try await papa.gate.addContact(id)
+    let ringing = try await papa.gate.startCall(id: call, to: id, video: false)
+    try check("звонок контакту идёт", ringing.state == .ringing)
+    try await papa.matrix.prepareCall(with: id)
+    try await papa.matrix.send(.init(callID: call, device: papa.matrix.deviceID, body: .offer(sdp: "OFFER", video: false, restart: false)), to: id, device: nil)
+    try await wait("звонок незнакомца дошёл и вызывает доверие") { friend.signals.get.contains { $0.0.callID == call && $0.1.isTrusted } }
+    let room = try await papa.matrix.directRoom(with: id), chat = try await papa.matrix.chat(room)
+    try await chat.send(text)
+    try await wait("сообщение незнакомца дошло") { friend.chats.get.contains { $0.peerID == papaID && $0.preview == text } }
+    let card = try await friend.gate.people([papaID, "@net:nowhere"])
+    try check("имя незнакомца известно", card.count == 1 && card[0].userId == papaID && !card[0].displayName.isEmpty)
+    try await friend.gate.addContact(papaID)
+    let added = try await friend.gate.members(), back = try await papa.gate.members()
+    let both = added.first { $0.userId == papaID }?.birthday != nil && back.contains { $0.userId == id }
+    try check("после взаимного добавления виден день рождения", both)
+    try await friend.gate.removeContact(papaID)
+    let removed = try await friend.gate.members()
+    try check("контакт убран", !removed.contains { $0.userId == papaID })
+
+    try await friend.matrix.setBlocked(papaID, true)
+    let list = try await friend.matrix.blocked()
+    try check("список заблокированных", list == [papaID])
+    try await Task.sleep(for: .seconds(1))
+    let unwanted = UUID().uuidString.lowercased()
+    try await chat.send("Ещё одно")
+    try await papa.matrix.send(.init(callID: unwanted, device: papa.matrix.deviceID, body: .offer(sdp: "OFFER", video: false, restart: false)), to: id, device: nil)
+    try await Task.sleep(for: .seconds(4))
+    print("  сигнал заблокированного дошёл до телефона: \(friend.signals.get.contains { $0.0.callID == unwanted }), чат: \(friend.chats.get.filter { $0.peerID == papaID }.map(\.preview))")
+    try check("сообщение заблокированного не пришло", !friend.chats.get.contains { $0.preview == "Ещё одно" })
+    try await friend.matrix.setBlocked(papaID, false)
+    try await chat.send("После разблокировки")
+    try await wait("после разблокировки переписка идёт") { friend.chats.get.contains { $0.preview == "После разблокировки" } }
 }
 
 func groups(_ admin: Phone, _ mama: Phone, _ papa: Phone) async throws {
@@ -349,6 +406,7 @@ func run() async throws {
         try await wait("после обрыва сообщения ушли сами", seconds: 90) { pt1.get.contains { $0.text == "Без связи" } && pt1.get.contains { $0.text == "Связь вернулась" } }
     }
 
+    try await strangers(admin, mama, papa, open: open, root: root, server: server)
     try await firstCall([admin, mama], learns: true, admin: admin, open: open, root: root, server: server)
     try await firstCall([admin, mama], learns: false, admin: admin, open: open, root: root, server: server)
     if ProcessInfo.processInfo.environment["ONLY_CALL"] != nil { return }

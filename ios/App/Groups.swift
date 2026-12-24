@@ -255,7 +255,7 @@ struct GroupScreen: View {
     }
 
     @ViewBuilder private func actions(_ person: GroupInfo.Person) -> some View {
-        if let member = model.members.first(where: { $0.userId == person.id }) {
+        if let member = model.person(person.id) {
             Button("Написать лично") {
                 dismiss()
                 Task { await model.openChat(with: member) }

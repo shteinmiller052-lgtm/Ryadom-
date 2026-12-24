@@ -10,6 +10,9 @@ struct ProfileScreen: View {
     @State private var isPicking = false
     private let photos = PhotoStore.shared
 
+    @State private var isCopied = false
+    private var isContact: Bool { model.isContact(member.userId) }
+    private var canChoose: Bool { model.me?.canInvite == true && member.userId != model.me?.userId }
     private var isMine: Bool { photos.hasChosen(for: member.userId) }
 
     var body: some View {
@@ -23,16 +26,26 @@ struct ProfileScreen: View {
                             dismiss()
                         }
                     }
-                    action("Звонок", "phone") { model.calls.start(to: member) }
-                    action("Видео", "video") { model.calls.start(to: member, video: true) }
+                    if model.canCall(member.userId) {
+                        action("Звонок", "phone") { model.calls.start(to: member) }
+                        action("Видео", "video") { model.calls.start(to: member, video: true) }
+                    }
                 }
                 .padding(.horizontal, 16).padding(.vertical, 14)
 
                 VStack(spacing: 0) {
+                    if let handle = member.handle {
+                        Button { UIPasteboard.general.string = handle; isCopied = true } label: {
+                            InfoRow(icon: "at", title: handle, detail: isCopied ? "Скопировано" : "Короткое имя для поиска")
+                        }
+                    }
+                    if canChoose, !isContact {
+                        Button { Task { await model.setContact(member, true) } } label: { InfoRow(icon: "person.badge.plus", title: "Добавить в контакты", detail: "После этого можно звонить") }
+                    }
                     if let birthday = member.birthday {
                         InfoRow(icon: "gift", title: birthday.withYear, detail: birthdayNote(birthday.daysLeft()))
                     }
-                    if let note = member.note, note != member.displayName { InfoRow(icon: "tag", title: "Приглашение для: \(note)", detail: "Видят только администраторы") }
+                    if let note = member.note, note != member.displayName { InfoRow(icon: "tag", title: "Приглашение для: \(note)", detail: "Пометку видите только вы") }
                     NavigationLink { SafetyScreen(member: member) } label: {
                         InfoRow(icon: "checkmark.shield", title: "Сквозное шифрование", detail: "Сравните код безопасности при встрече")
                     }
@@ -45,6 +58,12 @@ struct ProfileScreen: View {
                     }
                     if isMine {
                         Button { photos.choose(nil, for: member.userId) } label: { InfoRow(icon: "trash", title: "Убрать моё фото", tint: .danger) }
+                    }
+                    if canChoose {
+                        if isContact {
+                            Button { Task { await model.setContact(member, false) } } label: { InfoRow(icon: "person.badge.minus", title: "Убрать из контактов", detail: "Переписка останется") }
+                        }
+                        BlockButton(member: member) { InfoRow(icon: "hand.raised", title: model.blocked.contains(member.userId) ? "Разблокировать" : "Заблокировать", tint: .danger) }
                     }
                 }
                 .buttonStyle(.plain)
@@ -108,6 +127,127 @@ struct ProfileScreen: View {
             .card()
         }
         .buttonStyle(PressButton())
+    }
+}
+
+/// Блокировка с объяснением, что изменится. Разблокировка срабатывает сразу.
+struct BlockButton<Content: View>: View {
+    @Environment(AppModel.self) private var model
+    let member: Member
+    @ViewBuilder let label: () -> Content
+    @State private var isAsking = false
+
+    var body: some View {
+        Button {
+            if model.blocked.contains(member.userId) { Task { await model.setBlocked(member.userId, false) } } else { isAsking = true }
+        } label: { label() }
+        .confirmationDialog("Заблокировать: \(member.displayName)?", isPresented: $isAsking, titleVisibility: .visible) {
+            Button("Заблокировать", role: .destructive) { Task { await model.setBlocked(member.userId, true) } }
+        } message: { Text("Сообщения и звонки этого человека перестанут приходить, а прежние скроются. Он об этом не узнает.") }
+    }
+}
+
+/// Выбор короткого имени: сразу после входа и потом из профиля.
+struct UsernameScreen: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    var isFirst = false
+    @State private var name = ""
+    @State private var error: String?
+    @State private var isBusy = false
+
+    private var clean: String? { Username.clean(name) }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                if isFirst { Text("Ваше короткое имя").font(.title.bold()) }
+                Text("По нему вас найдут в поиске, напишут и позвонят. Два одинаковых имени не бывает.").font(.body)
+                HStack(spacing: 2) {
+                    Text("@").foregroundStyle(Color.dim)
+                    TextField("marti_77", text: $name)
+                        .keyboardType(.asciiCapable).textInputAutocapitalization(.never).autocorrectionDisabled()
+                        .submitLabel(.done).onSubmit(save).accessibilityLabel("Короткое имя")
+                }
+                .font(.title3).padding(16).card()
+                if let error { Label(error, systemImage: "exclamationmark.circle").foregroundStyle(Color.danger) } else {
+                    Text("От 4 до 32 знаков: латинские буквы, цифры и «_». Первой идёт буква.").font(.footnote).foregroundStyle(Color.dim)
+                }
+                Button(isBusy ? "Сохраняем…" : "Готово", action: save).buttonStyle(BigButton()).disabled(clean == nil || isBusy)
+                if isFirst { Button("Не сейчас") { model.isUsernameLater = true }.buttonStyle(BigButton(quiet: true)) }
+            }
+            .foregroundStyle(Color.ink)
+            .padding(24).padding(.top, isFirst ? 24 : 0)
+            .frame(maxWidth: 560).frame(maxWidth: .infinity)
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .background(Backdrop())
+        .navigationTitle(isFirst ? "" : "Короткое имя").navigationBarTitleDisplayMode(.inline)
+        .onAppear { if name.isEmpty { name = model.me?.username ?? "" } }
+        .onChange(of: name) { error = nil }
+    }
+
+    private func save() {
+        guard let clean, !isBusy else { return }
+        isBusy = true
+        Task {
+            error = await model.takeUsername(clean)
+            isBusy = false
+            if error == nil, !isFirst { dismiss() }
+        }
+    }
+}
+
+/// Все участники. Экран есть только у администратора.
+struct EveryoneScreen: View {
+    @Environment(AppModel.self) private var model
+    @State private var people: [Member] = []
+    @State private var error: String?
+    @State private var search = ""
+
+    private var shown: [Member] {
+        people.filter { search.isEmpty || $0.displayName.localizedCaseInsensitiveContains(search) || $0.username?.localizedCaseInsensitiveContains(search) == true }
+    }
+
+    var body: some View {
+        List {
+            ForEach(shown) { person in
+                NavigationLink { ProfileScreen(member: person) } label: {
+                    HStack(spacing: 12) {
+                        Avatar(name: person.displayName, id: person.userId, size: 42)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(person.displayName).font(.callout.weight(.semibold)).foregroundStyle(Color.ink).lineLimit(1)
+                            if let detail = detail(person) { Text(detail).font(.subheadline).foregroundStyle(Color.dim).lineLimit(1) }
+                        }
+                    }
+                }
+                .listRowBackground(Color.clear)
+            }
+        }
+        .listStyle(.plain).clearList()
+        .overlay {
+            if let error { ContentUnavailableView("Список не загрузился", systemImage: "wifi.exclamationmark", description: Text(error)) }
+            else if people.isEmpty { ProgressView() } else if shown.isEmpty { ContentUnavailableView.search(text: search) }
+        }
+        .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: "Имя или короткое имя")
+        .navigationTitle("Все участники").navigationBarTitleDisplayMode(.inline)
+        .task { await load() }.refreshable { await load() }
+    }
+
+    private func detail(_ person: Member) -> String? {
+        let host = people.first { $0.userId == person.invitedBy }.map { "от: " + $0.displayName }
+        let parts = [person.handle, host].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: ", ")
+    }
+
+    private func load() async {
+        #if DEBUG
+        if Demo.isOn { people = Demo.members; return }
+        #endif
+        do {
+            people = try await model.connect().1.everyone()
+            error = nil
+        } catch { self.error = people.isEmpty ? error.userText : nil }
     }
 }
 
@@ -175,7 +315,13 @@ struct MyProfileScreen: View {
                 .padding(.vertical, 22)
                 VStack(spacing: 0) {
                     if me.canRename == true {
-                        Button { name = me.displayName; isRenaming = true } label: { InfoRow(icon: "pencil", title: "Изменить имя", detail: "Его видят все контакты") }
+                        Button { name = me.displayName; isRenaming = true } label: { InfoRow(icon: "pencil", title: "Изменить имя", detail: "Его видят все, с кем вы общаетесь") }
+                    }
+                    if me.canInvite == true {
+                        let username = me.username ?? ""
+                        NavigationLink { UsernameScreen() } label: {
+                            InfoRow(icon: "at", title: username.isEmpty ? "Выбрать короткое имя" : "@" + username, detail: "По нему вас можно найти в поиске")
+                        }
                     }
                     let hasPhoto = PhotoStore.shared.image(of: me.userId) != nil
                     Button { isPicking = true } label: { InfoRow(icon: "camera", title: hasPhoto ? "Заменить фото" : "Выбрать фото", detail: "Его увидят все контакты") }

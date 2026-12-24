@@ -93,8 +93,10 @@ func (a *App) startCall(ctx context.Context, from, id, to string, video bool) (C
 	if len(id) < 16 || len(id) > 64 || from == to {
 		return Call{}, 0, badRequest("неверный вызов")
 	}
-	if _, err := a.store.member(to); err != nil {
+	if card, err := a.find(from, "user_id", to); err != nil {
 		return Call{}, 0, err
+	} else if !card.IsContact {
+		return Call{}, 0, errNotContact
 	}
 	x := &Call{ID: id, From: from, To: to, Video: video, State: "ringing"}
 	if !a.calls.add(x) {

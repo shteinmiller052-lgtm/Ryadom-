@@ -5,6 +5,11 @@ import XCTest
 final class CoreTests: XCTestCase {
     let token = String(repeating: "a2", count: 16)
 
+    func testUsernames() {
+        XCTAssertEqual(Username.clean(" @Marti_77 "), "marti_77")
+        for bad in ["", "abc", "1abcd", "_abcd", "мама", "ma ma", "ma-ma", "@@marti", String(repeating: "a", count: 33)] { XCTAssertNil(Username.clean(bad), bad) }
+    }
+
     func testInviteLinks() {
         let web = InviteLink("  https://chat.example.ru/i#t=\(token)\n")
         XCTAssertEqual(web?.server.absoluteString, "https://chat.example.ru")

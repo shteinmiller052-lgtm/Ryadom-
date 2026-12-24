@@ -282,6 +282,15 @@ public final class MatrixSession: @unchecked Sendable {
         }
     }
 
+    // MARK: Блокировка
+
+    /// Сервер перестаёт присылать сообщения, приглашения и сигналы этого человека. Список общий для всех телефонов владельца.
+    public func setBlocked(_ user: String, _ isBlocked: Bool) async throws {
+        if isBlocked { try await client.ignoreUser(userId: user) } else { try await client.unignoreUser(userId: user) }
+    }
+
+    public func blocked() async throws -> [String] { try await client.ignoredUsers() }
+
     // MARK: Фото профиля
 
     /// Фото профиля не переписка: оно лежит на сервере без сквозного шифрования, и его видят все контакты.

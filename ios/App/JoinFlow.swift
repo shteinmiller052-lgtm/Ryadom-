@@ -184,7 +184,7 @@ private struct EnterBirthday: View {
 
     var body: some View {
         Text("Когда вас поздравлять?").font(.title.bold())
-        Text("День рождения увидят только участники. Год можно не указывать.").font(.body)
+        Text("День рождения увидят только ваши контакты. Год можно не указывать.").font(.body)
         HStack(spacing: 0) {
             Picker("День", selection: $day) { ForEach(1 ... 31, id: \.self) { Text("\($0)") } }
             Picker("Месяц", selection: $month) { ForEach(1 ... 12, id: \.self) { Text(Self.months[$0 - 1]) } }
