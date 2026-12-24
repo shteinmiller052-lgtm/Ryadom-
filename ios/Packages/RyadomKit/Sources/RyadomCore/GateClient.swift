@@ -157,12 +157,21 @@ public struct GateClient: Sendable {
 
     public func claimStatus(_ id: String, key: DeviceKey) async throws -> String {
         struct Reply: Decodable { let status: String }
-        let reply: Reply = try await send("POST", "claims/\(id)/status", body: key.sign(claimID: id, action: "status"))
+        let reply: Reply = try await signed(id, "status", key)
         return reply.status
     }
 
     public func redeem(_ id: String, key: DeviceKey) async throws -> Credentials {
-        try await send("POST", "claims/\(id)/redeem", body: key.sign(claimID: id, action: "redeem"))
+        try await signed(id, "redeem", key)
+    }
+
+    /// Отказ мог прийти из-за сбитых часов телефона. Время сервера стало известно из этого же ответа, поэтому пробуем ещё раз.
+    private func signed<R: Decodable>(_ id: String, _ action: String, _ key: DeviceKey) async throws -> R {
+        let before = ServerClock.offset
+        do { return try await send("POST", "claims/\(id)/\(action)", body: key.sign(claimID: id, action: action)) } catch let error as GateError {
+            guard abs(ServerClock.offset - before) > 5 else { throw error }
+            return try await send("POST", "claims/\(id)/\(action)", body: key.sign(claimID: id, action: action))
+        }
     }
 
     public func completeClaim(_ id: String) async throws { try await run("POST", "claims/\(id)/complete") }
@@ -307,6 +316,7 @@ public struct GateClient: Sendable {
         }
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+        ServerClock.learn(http.value(forHTTPHeaderField: "Date"))
         guard http.statusCode == 200 else {
             throw (try? JSONDecoder().decode(GateError.self, from: data))
                 ?? GateError(code: "http_\(http.statusCode)", message: "Сервер ответил ошибкой \(http.statusCode)")

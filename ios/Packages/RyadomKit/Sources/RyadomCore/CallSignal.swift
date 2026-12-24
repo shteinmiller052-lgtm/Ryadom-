@@ -31,7 +31,7 @@ public struct CallSignal: Codable, Equatable, Sendable {
     public let sentAt: Date
     public let body: Body
 
-    public init(callID: String, device: String, sentAt: Date = Date(), body: Body) {
+    public init(callID: String, device: String, sentAt: Date = ServerClock.now, body: Body) {
         self.callID = callID
         self.device = device
         self.sentAt = sentAt

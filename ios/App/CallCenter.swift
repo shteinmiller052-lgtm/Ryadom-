@@ -240,7 +240,7 @@ final class CallCenter: NSObject {
     func receive(_ signal: CallSignal, from sender: SignalSender) {
         if let call = current, call.id == signal.callID { return feed(.signal(signal, sender), call) }
         guard !finished.contains(signal.callID), sender.isTrusted else { return }
-        guard abs(signal.sentAt.timeIntervalSinceNow) < 90 else { return } // старый сигнал после долгого отсутствия сети
+        guard abs(signal.sentAt.timeIntervalSince(ServerClock.now)) < 90 else { return } // старый сигнал после долгого отсутствия сети
         early[signal.callID, default: []].append((signal, sender))
         guard case let .offer(_, video, _) = signal.body else { return }
         Task {

@@ -66,6 +66,18 @@ final class CoreTests: XCTestCase {
         XCTAssertNil(GifBase.address(key: "a/b", page: 1, query: ""))
     }
 
+    func testServerClock() {
+        defer { ServerClock.learn("Thu, 24 Dec 2026 23:00:00 GMT", at: Date(timeIntervalSince1970: 1_798_153_200)) }
+        let real = Date(timeIntervalSince1970: 1_798_153_200) // 24 декабря 2026, 23:00 по Гринвичу
+        ServerClock.learn("Thu, 24 Dec 2026 23:00:00 GMT", at: real.addingTimeInterval(-7200))
+        XCTAssertEqual(ServerClock.offset, 7200)
+        XCTAssertEqual(ServerClock.now.timeIntervalSinceNow, 7200, accuracy: 1)
+        for broken in [nil, "", "вчера"] { ServerClock.learn(broken) }
+        XCTAssertEqual(ServerClock.offset, 7200)
+        ServerClock.learn("Thu, 24 Dec 2026 23:00:00 GMT", at: real.addingTimeInterval(59))
+        XCTAssertEqual(ServerClock.offset, 0)
+    }
+
     func testBigEmoji() {
         XCTAssertEqual(BigEmoji.parse(" 🔥 "), ["🔥"])
         XCTAssertEqual(BigEmoji.parse("❤🫶👨‍👩‍👧")?.count, 3)

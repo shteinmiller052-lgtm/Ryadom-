@@ -82,8 +82,8 @@ struct SeenLabel: View {
     let user: String
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 30)) { time in
-            if let seen = model.presence.of(user), let text = seen.text(now: time.date, isShort: true) {
+        TimelineView(.periodic(from: .now, by: 30)) { _ in
+            if let seen = model.presence.of(user), let text = seen.text(isShort: true) {
                 Text(text).foregroundStyle(seen.online ? Color.link : .dim).lineLimit(1)
             }
         }

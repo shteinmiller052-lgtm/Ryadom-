@@ -9,7 +9,7 @@ public struct Seen: Codable, Equatable, Sendable {
     public init(userId: String, online: Bool, lastSeen: Int64) { (self.userId, self.online, self.lastSeen) = (userId, online, lastSeen) }
 
     /// Подпись под именем или `nil`, если сказать нечего. Короткая нужна в шапке чата, где мало места.
-    public func text(now: Date = Date(), calendar: Calendar = .current, isShort: Bool = false) -> String? {
+    public func text(now: Date = ServerClock.now, calendar: Calendar = .current, isShort: Bool = false) -> String? {
         if online { return "онлайн" }
         guard lastSeen > 0 else { return nil }
         let was = isShort ? "был(а) " : "был(а) в сети "

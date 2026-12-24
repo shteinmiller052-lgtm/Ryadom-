@@ -69,7 +69,7 @@ public struct DeviceKey: @unchecked Sendable {
     public var rawRepresentation: Data { key.rawRepresentation }
     public var publicKey: Data { key.publicKey.x963Representation }
 
-    func sign(claimID: String, action: String, now: Date = Date()) throws -> SignedRequest {
+    func sign(claimID: String, action: String, now: Date = ServerClock.now) throws -> SignedRequest {
         let timestamp = Int64(now.timeIntervalSince1970)
         let signature = try key.signature(for: Data("ryadom-claim\n\(claimID)\n\(action)\n\(timestamp)".utf8))
         return SignedRequest(timestamp: timestamp, signature: signature.derRepresentation.base64EncodedString())
