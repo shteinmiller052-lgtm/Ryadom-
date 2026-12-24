@@ -178,6 +178,8 @@ class AppModel(val app: RyadomApplication, val crashes: Crashes) {
         } catch (_: Exception) {}
     }
 
+    /** Что человек искал по сообщениям: в чате или, под пустым ключом, во всех. Вернувшись от находки, он видит остальные. */
+    val searches = mutableStateMapOf<String, String>()
     /** Сообщение, которое нужно показать в открывшемся чате: чат и номер. */
     var target by mutableStateOf<Pair<String, String>?>(null)
     fun openAt(chat: ChatSummary, eventId: String) {
@@ -708,6 +710,7 @@ class AppModel(val app: RyadomApplication, val crashes: Crashes) {
         val old = services
         services = null
         seen.clear()
+        searches.clear()
         runCatching { old?.matrix?.close() }
         withContext(Dispatchers.IO) { vault.wipe() }
         messages = NewMessages()

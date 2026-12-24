@@ -136,7 +136,8 @@ private fun FullCard() = Column(Modifier.padding(horizontal = 8.dp, vertical = 4
 
 @Composable
 fun ChatsScreen(model: AppModel, activity: MainActivity, space: PaddingValues) {
-    var search by remember { mutableStateOf("") }
+    val search = model.searches[""].orEmpty()
+    BackHandler(search.isNotEmpty()) { model.searches.clear() }
     var isWriting by remember { mutableStateOf(false) }
     val chats = model.chats.sortedWith(ChatOrder.list)
         .filter { Username.matches(search, model.title(it), it.peerId?.let(model::username).orEmpty()) }
@@ -153,7 +154,7 @@ fun ChatsScreen(model: AppModel, activity: MainActivity, space: PaddingValues) {
     Box(Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize().layerBackdrop(glass).background(canvas), contentPadding = PaddingValues(space.start(), space.calculateTopPadding(), space.start(), space.calculateBottomPadding() + 72.dp)) {
             item { Header("Чаты", model) }
-            if (model.chats.isNotEmpty() || hasDirectory) item { SearchField(search, { search = it }, if (hasDirectory) "Имя, @имя или сообщение" else "Имя или сообщение", Modifier.padding(horizontal = 8.dp).padding(bottom = 8.dp)) }
+            if (model.chats.isNotEmpty() || hasDirectory) item { SearchField(search, { model.searches[""] = it }, if (hasDirectory) "Имя, @имя или сообщение" else "Имя или сообщение", Modifier.padding(horizontal = 8.dp).padding(bottom = 8.dp)) }
             if (search.isBlank()) {
                 item { UpdateCard(model, activity) }
                 item { SetupCard(model) }
@@ -162,11 +163,11 @@ fun ChatsScreen(model: AppModel, activity: MainActivity, space: PaddingValues) {
             items(chats, { it.id }) { ChatRow(model, it, Modifier.animateItem()) }
             if (others.isNotEmpty()) {
                 item { SectionTitle("Контакты") }
-                items(others, { "contact " + it.userId }) { member -> ContactRow(member, null, { model.openChat(member.userId) }) }
+                items(others, { "contact " + it.userId }) { member -> ContactRow(member, null, { model.searches.clear(); model.openChat(member.userId) }) }
             }
             if (query != null) {
                 item { SectionTitle(if (found?.person == null) "Поиск по короткому имени" else "Найден по короткому имени") }
-                item { FoundRow(model, query, found, model::openChat) }
+                item { FoundRow(model, query, found) { model.searches.clear(); model.openChat(it) } }
             } else if (search.isNotBlank() && chats.isEmpty() && others.isEmpty() && hits == null) item { Empty(Glyphs.Search, "Никого не нашли", if (hasDirectory) "Чтобы найти нового человека, введите его короткое имя целиком, например @marti_77." else null) }
             else if (hits?.isEmpty == true && chats.isEmpty() && others.isEmpty()) item { Empty(Glyphs.Search, "Ничего не нашли", if (hasDirectory) "Чтобы найти нового человека, введите его короткое имя целиком, например @marti_77." else null) }
             else if (model.chats.isEmpty() && search.isBlank()) item {
@@ -197,7 +198,7 @@ private fun ChatRow(model: AppModel, chat: ChatSummary, modifier: Modifier) {
     Box(modifier) {
         Row(
             Modifier.fillMaxWidth().clip(CardShape).background(if (isSelected) Theme.colors.highlight else Color.Transparent)
-                .combinedClickable(onLongClickLabel = "Закрепить", onLongClick = { hasMenu = true }) { model.pages.clear(); model.openRoom = chat.id }.padding(horizontal = 8.dp, vertical = 9.dp),
+                .combinedClickable(onLongClickLabel = "Закрепить", onLongClick = { hasMenu = true }) { model.searches.clear(); model.pages.clear(); model.openRoom = chat.id }.padding(horizontal = 8.dp, vertical = 9.dp),
             Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
         ) {
             Avatar(model.title(chat), chat.peerId ?: chat.id)

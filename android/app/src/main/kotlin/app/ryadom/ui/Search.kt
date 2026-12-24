@@ -151,13 +151,13 @@ private fun HitRow(model: AppModel, hit: Archive.Found<List<IntRange>>, hasChat:
 /** Поиск внутри одного чата. */
 @Composable
 fun FindScreen(model: AppModel, room: String) {
-    var search by remember { mutableStateOf("") }
+    val search = model.searches[room].orEmpty()
     val hits = findIn(model, search, room)
     val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { delay(300); runCatching { focus.requestFocus() } }
+    LaunchedEffect(Unit) { if (search.isEmpty()) { delay(300); runCatching { focus.requestFocus() } } }
     PageFrame(model, "Поиск по переписке") {
         Column(Modifier.column().fillMaxHeight()) {
-            SearchField(search, { search = it }, "Слова из сообщения", Modifier.padding(8.dp).focusRequester(focus))
+            SearchField(search, { model.searches[room] = it }, "Слова из сообщения", Modifier.padding(8.dp).focusRequester(focus))
             LazyColumn(Modifier.weight(1f).fillMaxWidth().imePadding(), contentPadding = PaddingValues(8.dp, 0.dp, 8.dp, 24.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding())) {
                 if (hits == null) item { Small("Ищет на этом телефоне, сервер запроса не видит.", Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) }
                 else if (hits.isEmpty) item { Empty(Glyphs.Search, "Ничего не нашли", "Попробуйте другое слово или только его часть.") }

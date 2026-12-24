@@ -634,7 +634,7 @@ class FamilyTest {
         type("покупок ТРОКА 7") // часть слова и другой регистр
         text("Сообщения")
         text("Список покупок, строка 7")
-        waitFor("одна находка, поле не чат") { device.findObjects(By.textContains("Список покупок")).size == 1 }
+        waitFor("нашлись строки 7 и 17") { device.findObjects(By.textContains("Список покупок")).size == 2 }
         shot("search")
         press { text("Список покупок, строка 7") }
         label("Вниз")
@@ -670,6 +670,7 @@ class FamilyTest {
         waitFor("чат открыт на снимке") { model.pages.isEmpty() && model.target == null && model.openRoom != null }
         find(By.desc("Фотография"), "снимок в чате")
         press { label("Назад") }
+        text("Список покупок, строка 17") // вернулись к найденному
         press { label("Очистить") }
         text("Сообщение во сне")
     }
