@@ -24,6 +24,7 @@ import app.ryadom.core.CallMachine.Input
 import app.ryadom.core.CallMachine.Phase
 import app.ryadom.matrix.MatrixError
 import app.ryadom.matrix.MatrixSession
+import app.ryadom.matrix.requireSame
 import java.util.UUID
 import org.webrtc.EglBase
 import org.webrtc.VideoTrack
@@ -128,6 +129,7 @@ class CallCenter(private val model: AppModel) {
                 launch { call.audio.dialing() }
                 val (matrix, gate) = model.connect().let { it.matrix to it.gate }
                 if (matrix.hasChangedIdentity(member.userId)) throw MatrixError.UntrustedIdentity(member.displayName)
+                matrix.requireSame(member.userId)
                 call.servers = async { gate.iceServers() }
                 val media = prepareMedia(call)
                 if (video) setCamera(true, call)
@@ -155,9 +157,10 @@ class CallCenter(private val model: AppModel) {
             if (call.phase != Phase.Ringing || call.machine.peerDevice != null) return
             try {
                 if (matrix.hasChangedIdentity(call.peer)) throw MatrixError.UntrustedIdentity(call.name) // ключи могли появиться только что
+                matrix.requireSame(call.peer)
                 send(CallSignal.Body.Offer(sdp, video = call.isCameraOn), call)
                 if (call.offered.isNotEmpty()) send(CallSignal.Body.Candidates(call.offered.toList()), call)
-            } catch (e: CancellationException) { throw e } catch (e: MatrixError.UntrustedIdentity) { return failed(call, e) } catch (e: Exception) { Log.w(AppModel.TAG, "повтор предложения", e) }
+            } catch (e: CancellationException) { throw e } catch (e: MatrixError.UntrustedIdentity) { return failed(call, e) } catch (e: MatrixError.RoomChanged) { return failed(call, e) } catch (e: Exception) { Log.w(AppModel.TAG, "повтор предложения", e) }
         }
     }
 

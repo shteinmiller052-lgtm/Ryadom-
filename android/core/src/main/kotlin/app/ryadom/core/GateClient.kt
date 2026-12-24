@@ -46,6 +46,16 @@ class GateError(val code: String, @SerialName("message") val text: String) : Exc
     val invitedBy: String? = null,
 ) {
     val isAdmin get() = role == "admin"
+
+    companion object {
+        /** Кого пригласил этот человек, кого пригласили они, и так далее. */
+        fun invitedBy(user: String, people: List<Member>): List<Member> {
+            val found = LinkedHashMap<String, Member>()
+            var hosts = setOf(user)
+            while (hosts.isNotEmpty()) hosts = people.filter { it.userId != user && it.userId !in found && it.invitedBy in hosts }.onEach { found[it.userId] = it }.map { it.userId }.toSet()
+            return found.values.toList()
+        }
+    }
 }
 /** То, что видно о человеке, которого ещё нет в контактах. */
 @Serializable data class Person(val userId: String, val displayName: String, val username: String = "", val isContact: Boolean = false)

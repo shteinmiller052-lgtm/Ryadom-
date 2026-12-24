@@ -114,6 +114,7 @@ class Groups internal constructor(private val session: MatrixSession, private va
             )),
         ))
         arrivals.put(id)
+        session.book.startGroup(id)
         return NewGroup(id, invite(session.client.awaitRoomRemoteEcho(id), users))
     }
 
@@ -138,7 +139,7 @@ class Groups internal constructor(private val session: MatrixSession, private va
     private suspend fun invite(room: Room, users: List<String>): List<String> {
         var problem: Exception? = null
         val missed = users.filterNot { user ->
-            try { patiently { room.inviteUserById(user) }; true } catch (e: CancellationException) { throw e } catch (e: Exception) { problem = e; false }
+            try { session.book.invite(room.id(), user); patiently { room.inviteUserById(user) }; true } catch (e: CancellationException) { throw e } catch (e: Exception) { problem = e; false }
         }
         problem?.let { session.problem("приглашение в группу", it) }
         return missed

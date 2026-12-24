@@ -28,6 +28,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalFocusManager
@@ -123,7 +124,19 @@ private fun Deck(layer: Layer, below: Layer?, goBack: () -> Unit, content: @Comp
     val back by rememberUpdatedState(goBack)
     LaunchedEffect(layer) { if (still) state.snapTo(layer) else if (state.currentState != layer || state.targetState != layer) state.animateTo(layer, tween(260, easing = FastOutSlowInEasing)) }
     rememberTransition(state, "экран").AnimatedContent(
+        // Когда телефон занят, движения пальца теряются, и доходит только «отпустил» в другом месте.
+        // Для сообщения под пальцем это касание, и вместо выхода из чата открывалось бы фото.
         Modifier.fillMaxSize().pointerInput(Unit) {
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false, PointerEventPass.Initial)
+                var change = down
+                while (change.pressed && (change.position - down.position).getDistance() <= viewConfiguration.touchSlop) change = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id } ?: return@awaitEachGesture
+                val moved = change.position - down.position
+                if (change.pressed || moved.getDistance() <= viewConfiguration.touchSlop) return@awaitEachGesture
+                change.consume()
+                if (target != null && moved.x > size.width * .4f && moved.x > abs(moved.y) * 1.5f) back()
+            }
+        }.pointerInput(Unit) {
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)
                 val under = target ?: return@awaitEachGesture
@@ -195,6 +208,7 @@ private fun Shown(model: AppModel, activity: MainActivity, layer: Layer) {
         Page.Everyone -> EveryoneScreen(model)
         is Page.Safety -> SafetyScreen(model, page.user)
         is Page.Devices -> key(page) { DevicesScreen(model, page.member) }
+        is Page.Remove -> key(page) { RemoveScreen(model, page.member) }
         Page.MyProfile -> MyProfileScreen(model)
         Page.Notifications -> NotificationCheck(model, activity)
         Page.Appearance -> AppearanceScreen(model)

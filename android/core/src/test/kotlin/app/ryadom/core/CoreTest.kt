@@ -60,6 +60,13 @@ class CoreTest {
         assertNull(DeviceKey.import("мусор"))
     }
 
+    @Test fun invitedChain() {
+        fun m(id: String, host: String? = null) = Member(id, id, "member", invitedBy = host)
+        val people = listOf(m("@a", "@c"), m("@b", "@a"), m("@c", "@b"), m("@d", "@x"), m("@e", "@c"), m("@f"))
+        assertEquals(listOf("@b", "@c", "@e"), Member.invitedBy("@a", people).map { it.userId })
+        assertEquals(emptyList<Member>(), Member.invitedBy("@e", people))
+    }
+
     @Test fun birthday() {
         assertEquals("02-29", Birthday.parse("02-29")?.text)
         assertEquals("1960-03-08", Birthday.parse("1960-03-08")?.text)

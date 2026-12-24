@@ -641,6 +641,21 @@ class FamilyTest {
         text("Звонок")
         tap("Написать")
         stickers(pavel, me)
+        // Посторонний в личном чате: отправка стоит, пока его не убрали
+        tap("Написать")
+        label("Записать голосовое")
+        val direct = runBlocking { pavel.matrix.directRoom(me) }
+        runBlocking { pavel.matrix.client.getRoom(direct)!!.inviteUserById(host.matrix.userId) }
+        text("В чате посторонний: Мама")
+        shot("intruder")
+        type("Мы одни?")
+        press { label("Отправить") }
+        find(By.clazz("android.widget.EditText").text("Мы одни?"), "неотправленное вернулось в поле")
+        tap("Убрать из чата")
+        waitFor("карточка закрыта") { instrumentation.uiAutomation.clearCache(); device.findObject(By.textStartsWith("В чате посторонний")) == null }
+        press { label("Отправить") }
+        waitFor("вдвоём отправка идёт") { model.chats.any { it.id == direct && it.preview == "Вы: Мы одни?" && it.peerId == pavel.matrix.userId } }
+        press { label("Назад") }
         // Заблокированный исчезает из чатов, и его звонки не доходят
         instrumentation.runOnMainSync { model.setBlocked(pavel.matrix.userId, true) }
         waitFor("чат скрыт") { model.chats.none { it.peerId == pavel.matrix.userId } }
@@ -775,6 +790,18 @@ class FamilyTest {
         shot("groups")
         press { text("Дача") }
         label("Записать голосовое")
+        // Новый человек в группе: пока его не увидели, ничего не отправляется
+        runBlocking { mama.matrix.groups.add(other, listOf(katya.matrix.userId)) }
+        text("Новые в группе: Катя")
+        text("Кто добавил: Мама")
+        shot("newcomers")
+        type("Кто здесь?")
+        press { label("Отправить") }
+        find(By.clazz("android.widget.EditText").text("Кто здесь?"), "неотправленное вернулось в поле")
+        tap("Понятно")
+        press { label("Отправить") }
+        waitFor("сообщение ушло после «Понятно»") { model.chats.any { it.id == other && it.preview == "Вы: Кто здесь?" } }
+        assertTrue("карточка закрыта", device.findObject(By.textStartsWith("Новые в группе")) == null)
         runBlocking { mama.matrix.groups.remove(other, me) }
         text("Вы больше не в группе «Дача»")
         tap("Понятно")

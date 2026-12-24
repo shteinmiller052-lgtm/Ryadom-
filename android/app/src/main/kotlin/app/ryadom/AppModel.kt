@@ -685,6 +685,7 @@ sealed interface Page {
     data class Safety(val user: String) : Page
     /** `null`: свои устройства. */
     data class Devices(val member: Member?) : Page
+    data class Remove(val member: Member) : Page
     data class Group(val room: String) : Page
     data class AddPeople(val room: String) : Page
     data object NewGroup : Page

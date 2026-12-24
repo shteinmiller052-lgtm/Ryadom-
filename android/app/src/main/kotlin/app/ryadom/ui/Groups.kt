@@ -55,7 +55,7 @@ fun AppModel.describe(message: ChatMessage): String {
 
 /** Отметка у выбранного человека. */
 @Composable
-private fun Mark(isOn: Boolean) = Box(Modifier.size(26.dp).clip(CircleShape).then(if (isOn) Modifier.background(Deep) else Modifier.border(1.5.dp, Theme.colors.secondary, CircleShape)), Alignment.Center) {
+fun Mark(isOn: Boolean) = Box(Modifier.size(26.dp).clip(CircleShape).then(if (isOn) Modifier.background(Deep) else Modifier.border(1.5.dp, Theme.colors.secondary, CircleShape)), Alignment.Center) {
     if (isOn) Icon(Glyphs.Check, null, Modifier.size(18.dp), tint = Color.White)
 }
 

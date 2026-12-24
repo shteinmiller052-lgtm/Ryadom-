@@ -111,6 +111,11 @@ sealed class MatrixError(message: String) : Exception(message) {
     class NoDevices : MatrixError("У собеседника нет устройства, на которое можно позвонить.")
     class NeedsRecoveryKey : MatrixError("Сначала введите прежний ключ восстановления: без него старая переписка не откроется.")
     class MediaGone : MatrixError("Файл уже удалён с сервера. Он остался на телефонах, которые успели его скачать.")
+    class RoomChanged(val change: RoomChange) : MatrixError(when (change) {
+        is RoomChange.Newcomers -> "В группе новые люди. Откройте чат, посмотрите, кого добавили, и нажмите «Понятно»."
+        is RoomChange.Strangers -> "В личном чате есть посторонний. Отправка и звонки остановлены."
+        RoomChange.Renamed -> "Личный чат стал группой. Отправка и звонки остановлены."
+    })
     class NotReady : MatrixError("Подключение ещё не готово. Попробуйте через несколько секунд.")
 }
 
@@ -122,6 +127,12 @@ class MatrixSession private constructor(internal val client: Client, folder: Fil
     val deviceId: String = client.deviceId()
     private val pins = PinStore(File(folder, "pins.json"))
     private val arrivals = ArrivalStore(File(folder, "groups.json"))
+    internal val book = RoomBook(File(folder, "rooms.json"))
+    /** Чаты, приглашение в которые принимается прямо сейчас. */
+    internal val settling: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    /** Чаты, где отправка включена: состав проверен. */
+    private val flowing: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    private val switching = Mutex()
     val groups = Groups(this, arrivals)
     /** Ошибка в фоновой работе: приложение её запоминает и продолжает работать. */
     @Volatile var onProblem: ((String, Throwable) -> Unit)? = null
@@ -344,9 +355,11 @@ class MatrixSession private constructor(internal val client: Client, folder: Fil
             override fun onBackgroundTaskErrorReport(taskName: String, error: BackgroundTaskFailureReason) {}
         })?.let { handles += it }
         handles += client.subscribeToSendQueueStatus(object : SendQueueRoomErrorListener {
-            override fun onError(roomId: String, error: ClientException) = resumeSending(after = 5000)
+            override fun onError(roomId: String, error: ClientException) { flowing -= roomId; resumeSending(after = 5000) }
         })
         client.enableSendQueueUploadProgress(true)
+        client.enableAllSendQueues(false) // неушедшее в прошлый раз ждёт, пока не проверен состав чата
+        flowing.clear()
         handles += client.subscribeToIgnoredUsers(object : IgnoredUsersListener { override fun call(ignoredUserIds: List<String>) { _blocked.value = ignoredUserIds.toSet(); refill() } })
         runCatching { client.ignoredUsers() }.onSuccess { _blocked.value = it.toSet() }.onFailure { problem("заблокированные", it) }
         val service = client.syncService().withOfflineMode().withSharePos(true).finish()
@@ -376,9 +389,30 @@ class MatrixSession private constructor(internal val client: Client, folder: Fil
         refill() // прошлый раз приложение могли закрыть раньше, чем всё вернулось
     }
 
-    /** После сетевой ошибки SDK выключает отправку в этом чате и сам её не включает: без этого сообщения стояли бы до перезапуска. */
+    /**
+     * После сетевой ошибки SDK выключает отправку в этом чате и сам её не включает: без этого сообщения стояли бы до перезапуска.
+     * Пока связи не было, в чат могли добавить постороннего, поэтому отправка продолжается только там, где состав прежний.
+     */
     private fun resumeSending(after: Long) {
-        scope.launch { delay(after); runCatching { client.enableAllSendQueues(true) } }
+        scope.launch {
+            delay(after)
+            val same = mutableListOf<Room>()
+            val held = mutableListOf<Room>()
+            for (room in client.rooms()) if (room.membership() == Membership.JOINED) try { (if (change(room) == null) same else held) += room } catch (e: CancellationException) { throw e } catch (e: Exception) { problem("состав чата", e) }
+            try { switch(same, held) } catch (e: CancellationException) { throw e } catch (e: Exception) { problem("отправка", e) }
+        }
+    }
+
+    /** Включает отправку в чате, если его состав не изменился. */
+    internal suspend fun resume(room: Room): RoomChange? = change(room).also { if (it == null) switch(on = listOf(room)) else switch(off = listOf(room)) }
+
+    private suspend fun switch(on: List<Room> = emptyList(), off: List<Room> = emptyList()) = switching.withLock {
+        val start = on.filter { it.id() !in flowing }
+        val stop = off.filter { it.id() in flowing }
+        val any = (start + stop).firstOrNull() ?: return@withLock
+        any.timeline().use { switchQueues(it, start, stop) }
+        flowing += start.map { it.id() }
+        flowing -= stop.map { it.id() }.toSet()
     }
 
     suspend fun stop() { sync?.stop() }
@@ -420,6 +454,11 @@ class MatrixSession private constructor(internal val client: Client, folder: Fil
 
     /** Чужих на сервере нет, поэтому приглашения внутри семьи принимаются сами. */
     private suspend fun accept(room: Room) {
+        settling += room.id()
+        try { join(room) } finally { settling -= room.id() }
+    }
+
+    private suspend fun join(room: Room) {
         // Кто и куда пригласил, становится известно чуть позже самого приглашения.
         var info = room.roomInfo()
         withTimeoutOrNull(3000) { while (info.inviter == null) { delay(50); info = room.roomInfo() } }
@@ -455,9 +494,13 @@ class MatrixSession private constructor(internal val client: Client, folder: Fil
                 }
                 else -> {}
             }
-            ChatSummary(info.id, info.displayName ?: "Чат", peer(info),
-                preview, date ?: if (info.isGroup) arrivals.get(info.id) else null, info.numUnreadMessages.toInt(), info.isFavourite, sender, isContent,
-                isGroup = info.isGroup, size = info.activeMembersCount.toInt(), photo = info.avatarUrl.takeIf { info.isGroup })
+            val peer = peer(info)
+            // Первое увиденное запоминается сразу: постороннего могут добавить и раньше, чем чат откроют.
+            if (peer != null && info.id !in settling) book.startDirect(info.id, peer)
+            val isGroup = info.isGroup && peer == null
+            ChatSummary(info.id, info.displayName ?: "Чат", peer,
+                preview, date ?: if (isGroup) arrivals.get(info.id) else null, info.numUnreadMessages.toInt(), info.isFavourite, sender, isContent,
+                isGroup = isGroup, size = info.activeMembersCount.toInt(), photo = info.avatarUrl.takeIf { isGroup })
         }
         // Двое открыли чат одновременно, и получилось две комнаты: для человека это всё равно один диалог.
         _chats.value = ChatOrder.merge(all)
@@ -466,9 +509,12 @@ class MatrixSession private constructor(internal val client: Client, folder: Fil
     /** Приглашение уже принято, а состав комнаты с сервера ещё не пришёл. */
     private fun isArriving(info: RoomInfo) = info.membership == Membership.JOINED && info.activeMembersCount == 0uL
 
-    /** Собеседник, если в комнате двое. Пометку личного чата SDK ставит позже, чем комната появляется, поэтому на неё не полагаемся. */
-    private fun peer(info: RoomInfo): String? =
-        if (!info.isGroup && info.activeMembersCount == 2uL) info.heroes.firstOrNull { it.userId != userId }?.userId else null
+    /**
+     * Собеседник, если в комнате двое. Пометку личного чата SDK ставит позже, чем комната появляется, поэтому на неё не полагаемся.
+     * Чат, где состав изменился, остаётся чатом с этим человеком: новый молча скрыл бы вмешательство.
+     */
+    private fun peer(info: RoomInfo): String? = book.peer(info.id)?.takeIf { info.activeMembersCount > 1uL }
+        ?: if (!info.isGroup && info.activeMembersCount == 2uL) info.heroes.firstOrNull { it.userId != userId }?.userId else null
 
     /** Служебные события не считаются: у создателя комнаты и у приглашённого последним видно разное. */
     private suspend fun lastMessage(room: Room): Long? = when (val last = room.latestEvent()) {
@@ -493,6 +539,7 @@ class MatrixSession private constructor(internal val client: Client, folder: Fil
             name = null, isEncrypted = true, isDirect = true, visibility = RoomVisibility.Private, preset = RoomPreset.TRUSTED_PRIVATE_CHAT,
             invite = listOf(user), historyVisibilityOverride = RoomHistoryVisibility.Invited,
         ))
+        book.startDirect(id, user)
         client.awaitRoomRemoteEcho(id)
         id
     }

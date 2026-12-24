@@ -1,5 +1,7 @@
 package app.ryadom.ui
 
+import app.ryadom.matrix.GroupEvent
+import app.ryadom.matrix.RoomChange
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.icu.text.BreakIterator
@@ -203,6 +205,38 @@ private fun NewChat(model: AppModel, onClose: () -> Unit) = ModalBottomSheet(onC
     }
 }
 
+/** В чате появился кто-то новый. Слова общие с iPhone. */
+@Composable
+private fun RoomChangeCard(model: AppModel, change: RoomChange, messages: List<ChatMessage>, onAccept: (List<String>) -> Unit, onExpel: (List<String>) -> Unit) {
+    fun names(users: List<String>) = users.joinToString(", ") { if (it == model.me?.userId) "вы, с другого телефона" else model.name(it) }
+    val users = when (change) { is RoomChange.Newcomers -> change.users; is RoomChange.Strangers -> change.users; RoomChange.Renamed -> emptyList() }
+    LaunchedEffect(users) { users.forEach { if (model.member(it) == null) model.lookUp(it) } }
+    Column(Modifier.fillMaxWidth().background(Theme.colors.panel, PanelShape).padding(16.dp), Arrangement.spacedBy(10.dp)) {
+        @Composable fun title(icon: ImageVector, text: String) = Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Icon(icon, null, Modifier.size(22.dp), tint = if (change is RoomChange.Newcomers) Theme.colors.link else Theme.colors.warning)
+            Text(text, fontWeight = FontWeight.SemiBold)
+        }
+        when (change) {
+            is RoomChange.Newcomers -> {
+                // Кто добавил, известно из строк в загруженной переписке.
+                val hosts = users.mapNotNull { user -> messages.lastOrNull { user in (it.event as? GroupEvent.Added)?.users.orEmpty() }?.sender }.distinct()
+                title(Glyphs.PersonAdd, "Новые в группе: ${names(users)}")
+                Secondary((if (hosts.isEmpty()) "" else "Кто добавил: ${names(hosts)}. ") + "Они увидят следующие сообщения, прежние им не видны.")
+                BigButton("Понятно", quiet = true) { onAccept(users) }
+            }
+            is RoomChange.Strangers -> {
+                title(Glyphs.Warning, "В чате посторонний: ${names(users)}")
+                Secondary("Это личный чат на двоих. Отправка и звонки остановлены, пока здесь есть кто-то ещё.")
+                BigButton("Убрать из чата", danger = true) { onExpel(users) }
+            }
+            RoomChange.Renamed -> {
+                title(Glyphs.Warning, "Личный чат стал группой")
+                Secondary("Так бывает только при вмешательстве. Отправка и звонки остановлены. Расскажите администратору.")
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ChatScreen(model: AppModel, activity: MainActivity, roomId: String) {
@@ -211,6 +245,8 @@ fun ChatScreen(model: AppModel, activity: MainActivity, roomId: String) {
     val still = LocalStill.current
     var timeline by remember { mutableStateOf<ChatTimeline?>(null) }
     var changed by remember { mutableStateOf(listOf<String>()) }
+    /** Лишний человек в личном чате или новый в группе: до решения человека ничего не отправляется. */
+    var change by remember { mutableStateOf<RoomChange?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var field by remember { mutableStateOf(model.drafts[roomId].orEmpty().let { TextFieldValue(it, TextRange(it.length)) }) }
     fun write(text: String) { field = TextFieldValue(text, TextRange(text.length)) }
@@ -241,7 +277,7 @@ fun ChatScreen(model: AppModel, activity: MainActivity, roomId: String) {
 
     fun act(work: suspend (ChatTimeline) -> Unit) {
         val open = timeline ?: return
-        model.scope.launch { try { work(open) } catch (e: CancellationException) { throw e } catch (e: Exception) { error = e.message ?: "Не получилось. Попробуйте ещё раз." } }
+        model.scope.launch { try { work(open) } catch (e: CancellationException) { throw e } catch (e: MatrixError.RoomChanged) { change = e.change } catch (e: Exception) { error = e.message ?: "Не получилось. Попробуйте ещё раз." } }
     }
     fun send() {
         val text = field.text.trim()
@@ -301,6 +337,10 @@ fun ChatScreen(model: AppModel, activity: MainActivity, roomId: String) {
             changed = timeline?.changedIdentities().orEmpty()
         } catch (e: CancellationException) { throw e } catch (e: Exception) { error = e.message }
     }
+    LaunchedEffect(timeline, summary) {
+        val open = timeline ?: return@LaunchedEffect
+        try { change = open.change() } catch (e: CancellationException) { throw e } catch (e: Exception) { android.util.Log.w(AppModel.TAG, "состав чата", e) }
+    }
     DisposableEffect(roomId) { onDispose { model.recorder.keep(); model.player.stop(); timeline?.close(); if (editing == null) model.drafts[roomId] = field.text } }
     LaunchedEffect(messages.lastOrNull()?.id, model.permissionsChanged) { if (messages.isNotEmpty() && model.isOnScreen) timeline?.markRead() }
 
@@ -326,7 +366,7 @@ fun ChatScreen(model: AppModel, activity: MainActivity, roomId: String) {
                             return@Column
                         }
                         Spacer(Modifier.height(if (isFirst) 10.dp else 3.dp))
-                        Bubble(model, message, showsSender = peerId == null && isFirst, isLast = isLast,
+                        Bubble(model, message, showsSender = message.sender != peerId && isFirst, isLast = isLast,
                             onReact = { emoji -> message.eventId?.let { id -> act { it.react(id, emoji) } } },
                             onReply = { replyTo = message; editing = null },
                             onEdit = { editing = message; replyTo = null; write(message.text) },
@@ -382,6 +422,9 @@ fun ChatScreen(model: AppModel, activity: MainActivity, roomId: String) {
                         BigButton("Добавить", Modifier.weight(1f)) { model.addContact(stranger) }
                         BigButton("Заблокировать", Modifier.weight(1.2f), quiet = true) { isBlocking = true }
                     }
+                }
+                change?.let { found ->
+                    RoomChangeCard(model, found, messages, { users -> act { it.accept(users); change = it.change() } }, { users -> act { it.expel(users) } })
                 }
                 changed.firstOrNull()?.let { user ->
                     Column(Modifier.fillMaxWidth().background(Theme.colors.panel, PanelShape).padding(16.dp), Arrangement.spacedBy(10.dp)) {

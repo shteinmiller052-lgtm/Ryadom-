@@ -8,7 +8,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
 import org.matrix.rustcomponents.sdk.AttachmentKind
 import org.matrix.rustcomponents.sdk.AudioInfo
 import org.matrix.rustcomponents.sdk.EditedContent
@@ -134,6 +133,13 @@ class ChatTimeline internal constructor(val roomId: String, first: RoomTimeline,
     private fun partOf(eventId: String) = parts.firstOrNull { p -> p.messages.any { it.eventId == eventId } } ?: main()
     private fun partById(id: String) = parts.firstOrNull { p -> p.messages.any { it.id == id } }
 
+    /** Лишний человек в личном чате или новый в группе. */
+    suspend fun change(): RoomChange? { for (part in parts) part.change()?.let { return it }; return null }
+    /** Новых людей группы увидели и согласны писать дальше. */
+    suspend fun accept(newcomers: List<String>) { for (part in parts) part.accept(newcomers) }
+    /** Убирает посторонних из личного чата. Комнат с одним человеком бывает две, а лишний обычно только в одной. */
+    suspend fun expel(users: List<String>) { for (part in parts) part.expel(users) }
+
     suspend fun changedIdentities(): List<String> = parts.flatMap { it.changedIdentities() }.distinct()
     suspend fun send(text: String, replyTo: String? = null) = (replyTo?.let(::partOf) ?: main()).send(text, replyTo)
     suspend fun send(file: Outgoing, caption: String?, replyTo: String? = null) = (replyTo?.let(::partOf) ?: main()).send(file, caption, replyTo)
@@ -169,6 +175,7 @@ internal class RoomTimeline(private val room: Room, private val timeline: Timeli
     private var items = listOf<TimelineItem>()
     private var handle: TaskHandle? = null
     private var history: Job? = null
+    private var restoring: Job? = null
     private var onChange: () -> Unit = {}
     @Volatile var messages = listOf<ChatMessage>()
         private set
@@ -202,14 +209,26 @@ internal class RoomTimeline(private val room: Room, private val timeline: Timeli
         try { isComplete = timeline.paginateBackwards(40u); isStuck = false } catch (e: CancellationException) { throw e } catch (e: Exception) { isStuck = true; throw e } finally { if (before != isComplete to isStuck) onChange() }
     }
 
-    fun close() { history?.cancel(); handle?.cancel() }
+    fun close() { history?.cancel(); restoring?.cancel(); handle?.cancel() }
 
     @Synchronized
     private fun apply(diffs: List<TimelineDiff>) {
+        val before = items.size
         items = diffs.applyTo(items)
         messages = render(items)
         onChange()
+        if (items.size + 1 < before) restore(before)
     }
+
+    /** После обрыва связи сервер присылает только последнее, и SDK начинает ленту заново. Возвращаем то, что было на экране. */
+    private fun restore(count: Int) {
+        if (restoring?.isActive == true) return
+        restoring = session.scope.launch {
+            try { for (attempt in 1..10) { loadOlder(); if (isComplete || size() >= count.coerceAtMost(200)) break } } catch (e: CancellationException) { throw e } catch (_: Exception) {} // дальше догрузит прокрутка
+        }
+    }
+
+    @Synchronized private fun size() = items.size
 
     private fun render(items: List<TimelineItem>): List<ChatMessage> {
         val me = room.ownUserId()
@@ -277,6 +296,7 @@ internal class RoomTimeline(private val room: Room, private val timeline: Timeli
      */
     private suspend fun requireEncryption() {
         if (room.encryptionState() != EncryptionState.ENCRYPTED) throw MatrixError.NotEncrypted()
+        session.resume(room)?.let { throw MatrixError.RoomChanged(it) }
         // Сообщение, отправленное раньше ключей, собеседник не прочитал бы уже никогда.
         // В группу таких не добавляют, а если ключи пропали у одного, остальные ждать не должны.
         if (room.rawName().isNullOrEmpty() && members().any { session.hasNoKeys(it) }) throw MatrixError.PeerNotReady()
@@ -285,9 +305,14 @@ internal class RoomTimeline(private val room: Room, private val timeline: Timeli
         }
     }
 
-    /** В только что созданном чате состава на телефоне ещё нет, и без запроса проверка ключей никого бы не проверила. */
-    private suspend fun members(): List<String> = runCatching { withTimeoutOrNull(10_000) { room.activeHumanMemberIds() } }.getOrNull()
-        ?: runCatching { room.activeHumanMemberIdsNoSync() }.getOrDefault(emptyList())
+    private suspend fun members(): Set<String> = session.others(room, isGroup = !room.rawName().isNullOrEmpty())
+
+    suspend fun change(): RoomChange? = session.change(room)
+    suspend fun accept(newcomers: List<String>) { session.book.accept(roomId, newcomers); session.resume(room) }
+    suspend fun expel(users: List<String>) {
+        val here = (change() as? RoomChange.Strangers)?.users.orEmpty()
+        for (user in here) if (user in users) room.kickUser(user, null)
+    }
 
     /** Участники, чей ключ безопасности стал другим. Без сети сверка идёт по сохранённым данным. */
     suspend fun changedIdentities(): List<String> =

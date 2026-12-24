@@ -13,6 +13,7 @@ import android.os.PowerManager
 import android.provider.Settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
@@ -296,7 +297,6 @@ fun EveryoneScreen(model: AppModel) {
 fun DevicesScreen(model: AppModel, member: Member?) {
     var devices by remember { mutableStateOf<List<FamilyDevice>?>(null) }
     var target by remember { mutableStateOf<FamilyDevice?>(null) }
-    var isRemoving by remember { mutableStateOf(false) }
     var isInviting by remember { mutableStateOf(false) }
     suspend fun load(s: Services) { devices = if (member != null) s.gate.devicesOf(member.userId) else s.gate.devices() }
     LaunchedEffect(Unit) { model.act { load(it) } }
@@ -315,7 +315,7 @@ fun DevicesScreen(model: AppModel, member: Member?) {
             else item { Secondary("Чтобы войти ещё с одного телефона, попросите администратора прислать приглашение для него. $OLD_FILES") }
         } else {
             item { BigButton("Пригласить новый телефон") { isInviting = true } }
-            item { BigButton(if (model.me?.hasDirectory == true) "Закрыть доступ в «Рядом»" else "Удалить из контактов", danger = true) { isRemoving = true } }
+            item { BigButton(if (model.me?.hasDirectory == true) "Закрыть доступ в «Рядом»" else "Удалить из контактов", danger = true) { model.pages += Page.Remove(member) } }
         }
     }
     if (isInviting) InviteDialog(model, member ?: model.members.firstOrNull { it.userId == model.me?.userId }) { isInviting = false }
@@ -324,7 +324,44 @@ fun DevicesScreen(model: AppModel, member: Member?) {
             model.act { if (member != null) it.gate.revokeDeviceOf(member.userId, device.deviceId) else it.gate.revokeDevice(device.deviceId); load(it) }
         }
     }
-    if (isRemoving && member != null) Confirm("Удалить ${member.displayName}?", "Человек потеряет доступ на всех телефонах. Отменить это нельзя, можно только пригласить заново.", if (model.me?.hasDirectory == true) "Закрыть доступ" else "Удалить из контактов", { isRemoving = false }) {
-        model.act { it.gate.removeMember(member.userId); model.pages.clear(); model.refresh() }
+}
+
+/** Удаление человека. Тех, кого он пригласил, сервер не трогает: там могут быть родные, поэтому выбирает администратор. */
+@Composable
+fun RemoveScreen(model: AppModel, member: Member) {
+    var all by remember { mutableStateOf<List<Member>?>(null) }
+    var gone by remember { mutableStateOf(setOf<String>()) }
+    var chosen by remember { mutableStateOf(setOf<String>()) }
+    var isBusy by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { model.act { all = it.gate.everyone() } }
+    val invited = all?.let { Member.invitedBy(member.userId, it) }?.filter { it.userId != model.me?.userId && it.userId !in gone }
+    Page(model, "Удалить: ${member.displayName}") {
+        item { Text("${member.displayName} потеряет доступ на всех телефонах. Отменить это нельзя, можно только пригласить заново.") }
+        if (invited == null) item { CircularProgressIndicator() }
+        if (!invited.isNullOrEmpty()) {
+            item { Secondary("Пришли по приглашению. Они останутся, если их не отметить.") }
+            items(invited, { it.userId }) { person ->
+                val isOn = person.userId in chosen
+                val host = person.invitedBy?.takeIf { it != member.userId }?.let { id -> all?.firstOrNull { it.userId == id }?.displayName }
+                Row(Modifier.fillMaxWidth().clip(CardShape).toggleable(isOn, enabled = !isBusy, role = Role.Checkbox) { chosen = if (it) chosen + person.userId else chosen - person.userId }.padding(horizontal = 12.dp, vertical = 8.dp),
+                    Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+                    Avatar(person.displayName, person.userId, 42.dp)
+                    Column(Modifier.weight(1f)) { Name(person.displayName); host?.let { Small("по приглашению: $it") } }
+                    Mark(isOn)
+                }
+            }
+        }
+        item {
+            BigButton(if (chosen.isEmpty()) "Удалить" else "Удалить вместе с отмеченными: ${chosen.size}", danger = true, enabled = invited != null && !isBusy) {
+                isBusy = true
+                model.act { s ->
+                    // Сначала приглашённые: если связь оборвётся, сам человек останется в списке и удаление можно повторить.
+                    for (person in invited.orEmpty()) if (person.userId in chosen) { s.gate.removeMember(person.userId); gone = gone + person.userId; chosen = chosen - person.userId }
+                    s.gate.removeMember(member.userId)
+                    model.pages.clear()
+                    model.refresh()
+                }.invokeOnCompletion { isBusy = false }
+            }
+        }
     }
 }
