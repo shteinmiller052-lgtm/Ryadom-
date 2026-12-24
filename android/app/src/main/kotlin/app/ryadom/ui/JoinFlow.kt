@@ -168,7 +168,7 @@ fun AskUsername(model: AppModel) = Backdrop {
     Column(Modifier.align(Alignment.TopCenter).widthIn(max = 560.dp).verticalScroll(rememberScrollState()).systemBarsPadding().imePadding().padding(20.dp), Arrangement.spacedBy(20.dp)) {
         Wordmark(32, Modifier.padding(top = 20.dp))
         Title("Придумайте короткое имя")
-        Text("По нему вас найдут те, кому вы его назовёте. Общего списка людей нет ни у кого из участников.")
+        Text("По нему вас найдут те, кому вы его назовёте. Поиск понимает только имя целиком.")
         UsernameField(name, error) { name = it; error = null }
         BigButton(if (isBusy) "Проверяем…" else "Продолжить", enabled = Username.isValid(name) && !isBusy) {
             isBusy = true

@@ -569,7 +569,6 @@ class FamilyTest {
         waitFor("добавлен в контакты") { model.isMember(pavel.matrix.userId) }
         text("Звонок")
         press { label("Назад") }
-        press { label("Очистить") }
         // Заблокированный исчезает из чатов, и его звонки не доходят
         instrumentation.runOnMainSync { model.setBlocked(pavel.matrix.userId, true) }
         waitFor("чат скрыт") { model.chats.none { it.peerId == pavel.matrix.userId } }
