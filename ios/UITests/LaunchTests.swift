@@ -165,17 +165,20 @@ final class LaunchTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Никого не нашли"].waitForExistence(timeout: 30))
     }
 
-    /// Поиск по переписке: из профиля к сообщению, а вложения чата лежат рядом.
+    /// Действия чата: вложения, полный профиль без поиска и поиск, который ведёт к сообщению.
     func testHistoryAndMedia() {
         let app = XCUIApplication()
         app.launchArguments = ["-demo", "YES", "-screen", "chat"]
         app.launch()
         let title = app.navigationBars.buttons.matching(NSPredicate(format: "label CONTAINS 'Анна Соколова'")).firstMatch
         XCTAssertTrue(title.waitForExistence(timeout: 60))
-        shoot(app, "в сети")
+        shoot(app, "онлайн")
         title.tap()
         let media = app.buttons["Фото, видео и файлы"]
         XCTAssertTrue(media.waitForExistence(timeout: 30))
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS 'Поделиться контактом'")).firstMatch.exists)
+        sleep(1)
+        shoot(app, "действия чата")
         media.tap()
         XCTAssertTrue(app.buttons["Файлы"].waitForExistence(timeout: 30))
         shoot(app, "вложения")
@@ -183,7 +186,16 @@ final class LaunchTests: XCTestCase {
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Билеты Бостон Казань.pdf'")).firstMatch.exists || app.buttons.matching(NSPredicate(format: "label CONTAINS 'Билеты Бостон Казань.pdf'")).firstMatch.waitForExistence(timeout: 20))
         shoot(app, "файлы")
         app.navigationBars.buttons.element(boundBy: 0).tap()
-        app.buttons.matching(NSPredicate(format: "label CONTAINS 'Поиск по переписке'")).firstMatch.tap()
+        let search = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Поиск по сообщениям'")).firstMatch
+        let profile = app.buttons["Перейти в профиль"]
+        XCTAssertTrue(profile.waitForExistence(timeout: 30))
+        profile.tap()
+        XCTAssertTrue(app.buttons["Написать"].waitForExistence(timeout: 30), "Профиль не открылся")
+        XCTAssertFalse(search.exists && search.isHittable, "В профиле остался поиск по сообщениям")
+        shoot(app, "полный профиль")
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(search.waitForExistence(timeout: 30))
+        search.tap()
         let field = app.searchFields.firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 30))
         field.tap()

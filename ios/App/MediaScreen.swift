@@ -173,11 +173,12 @@ private final class MediaShelf {
 
 private extension String { var capitalizedFirst: String { prefix(1).uppercased() + dropFirst() } }
 
-/// Поиск и вложения чата: строки в профиле и в сведениях о группе.
+/// Поиск и вложения чата: строки в действиях чата и в сведениях о группе.
 struct ChatContentRows: View {
     let rooms: [String]
+    var opened: () -> Void = {}
     var body: some View {
-        NavigationLink { HistoryScreen(rooms: rooms) } label: { InfoRow(icon: "magnifyingglass", title: "Поиск по переписке", detail: "Ищет на этом телефоне, сервер запроса не видит") }
-        NavigationLink { MediaScreen(rooms: rooms) } label: { InfoRow(icon: "photo.on.rectangle", title: "Фото, видео и файлы") }
+        NavigationLink { HistoryScreen(rooms: rooms).onAppear(perform: opened) } label: { InfoRow(icon: "magnifyingglass", title: "Поиск по сообщениям", detail: "Ищет на этом телефоне, сервер запроса не видит") }
+        NavigationLink { MediaScreen(rooms: rooms).onAppear(perform: opened) } label: { InfoRow(icon: "photo.on.rectangle", title: "Фото, видео и файлы") }
     }
 }

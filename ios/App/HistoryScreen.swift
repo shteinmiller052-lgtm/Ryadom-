@@ -79,7 +79,7 @@ struct HistoryScreen: View {
                 } else if finder.hits.isEmpty, !finder.isLooking, !finder.hasMore { ContentUnavailableView("Ничего не нашли", systemImage: "magnifyingglass") }
             }
             .background(Backdrop())
-            .navigationTitle("Поиск по переписке").navigationBarTitleDisplayMode(.inline)
+            .navigationTitle("Поиск по сообщениям").navigationBarTitleDisplayMode(.inline)
             .searchField($text)
             .autocorrectionDisabled()
             .task(id: text) { await finder.look(text, chats: [rooms], model) }

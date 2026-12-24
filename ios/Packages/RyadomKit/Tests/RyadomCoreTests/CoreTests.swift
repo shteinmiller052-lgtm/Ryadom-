@@ -185,12 +185,13 @@ final class CoreTests: XCTestCase {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "Europe/Moscow")!
         let now = calendar.date(from: DateComponents(year: 2026, month: 12, day: 24, hour: 21, minute: 30))!
-        func text(_ ago: TimeInterval) -> String? { Seen(userId: "@a", online: false, lastSeen: Int64(now.timeIntervalSince1970 - ago)).text(now: now, calendar: calendar) }
-        XCTAssertEqual(Seen(userId: "@a", online: true, lastSeen: 0).text(), "в сети")
+        func text(_ ago: TimeInterval, isShort: Bool = false) -> String? { Seen(userId: "@a", online: false, lastSeen: Int64(now.timeIntervalSince1970 - ago)).text(now: now, calendar: calendar, isShort: isShort) }
+        XCTAssertEqual(Seen(userId: "@a", online: true, lastSeen: 0).text(), "онлайн")
         XCTAssertNil(Seen(userId: "@a", online: false, lastSeen: 0).text())
         for (ago, expected) in [(-5.0, "только что"), (59, "только что"), (60, "1 минуту назад"), (180, "3 минуты назад"), (660, "11 минут назад"), (1320, "22 минуты назад"),
                                 (3599, "59 минут назад"), (25800, "сегодня в 14:20"), (112_200, "вчера в 14:20"), (3 * 86400, "21 декабря"), (365 * 86400, "24 декабря 2025")] {
             XCTAssertEqual(text(ago), "был(а) в сети " + expected)
+            XCTAssertEqual(text(ago, isShort: true), "был(а) " + expected)
         }
     }
 

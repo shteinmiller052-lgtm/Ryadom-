@@ -135,6 +135,7 @@ private struct ContactRow: View {
             Button(action: open) {
                 HStack(spacing: 12) {
                     Avatar(name: member.displayName, id: member.userId, size: 42)
+                        .overlay(alignment: .bottomTrailing) { OnlineDot(user: member.userId) }
                     VStack(alignment: .leading, spacing: 2) {
                         Text(member.displayName).font(.callout.weight(.semibold)).foregroundStyle(Color.ink).lineLimit(1)
                         if let line = member.isAdmin ? "Администратор" : member.birthday?.shown ?? member.handle { Text(line).font(.subheadline).foregroundStyle(Color.dim) }
@@ -145,6 +146,7 @@ private struct ContactRow: View {
                 .padding(.vertical, 8)
             }
             .buttonStyle(RowButton())
+            .accessibilityValue(model.isOnline(member.userId) ? "онлайн" : "")
             if note == nil, model.canCall(member.userId) {
                 Button { model.calls.start(to: member) } label: {
                     Image(systemName: "phone").font(.system(size: 19)).foregroundStyle(Color.link).frame(width: 48, height: 48).contentShape(Rectangle())
@@ -154,6 +156,7 @@ private struct ContactRow: View {
             }
         }
         .plainRow()
+        .task(id: member.userId) { await model.presence.watch(member.userId) }
     }
 }
 

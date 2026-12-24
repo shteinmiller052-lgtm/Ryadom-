@@ -443,7 +443,7 @@ struct MicButton: View {
     var body: some View {
         Image(systemName: "mic").font(.system(size: 20)).foregroundStyle(isHolding ? .white : Color.link)
             .frame(width: 44, height: 44)
-            .background(isHolding ? Color.danger : .clear, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .background(isHolding ? Color.danger : .clear, in: Circle())
             .scaleEffect(isHolding && !still ? 1.25 : 1)
             .animation(still ? nil : .snappy(duration: 0.18), value: isHolding)
             .overlay(alignment: .top) {

@@ -7,6 +7,7 @@ final class Presence {
     private var seen: [String: Seen] = [:]
     @ObservationIgnored private var watched: [String: Int] = [:]
     @ObservationIgnored private var loop: Task<Void, Never>?
+    @ObservationIgnored private var soon: Task<Void, Never>?
     /// Прежний сервер этого запроса не знает, спрашиваем его раз в сутки.
     @ObservationIgnored private var oldServerUntil = Date.distantPast
     @ObservationIgnored var gate: (() async throws -> GateClient)?
@@ -32,7 +33,7 @@ final class Presence {
         guard loop != nil else { return }
         loop?.cancel()
         loop = nil
-        // Пара секунд после ухода с экрана: иначе остальные ещё минуту видели бы «в сети».
+        // Пара секунд после ухода с экрана: иначе остальные ещё минуту видели бы «онлайн».
         var ticket = UIBackgroundTaskIdentifier.invalid
         func end() { UIApplication.shared.endBackgroundTask(ticket); ticket = .invalid }
         ticket = UIApplication.shared.beginBackgroundTask { MainActor.assumeIsolated { end() } }
@@ -48,8 +49,18 @@ final class Presence {
     func watch(_ user: String) async {
         watched[user, default: 0] += 1
         defer { watched[user] = watched[user].flatMap { $0 > 1 ? $0 - 1 : nil } }
-        if loop != nil { await tell(true) }
+        refresh()
         while !Task.isCancelled { try? await Task.sleep(for: .seconds(3600)) }
+    }
+
+    /// Список контактов открывает много строк сразу, а запрос на них уходит один.
+    private func refresh() {
+        guard loop != nil, soon == nil else { return }
+        soon = Task {
+            try? await Task.sleep(for: .milliseconds(150))
+            soon = nil
+            if loop != nil { await tell(true) }
+        }
     }
 
     private func tell(_ isActive: Bool) async {
@@ -57,7 +68,7 @@ final class Presence {
         if Demo.isOn { return }
         #endif
         guard oldServerUntil < .now, let gate else { return }
-        let ask = isActive ? Array(watched.keys) : []
+        let ask = isActive ? Array(watched.keys.prefix(200)) : []
         do {
             let answer = try await gate().presence(isActive: isActive, ask: ask)
             for user in ask { seen[user] = answer.first { $0.userId == user } }
@@ -65,16 +76,36 @@ final class Presence {
     }
 }
 
-/// «в сети» или когда человек был в сети. Если сказать нечего, места не занимает.
+/// Под именем в чате: «онлайн» или когда человек был. Если сказать нечего, места не занимает.
 struct SeenLabel: View {
     @Environment(AppModel.self) private var model
     let user: String
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 30)) { time in
-            if let seen = model.presence.of(user), let text = seen.text(now: time.date) {
+            if let seen = model.presence.of(user), let text = seen.text(now: time.date, isShort: true) {
                 Text(text).foregroundStyle(seen.online ? Color.link : .dim).lineLimit(1)
             }
         }
     }
+}
+
+/// Зелёный кружок на фото, пока человек онлайн.
+struct OnlineDot: View {
+    @Environment(AppModel.self) private var model
+    let user: String
+
+    var body: some View {
+        if model.isOnline(user) {
+            Circle().fill(Color.online).frame(width: 10, height: 10)
+                .padding(2).background(Color.canvas, in: Circle())
+                .offset(x: 2, y: 2)
+                .accessibilityHidden(true)
+        }
+    }
+}
+
+extension AppModel {
+    /// Без связи прежний ответ сервера уже ничего не значит.
+    func isOnline(_ user: String) -> Bool { link == .online && presence.of(user)?.online == true }
 }

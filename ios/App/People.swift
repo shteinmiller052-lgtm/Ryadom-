@@ -102,6 +102,44 @@ struct PersonSheet: View {
     }
 }
 
+/// Что можно сделать в личном чате. Полный профиль открывается отсюда же.
+struct ChatActionsSheet: View {
+    @State private var size = PresentationDetent.medium
+    let member: Member
+    let rooms: [String]
+    let close: () -> Void
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 0) {
+                    HStack(spacing: 14) {
+                        Avatar(name: member.displayName, id: member.userId, size: 60)
+                            .overlay(alignment: .bottomTrailing) { OnlineDot(user: member.userId) }
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(member.displayName).font(.title3.weight(.semibold)).foregroundStyle(Color.ink).lineLimit(2)
+                            SeenLabel(user: member.userId).font(.subheadline)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .accessibilityElement(children: .combine)
+                    .padding(.vertical, 12)
+                    ShareContactRow(member: member, done: close)
+                    // Дальше открываются целые экраны, половины листа им мало.
+                    ChatContentRows(rooms: rooms) { size = .large }
+                    NavigationLink { ProfileScreen(member: member, close: close).onAppear { size = .large } } label: { InfoRow(icon: "person.crop.circle", title: "Перейти в профиль") }
+                }
+                .buttonStyle(.plain)
+                .padding(.horizontal, 20)
+            }
+            .background(Backdrop())
+            .navigationTitle("Чат").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Закрыть", action: close) } }
+        }
+        .presentationDetents([.medium, .large], selection: $size)
+    }
+}
+
 /// Чей контакт отправить в этот чат.
 struct ContactPicker: View {
     @Environment(AppModel.self) private var model

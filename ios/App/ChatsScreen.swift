@@ -674,10 +674,14 @@ struct ChatScreen: View {
         }
     }
 
-    private var profileSheet: some View {
-        NavigationStack {
-            Group { if let peer { ProfileScreen(member: peer) } else { GroupScreen(roomID: roomID) } }
-                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Закрыть") { showsProfile = false } } }
+    @ViewBuilder private var profileSheet: some View {
+        if let peer {
+            ChatActionsSheet(member: peer, rooms: summary?.rooms ?? [roomID]) { showsProfile = false }
+        } else {
+            NavigationStack {
+                GroupScreen(roomID: roomID)
+                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Закрыть") { showsProfile = false } } }
+            }
         }
     }
 
@@ -707,6 +711,7 @@ struct ChatScreen: View {
         Button { showsProfile = peer != nil || isGroup } label: {
             HStack(spacing: 10) {
                 Avatar(name: title, id: summary?.peerID ?? roomID, size: 36)
+                    .overlay(alignment: .bottomTrailing) { if let peer { OnlineDot(user: peer.userId) } }
                 VStack(alignment: .leading, spacing: 0) {
                     Text(title).font(.callout.weight(.semibold)).foregroundStyle(Color.ink).lineLimit(1)
                     if model.link != .online {
@@ -720,7 +725,7 @@ struct ChatScreen: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityHint(isGroup ? "Открыть сведения о группе" : peer == nil ? "" : "Открыть профиль")
+        .accessibilityHint(isGroup ? "Открыть сведения о группе" : peer == nil ? "" : "Открыть действия чата")
     }
 
     @ViewBuilder
@@ -833,12 +838,12 @@ struct ChatScreen: View {
                     entry
                     if showsMic { mic } else { sendButton }
                 }
-                .padding(4)
             }
-            .glass(RoundedRectangle(cornerRadius: 20, style: .continuous))
+            // Одна строка даёт ровную капсулу высотой 44, как у поиска. С цитатой и длинным текстом поле растёт вверх.
+            .glass(RoundedRectangle(cornerRadius: 22, style: .continuous))
             .animation(still ? nil : .snappy(duration: 0.2), value: (editing ?? replyTo)?.id)
         }
-        .padding(.horizontal, 10).padding(.bottom, 8)
+        .padding(.horizontal, 12).padding(.bottom, 8)
         .frame(maxWidth: 836)
     }
 
@@ -847,7 +852,7 @@ struct ChatScreen: View {
             if editing == nil { AttachButton(draft: attach) { showsContacts = true }.disabled(!chat.isReady) }
             TextField("Сообщение", text: $draft, axis: .vertical)
                 .lineLimit(1 ... 6).font(.callout).foregroundStyle(Color.ink).focused($isTyping)
-                .padding(.leading, editing == nil ? 2 : 14).padding(.trailing, 6).padding(.vertical, 11)
+                .padding(.leading, editing == nil ? 2 : 16).padding(.trailing, 6).padding(.vertical, 11)
                 .frame(minHeight: 44)
             panelButton
         }
@@ -862,9 +867,9 @@ struct ChatScreen: View {
 
     private var sendButton: some View {
         Button { if recorder.state == .idle { send() } else { sendVoice() } } label: {
-            Image(systemName: editing == nil ? "arrow.up" : "checkmark").font(.system(size: 18, weight: .semibold)).foregroundStyle(.white)
-                .frame(width: 44, height: 44)
-                .background(Color.deep, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            Image(systemName: editing == nil ? "arrow.up" : "checkmark").font(.system(size: 17, weight: .semibold)).foregroundStyle(.white)
+                .frame(width: 36, height: 36).background(Color.deep, in: Circle())
+                .frame(width: 44, height: 44).contentShape(Rectangle())
         }
         .buttonStyle(PressButton())
         .accessibilityLabel("Отправить")
