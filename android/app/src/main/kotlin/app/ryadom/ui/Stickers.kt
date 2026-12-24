@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import app.ryadom.Stickers
 import app.ryadom.core.StickerName
+import app.ryadom.core.isShared
 import com.airbnb.lottie.compose.LottieAnimation
 import com.airbnb.lottie.compose.LottieCompositionSpec
 import com.airbnb.lottie.compose.LottieConstants
@@ -49,6 +50,15 @@ import com.airbnb.lottie.compose.rememberLottieComposition
 private fun Still(stickers: Stickers, path: String, modifier: Modifier) {
     var image by remember(path) { mutableStateOf(stickers.ready(path)) }
     LaunchedEffect(path) { if (image == null) image = stickers.picture(path) }
+    image?.let { Image(it.asImageBitmap(), null, modifier, filterQuality = FilterQuality.Medium) } ?: Spacer(modifier)
+}
+
+/** Неподвижный стикер: из приложения или из набора, который сделал человек. */
+@Composable
+fun StickerStill(stickers: Stickers, name: StickerName, modifier: Modifier) {
+    if (!name.isShared) return Still(stickers, Stickers.still(name), modifier)
+    var image by remember(name) { mutableStateOf(stickers.ready(name)) }
+    LaunchedEffect(name) { if (image == null) image = stickers.picture(name) }
     image?.let { Image(it.asImageBitmap(), null, modifier, filterQuality = FilterQuality.Medium) } ?: Spacer(modifier)
 }
 
@@ -78,7 +88,7 @@ private fun Alive(stickers: Stickers, motion: String, still: String, rest: Float
 }
 
 @Composable
-fun StickerView(stickers: Stickers, name: StickerName, turn: Int, modifier: Modifier, loops: Int = 3) = Alive(stickers, Stickers.motion(name), Stickers.still(name), 0f, loops, turn, modifier)
+fun StickerView(stickers: Stickers, name: StickerName, turn: Int, modifier: Modifier, loops: Int = 3) = if (name.isShared) StickerStill(stickers, name, modifier) else Alive(stickers, Stickers.motion(name), Stickers.still(name), 0f, loops, turn, modifier)
 
 /** Крупные эмодзи вместо пузыря. */
 @Composable
@@ -104,9 +114,11 @@ private const val EMOJI = "emoji"
 /** Панель на месте клавиатуры: недавние, эмодзи и наборы стикеров. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun StickerPanel(stickers: Stickers, hasStickers: Boolean, onSearch: (Boolean) -> Unit, onEmoji: (String) -> Unit, onErase: () -> Unit, onSticker: (StickerName) -> Unit) {
+fun StickerPanel(stickers: Stickers, hasStickers: Boolean, onSearch: (Boolean) -> Unit, onEmoji: (String) -> Unit, onErase: () -> Unit, onSticker: (StickerName) -> Unit, onCatalog: (() -> Unit)? = null) {
     val haptic = LocalHapticFeedback.current
     val catalog = stickers.catalog
+    /** Наборы людей, добавленные из каталога. */
+    val shared = stickers.packs.added
     // Порядок недавних не меняется под пальцем: новый виден, когда панель откроют снова.
     val recentEmoji = remember { stickers.recentEmoji }
     val recent = remember { stickers.recent }
@@ -118,7 +130,7 @@ fun StickerPanel(stickers: Stickers, hasStickers: Boolean, onSearch: (Boolean) -
     @Composable
     fun StickerCell(name: StickerName) = Box(Modifier.aspectRatio(1f).clip(RoundedCornerShape(16.dp)).combinedClickable(role = Role.Button, onLongClickLabel = "Посмотреть", onLongClick = { preview = name }) {
         haptic.performHapticFeedback(HapticFeedbackType.ContextClick); stickers.used(name); onSticker(name)
-    }.semantics { contentDescription = "Стикер: " + catalog.find(name)?.text.orEmpty() }, Alignment.Center) { Still(stickers, Stickers.still(name), Modifier.fillMaxSize().padding(4.dp)) }
+    }.semantics { contentDescription = "Стикер: " + stickers.title(name) }, Alignment.Center) { StickerStill(stickers, name, Modifier.fillMaxSize().padding(4.dp)) }
 
     Column(Modifier.fillMaxWidth().height(if (search != null) 216.dp else 316.dp).glass(RoundedCornerShape(28.dp))) {
         val query = search
@@ -130,18 +142,25 @@ fun StickerPanel(stickers: Stickers, hasStickers: Boolean, onSearch: (Boolean) -
                 TabCell("Недавние", tab == RECENT, { tab = RECENT }) { TabIcon(Glyphs.Clock) }
                 TabCell("Эмодзи", tab == EMOJI, { tab = EMOJI }) { TabIcon(Glyphs.Smile) }
                 if (hasStickers) for (pack in catalog.packs) TabCell(pack.title, tab == pack.id, { tab = pack.id }) { Still(stickers, Stickers.still(StickerName(pack.id, pack.cover)), Modifier.size(36.dp)) }
+                if (hasStickers) for (pack in shared) TabCell(pack.title, tab == pack.id, { tab = pack.id }) { StickerStill(stickers, StickerName(pack.id, pack.cover.ifEmpty { pack.stickers.firstOrNull()?.id.orEmpty() }), Modifier.size(36.dp)) }
             }
             if (tab == EMOJI || tab == RECENT) IconAction(Glyphs.Erase, "Стереть", size = 44.dp, shape = CircleShape, tint = Theme.colors.text, onClick = onErase)
+            if (hasStickers && onCatalog != null) IconAction(Glyphs.Plus, "Каталог стикеров", size = 44.dp, shape = CircleShape, tint = Theme.colors.text, onClick = onCatalog)
             if (hasStickers) IconAction(Glyphs.Search, "Найти стикер", size = 44.dp, shape = CircleShape, tint = Theme.colors.text) { look("") }
         }
         val inside = PaddingValues(start = 8.dp, end = 8.dp, bottom = 12.dp)
         if (query != null) {
-            val found = remember(query) { if (query.isBlank()) catalog.packs.flatMap { p -> p.stickers.map { StickerName(p.id, it.id) } } else catalog.search(query) }
+            val found = remember(query, shared) { if (query.isBlank()) catalog.packs.flatMap { p -> p.stickers.map { StickerName(p.id, it.id) } } else catalog.search(query) + shared.filter { it.title.contains(query.trim(), ignoreCase = true) }.flatMap { it.names } }
             if (found.isEmpty()) Secondary("Такого стикера пока нет", Modifier.padding(20.dp))
             else LazyVerticalGrid(GridCells.Adaptive(84.dp), Modifier.fillMaxSize(), contentPadding = inside) { items(found) { StickerCell(it) } }
         } else key(tab) {
             val pack = catalog.packs.firstOrNull { it.id == tab }
+            val other = shared.firstOrNull { it.id == tab }
             when {
+                other != null -> LazyVerticalGrid(GridCells.Adaptive(84.dp), Modifier.fillMaxSize(), contentPadding = inside) {
+                    title(other.title)
+                    items(other.names) { StickerCell(it) }
+                }
                 pack != null -> LazyVerticalGrid(GridCells.Adaptive(84.dp), Modifier.fillMaxSize(), contentPadding = inside) {
                     title(pack.title)
                     items(pack.stickers) { StickerCell(StickerName(pack.id, it.id)) }

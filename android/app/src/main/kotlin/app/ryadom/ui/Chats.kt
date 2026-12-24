@@ -85,6 +85,7 @@ import app.ryadom.core.ContactCard
 import app.ryadom.core.Member
 import app.ryadom.core.Mentions
 import app.ryadom.core.StickerName
+import app.ryadom.core.isShared
 import app.ryadom.core.Username
 import app.ryadom.matrix.ChatMessage
 import app.ryadom.matrix.ChatTimeline
@@ -590,7 +591,7 @@ fun ChatScreen(model: AppModel, activity: MainActivity, roomId: String) {
                         }
                     }
                 }
-                if (hasPanel && recording == null && note == null) StickerPanel(model.stickers, hasStickers = editing == null && pending.isEmpty() && timeline != null, onSearch = { isSearching = it }, onEmoji = ::insert, onErase = ::erase, onSticker = ::sendSticker)
+                if (hasPanel && recording == null && note == null) StickerPanel(model.stickers, hasStickers = editing == null && pending.isEmpty() && timeline != null, onSearch = { isSearching = it }, onEmoji = ::insert, onErase = ::erase, onSticker = ::sendSticker, onCatalog = if (model.me?.canStickers == true) { { model.pages += Page.Catalog } } else null)
             }
         }
     }
@@ -617,6 +618,7 @@ private fun Bubble(model: AppModel, message: ChatMessage, showsSender: Boolean, 
     val stickers = model.stickers
     val sticker = media?.sticker
     val bigEmoji = remember(message.text, message.isContent) { if (media == null && message.isContent) BigEmoji.split(message.text) else null }
+    val opensPack = sticker?.isShared == true && model.me?.canStickers == true
     /** Стикеры и крупные эмодзи лежат прямо на фоне чата. */
     val isLoose = sticker != null || bigEmoji != null
     var turn by remember { mutableIntStateOf(0) }
@@ -634,8 +636,9 @@ private fun Bubble(model: AppModel, message: ChatMessage, showsSender: Boolean, 
             val shape = RoundedCornerShape(18.dp, 18.dp, if (own && isLast) 6.dp else 18.dp, if (!own && isLast) 6.dp else 18.dp)
             Column(
                 Modifier.widthIn(max = 520.dp).then(if (isLoose) Modifier else Modifier.shadow(.6.dp, shape).background(if (own) p.bubbleOwn else p.panel, shape).clip(shape))
-                    .combinedClickable(touch, if (isLoose) null else LocalIndication.current, onLongClickLabel = "Действия с сообщением", onLongClick = { hasMenu = message.eventId != null && message.isContent }, onClickLabel = if (isLoose) "Проиграть" else if (media?.isVoice == true) "Слушать" else if (media != null) "Открыть" else if (card != null) "Открыть профиль" else null) {
-                        if (isLoose) turn++
+                    .combinedClickable(touch, if (isLoose) null else LocalIndication.current, onLongClickLabel = "Действия с сообщением", onLongClick = { hasMenu = message.eventId != null && message.isContent }, onClickLabel = if (opensPack) "Открыть набор" else if (isLoose) "Проиграть" else if (media?.isVoice == true) "Слушать" else if (media != null) "Открыть" else if (card != null) "Открыть профиль" else null) {
+                        if (opensPack) model.shownPack = sticker.pack
+                        else if (isLoose) turn++
                         else if (media?.isVoice == true) onListen(null)
                         else if (card != null) model.openPerson(card.username, card.userId)
                         else if (media != null && message.eventId != null) if (isPicture) model.viewing = Viewing(media, model.name(message.sender), message.date) else model.openFile(media)
@@ -727,11 +730,14 @@ private fun Foot(left: @Composable () -> Unit, right: @Composable () -> Unit, bo
 @Composable
 private fun StickerPicture(model: AppModel, name: StickerName, media: Media?, turn: Int) {
     val known = model.stickers.catalog.find(name)
-    val modifier = Modifier.size(176.dp).semantics { contentDescription = if (known != null) "Стикер: ${known.text}" else "Стикер" }
+    val modifier = Modifier.size(176.dp).semantics { contentDescription = listOf("Стикер", model.stickers.title(name)).filter { it.isNotEmpty() }.joinToString(": ") }
     if (known != null) return StickerView(model.stickers, name, turn, modifier)
     var image by remember { mutableStateOf(media?.let(model.files::readyCover)) }
-    LaunchedEffect(media) { media?.let { model.files.cover(it) }?.let { image = it } }
-    Box(modifier) { image?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize()) } }
+    LaunchedEffect(media) { media?.let { model.files.cover(it) }?.let { image = it }
+        // С сервера вложение уже стёрто, а в каталоге та же картинка ещё есть: номер в имени это её отпечаток.
+        if (image == null && name.isShared && media != null && model.files.isGone(media)) image = model.stickers.picture(name)
+    }
+    Box(modifier, Alignment.Center) { if (image == null && media != null && model.files.isGone(media)) Small("Файл уже удалён с сервера"); image?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize()) } }
 }
 
 /**

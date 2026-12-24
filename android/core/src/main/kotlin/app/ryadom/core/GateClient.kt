@@ -22,6 +22,7 @@ import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 
@@ -65,6 +66,8 @@ class GateError(val code: String, @SerialName("message") val text: String) : Exc
     /** Короткое имя, пустое, пока не выбрано. `null`: прежний сервер, где все видят всех, а приглашает администратор. */
     val username: String? = null,
     val canInvite: Boolean = false,
+    /** На сервере есть общий каталог стикеров. */
+    val canStickers: Boolean = false,
 ) {
     /** Сервер знает о коротких именах и своих контактах. */
     val hasDirectory get() = username != null
@@ -150,6 +153,26 @@ class GateClient(private val server: String, private val token: (() -> String)? 
     suspend fun revokeDevice(id: String) = run("DELETE", "devices/${escape(id)}")
     suspend fun isHealthy(): Boolean = send("GET", "health", Health.serializer()).ok
 
+    // Общий каталог стикеров. Он не зашифрован: наборы видят все, кто есть в приложении, и сервер.
+
+    suspend fun packs(query: String, after: String): PackPage = send("GET", "stickers/packs?query=${escape(query)}&after=${escape(after)}", PackPage.serializer())
+    suspend fun pack(id: String): StickerPack = send("GET", "stickers/packs/${escape(id)}", StickerPack.serializer())
+    suspend fun sticker(name: StickerName): ByteArray = exchange("GET", "stickers/packs/${escape(name.pack)}/${escape(name.id)}", null)
+    suspend fun myPacks(): MyPacks = send("GET", "stickers/mine", MyPacks.serializer())
+    suspend fun addPack(id: String) = run("PUT", "stickers/mine/${escape(id)}")
+    suspend fun dropPack(id: String) = run("DELETE", "stickers/mine/${escape(id)}")
+    /** Черновик: до публикации его видит только автор. */
+    suspend fun createPack(title: String): StickerPack = send("POST", "stickers/packs", StickerPack.serializer(), buildJsonObject { put("title", title.trim()) })
+    suspend fun editPack(id: String, title: String? = null, order: List<String>? = null, published: Boolean? = null): StickerPack = send("PUT", "stickers/packs/${escape(id)}", StickerPack.serializer(), buildJsonObject {
+        if (title != null) put("title", title.trim())
+        if (order != null) { put("cover", ""); putJsonArray("order") { order.forEach { add(it) } } } // обложка всегда первая картинка
+        if (published != null) put("published", published)
+    })
+    suspend fun uploadSticker(pack: String, webp: ByteArray): StickerPack.Sticker = json.decodeFromString(StickerPack.Sticker.serializer(), exchange("POST", "stickers/packs/${escape(pack)}/stickers", webp.toRequestBody(WEBP)).decodeToString())
+    suspend fun removeSticker(name: StickerName) = run("DELETE", "stickers/packs/${escape(name.pack)}/stickers/${escape(name.id)}")
+    /** Удаляет набор у всех: свой или, у администратора, любой опубликованный. */
+    suspend fun deletePack(id: String) = run("DELETE", "stickers/packs/${escape(id)}")
+
     // Звонки
 
     suspend fun iceServers(): List<IceServer> = send("GET", "turn", Turn.serializer()).iceServers
@@ -178,23 +201,26 @@ class GateClient(private val server: String, private val token: (() -> String)? 
 
     private suspend fun run(method: String, path: String) { send(method, path, JsonObject.serializer()) }
 
-    private suspend fun <T> send(method: String, path: String, reply: DeserializationStrategy<T>, body: JsonObject? = null): T {
+    private suspend fun <T> send(method: String, path: String, reply: DeserializationStrategy<T>, body: JsonObject? = null): T =
+        json.decodeFromString(reply, exchange(method, path, body?.toString()?.toRequestBody(JSON)).decodeToString())
+
+    private suspend fun exchange(method: String, path: String, body: RequestBody?): ByteArray {
         val request = Request.Builder().url("$server/gate/v1/$path")
-            .method(method, body?.toString()?.toRequestBody(JSON) ?: if (method == "POST" || method == "PUT") ByteArray(0).toRequestBody() else null)
+            .method(method, body ?: if (method == "POST" || method == "PUT") ByteArray(0).toRequestBody() else null)
         token?.let { request.header("Authorization", "Bearer " + it()) }
-        val (code, text) = http.newCall(request.build()).await()
+        val (code, data) = http.newCall(request.build()).await()
         if (code != 200) {
-            throw runCatching { json.decodeFromString(GateError.serializer(), text) }.getOrElse { GateError("http_$code", "Сервер ответил ошибкой $code") }
+            throw runCatching { json.decodeFromString(GateError.serializer(), data.decodeToString()) }.getOrElse { GateError("http_$code", "Сервер ответил ошибкой $code") }
         }
-        return json.decodeFromString(reply, text)
+        return data
     }
 
-    private suspend fun Call.await(): Pair<Int, String> = suspendCancellableCoroutine { c ->
+    private suspend fun Call.await(): Pair<Int, ByteArray> = suspendCancellableCoroutine { c ->
         c.invokeOnCancellation { cancel() }
         enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) { if (c.isActive) c.resumeWithException(NoConnection(e)) }
             override fun onResponse(call: Call, response: Response) {
-                val result = runCatching { response.use { it.code to it.body.string() } }
+                val result = runCatching { response.use { it.code to it.body.bytes() } }
                 if (c.isActive) result.fold({ c.resume(it) }, { c.resumeWithException(NoConnection(it)) })
             }
         })
@@ -202,6 +228,7 @@ class GateClient(private val server: String, private val token: (() -> String)? 
 
     private companion object {
         val JSON = "application/json".toMediaType()
+        val WEBP = "image/webp".toMediaType()
         val json = Json { ignoreUnknownKeys = true }
         // Дольше, чем сервер держит ожидание звонка (25 секунд). Перенаправлений быть не должно.
         val http = OkHttpClient.Builder().readTimeout(Duration.ofSeconds(35)).connectTimeout(Duration.ofSeconds(15))

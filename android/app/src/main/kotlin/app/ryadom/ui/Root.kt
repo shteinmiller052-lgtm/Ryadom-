@@ -194,6 +194,7 @@ private fun Main(model: AppModel, activity: MainActivity) = BoxWithConstraints(M
             Box(Modifier.dropsKeyboard(layer.room == null)) { Deck(layer, model.below(), model::goBack) { shown -> if (shown.depth == 0) Tabs(model, activity) else Shown(model, activity, shown) } }
         }
     }
+    model.shownPack?.let { key(it) { PackSheet(model, it) } }
     model.viewing?.let { key(it) { Viewer(model, it) } }
 }
 
@@ -211,6 +212,8 @@ private fun Shown(model: AppModel, activity: MainActivity, layer: Layer) {
         is Page.Safety -> SafetyScreen(model, page.user)
         is Page.Devices -> key(page) { DevicesScreen(model, page.member) }
         is Page.Remove -> key(page) { RemoveScreen(model, page.member) }
+        Page.Catalog -> CatalogScreen(model)
+        is Page.EditPack -> EditPackScreen(model, page.id)
         Page.MyProfile -> MyProfileScreen(model)
         Page.Notifications -> NotificationCheck(model, activity)
         Page.Appearance -> AppearanceScreen(model)

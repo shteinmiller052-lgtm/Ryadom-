@@ -19,6 +19,7 @@ import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.UiObject2
 import androidx.test.uiautomator.Until
 import app.ryadom.core.*
+import app.ryadom.core.PackShelf
 import app.ryadom.core.StickerName
 import app.ryadom.matrix.*
 import java.io.ByteArrayOutputStream
@@ -844,6 +845,73 @@ class FamilyTest {
         shot("sticker-chat")
         press { label("Назад") }
         waitFor("в списке чатов подпись") { model.chats.any { it.peerId == friend.matrix.userId && it.preview == "Стикер" } }
+        packs(friend, chat)
+    }
+
+    /** Наборы, которые делают люди: чужой из каталога и свой. Начинается и заканчивается в списке чатов. */
+    private fun packs(friend: Phone, chat: ChatTimeline) {
+        val model = app.model
+        val image = Packs.fit(Photos.decode(portrait(), Packs.SIDE))
+        assertEquals("края прозрачные", 0, image.getPixel(256, 5) ushr 24)
+        val mirrored = Bitmap.createBitmap(image, 0, 0, Packs.SIDE, Packs.SIDE, android.graphics.Matrix().apply { postScale(-1f, 1f); postRotate(20f) }, true).let(Packs::fit)
+        val pack = runBlocking {
+            val id = friend.gate.createPack("Наша дача").id
+            for (one in listOf(image, mirrored)) friend.gate.uploadSticker(id, Packs.encode(one)!!) // сервер проверяет, что кодировщик телефона не добавил лишнего
+            friend.gate.editPack(id, published = true)
+        }
+        runBlocking { model.refreshPacks() }
+        press { text("Стикер") }
+        press { label("Стикеры и эмодзи") }
+        press { label("Каталог стикеров") }
+        text("Наша дача")
+        shot("catalog")
+        press { text("Наша дача") }
+        tap("Добавить себе")
+        text("Убрать из моих")
+        shot("pack")
+        waitFor("набор в панели") { model.stickers.packs.added.any { it.id == pack.id } }
+        device.pressBack()
+        press { label("Назад") }
+        press { label("Стикеры и эмодзи") }
+        val tabs = label("Недавние").visibleBounds.centerY()
+        waitFor("вкладка набора") { device.findObject(By.desc("Наша дача")) != null || device.swipe(device.displayWidth / 2, tabs, device.displayWidth / 10, tabs, 20).let { false } }
+        press { label("Наша дача") }
+        press { label("Стикер: Наша дача") }
+        waitFor("стикер из набора дошёл") { chat.messages.value.any { it.media?.sticker?.pack == pack.id && it.eventId != null } }
+        runBlocking {
+            val media = chat.messages.value.last { it.media?.sticker?.pack == pack.id }.media!!
+            val opened = File(app.cacheDir, "test/dacha.webp").also { friend.matrix.open(media, it) {} }
+            assertEquals("картинка та же, что в каталоге", media.sticker!!.id, PackShelf.idOf(opened.readBytes()))
+        }
+        shot("pack-panel")
+        device.pressBack()
+        label("Записать голосовое")
+        // Касание стикера в чате открывает набор, администратор может убрать его у всех
+        press { label("Стикер: Наша дача") }
+        tap("Убрать из каталога")
+        tap("Убрать")
+        waitFor("набор исчез") { model.stickers.packs.added.isEmpty() && friend.gate.myPacks().own.isEmpty() }
+        label("Стикер") // а отправленное осталось
+
+        val photo = File(app.cacheDir, "test/kot.jpg").apply { writeBytes(portrait()) }
+        val mine = runBlocking(Dispatchers.Main) {
+            val id = model.connect().gate.createPack("Черновик").id
+            model.stickers.packs.refresh()
+            model.stickers.packs.upload(id, listOf(android.net.Uri.fromFile(photo)))
+            id
+        }
+        press { label("Стикеры и эмодзи") }
+        press { label("Каталог стикеров") }
+        press { text("Черновик, 1 стикер") }
+        label("Картинка 1")
+        type("Мой двор")
+        shot("pack-edit")
+        press { text("Опубликовать") }
+        waitFor("опубликован под новым именем") { friend.gate.packs("мой двор", "").packs.singleOrNull()?.id == mine }
+        text("Мои наборы")
+        press { label("Назад") }
+        press { label("Назад") }
+        text("Чаты")
     }
 
     /** Группа втроём и голосовые в ней. Начинается и заканчивается в списке чатов. */

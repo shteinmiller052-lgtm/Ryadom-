@@ -133,7 +133,9 @@ class AppModel(val app: RyadomApplication, val crashes: Crashes) {
     private val settings = app.getSharedPreferences("settings", 0)
     val permissions = Permissions(app, settings)
     val player = VoicePlayer(app, scope, settings) { alert = it }
-    val stickers = Stickers(app, settings)
+    val stickers = Stickers(app, settings, Packs(app, scope) { connect().gate })
+    /** Набор стикеров, открытый поверх экрана. */
+    var shownPack by mutableStateOf<String?>(null)
     val look = Look(settings, app.packageManager.getPackageInfo(app.packageName, 0).let { @Suppress("DEPRECATION") it.versionCode })
     private var lockSetting by mutableStateOf(settings.getBoolean("lock", false))
     var lockEnabled: Boolean
@@ -584,6 +586,7 @@ class AppModel(val app: RyadomApplication, val crashes: Crashes) {
                 if (pendingClaims.isEmpty()) notices.clearClaims()
             }
             if (stage == Stage.Main && request == null) scope.launch { firstRecoveryKey() } // если при входе не хватило связи
+            if (self.canStickers) scope.launch { refreshPacks() }
             keepMedia() // большое ждёт Wi-Fi, а несообщённое серверу ждёт связи
         } catch (e: CancellationException) {
             throw e
@@ -592,6 +595,12 @@ class AppModel(val app: RyadomApplication, val crashes: Crashes) {
         } catch (e: Exception) {
             Log.w(TAG, "обновление", e)
         }
+    }
+
+    /** Наборы в панели стикеров. Об ошибке не говорим: панель работает и с прежними. */
+    suspend fun refreshPacks() {
+        if (me?.canStickers != true) return
+        try { stickers.packs.refresh() } catch (e: CancellationException) { throw e } catch (e: Exception) { Log.w(TAG, "наборы стикеров", e) }
     }
 
     /** Действие с сервером, об ошибке которого надо сказать человеку. */
@@ -724,6 +733,8 @@ class AppModel(val app: RyadomApplication, val crashes: Crashes) {
         photos.clear()
         drafts.clear()
         stickers.clear()
+        shownPack = null
+        withContext(Dispatchers.IO) { stickers.packs.wipe() }
         shared = null
         viewing = null
         player.stop()
@@ -764,6 +775,10 @@ sealed interface Page {
     data object NewGroup : Page
     /** Все люди на сервере: видит только администратор. */
     data object Everyone : Page
+    /** Общий каталог стикеров. */
+    data object Catalog : Page
+    /** Свой набор: `null`, пока он не создан. */
+    data class EditPack(val id: String?) : Page
     data object MyProfile : Page
     data object Notifications : Page
     data object Appearance : Page
