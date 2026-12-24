@@ -13,7 +13,6 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
@@ -157,7 +156,7 @@ fun FindScreen(model: AppModel, room: String) {
     LaunchedEffect(Unit) { if (search.isEmpty()) { delay(300); runCatching { focus.requestFocus() } } }
     PageFrame(model, "Поиск по переписке") {
         Column(Modifier.column().fillMaxHeight()) {
-            SearchField(search, { model.searches[room] = it }, "Слова из сообщения", Modifier.padding(8.dp).focusRequester(focus))
+            SearchField(search, { model.searches[room] = it }, Modifier.padding(8.dp).focusRequester(focus))
             LazyColumn(Modifier.weight(1f).fillMaxWidth().imePadding(), contentPadding = PaddingValues(8.dp, 0.dp, 8.dp, 24.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding())) {
                 if (hits == null) item { Small("Ищет на этом телефоне, сервер запроса не видит.", Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) }
                 else if (hits.isEmpty) item { Empty(Glyphs.Search, "Ничего не нашли", "Попробуйте другое слово или только его часть.") }
@@ -180,12 +179,7 @@ fun MediaScreen(model: AppModel, room: String) {
     var shelf by remember { mutableStateOf(Shelf.Pictures) }
     PageFrame(model, "Фото, видео и файлы") {
         Column(Modifier.column().fillMaxHeight()) {
-            Row(Modifier.fillMaxWidth().padding(8.dp).background(Theme.colors.highlight, RoundedCornerShape(14.dp)).padding(3.dp).selectableGroup(), Arrangement.spacedBy(3.dp)) {
-                for (one in Shelf.entries) Box(
-                    Modifier.weight(1f).clip(RoundedCornerShape(11.dp)).background(if (one == shelf) Theme.colors.panel else Color.Transparent).selectable(one == shelf, role = Role.Tab) { shelf = one }.heightIn(min = 42.dp).padding(horizontal = 4.dp),
-                    Alignment.Center,
-                ) { Text(one.title, color = if (one == shelf) Theme.colors.text else Theme.colors.secondary, fontSize = 14.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center) }
-            }
+            Row(Modifier.padding(horizontal = 12.dp).selectableGroup(), Arrangement.spacedBy(8.dp)) { for (one in Shelf.entries) Chip(one.title, one == shelf) { shelf = one } }
             key(shelf) { ShelfView(model, archive, shelf) }
         }
     }

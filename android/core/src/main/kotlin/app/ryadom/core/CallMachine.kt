@@ -175,4 +175,20 @@ data class CallHistoryItem(
     val isVideo: Boolean = false,
 ) {
     val isMissed get() = direction == CallMachine.Direction.incoming && reason == CallMachine.EndReason.missed
+
+    /** Строка в переписке, общая с iPhone. */
+    val line: String get() {
+        val isOutgoing = direction == CallMachine.Direction.outgoing
+        val call = if (isVideo) "видеозвонок" else "звонок"
+        val title = if (isVideo) "Видеозвонок" else "Звонок"
+        return when {
+            duration != null -> (if (isOutgoing) "Исходящий " else "Входящий ") + call
+            isMissed -> "Пропущенный $call"
+            reason == CallMachine.EndReason.failed -> "$title не состоялся"
+            reason == CallMachine.EndReason.elsewhere -> "$title принят на другом телефоне"
+            !isOutgoing -> "Отклонённый $call"
+            reason == CallMachine.EndReason.local -> "Отменённый $call"
+            else -> "$title без ответа"
+        }
+    }
 }

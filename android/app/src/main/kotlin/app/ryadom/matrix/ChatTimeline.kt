@@ -1,5 +1,7 @@
 package app.ryadom.matrix
 
+import app.ryadom.core.CallHistoryItem
+import app.ryadom.core.CallMachine
 import java.time.Duration
 import java.util.IdentityHashMap
 import app.ryadom.core.ChatOrder
@@ -54,6 +56,8 @@ data class ChatMessage(
     val event: GroupEvent? = null,
     /** Человек, которым поделились. Текст при этом остаётся тем, что видят старые версии. */
     val card: ContactCard? = null,
+    /** Звонок между сообщениями. Он есть только на этом телефоне, в чат ничего не отправляется. */
+    val call: CallHistoryItem? = null,
 ) {
     sealed interface Status {
         data object Sending : Status
@@ -68,6 +72,16 @@ data class ChatMessage(
     data class Quote(val sender: String?, val text: String, val eventId: String)
 
     companion object {
+        /** Вставляет звонки по времени. Те, что старше загруженного, ждут, пока до них долистают. */
+        fun withCalls(messages: List<ChatMessage>, calls: List<CallHistoryItem>, me: String, isWhole: Boolean): List<ChatMessage> {
+            val since = messages.firstOrNull()?.date
+            val rows = calls.filter { isWhole || since != null && it.startedAt >= since }.sortedBy { it.startedAt }.map {
+                val isOwn = it.direction == CallMachine.Direction.outgoing
+                ChatMessage("call " + it.id, null, if (isOwn) me else it.peer, isOwn, it.line, it.startedAt, isEdited = false, isContent = false, quote = null, reactions = emptyList(), status = Status.Sent, call = it)
+            }
+            return if (rows.isEmpty()) messages else ChatOrder.braid(listOf(messages, rows)) { it.date }
+        }
+
         internal fun text(type: MessageType): String = when (type) {
             is MessageType.Text -> type.content.body
             is MessageType.Emote -> type.content.body
@@ -107,6 +121,9 @@ class ChatTimeline internal constructor(val roomId: String, first: RoomTimeline,
     @Volatile private var parts = listOf(first)
     private val _messages = MutableStateFlow<List<ChatMessage>>(emptyList())
     val messages: StateFlow<List<ChatMessage>> = _messages
+    /** Начало переписки уже загружено. */
+    private val _isWhole = MutableStateFlow(false)
+    val isWhole: StateFlow<Boolean> = _isWhole
     private var work: Job? = null
 
     suspend fun open() {
@@ -166,6 +183,7 @@ class ChatTimeline internal constructor(val roomId: String, first: RoomTimeline,
         val since = parts.filter { !it.isComplete && !it.isStuck }.mapNotNull { it.messages.firstOrNull()?.date }.maxOrNull()
         val lists = parts.map { p -> if (since == null || parts.size == 1) p.messages else p.messages.filter { it.date >= since } }
         _messages.value = ChatOrder.braid(lists) { it.date }
+        _isWhole.value = parts.all { it.isComplete }
     }
 
     /** `true`, если начало переписки уже загружено. */

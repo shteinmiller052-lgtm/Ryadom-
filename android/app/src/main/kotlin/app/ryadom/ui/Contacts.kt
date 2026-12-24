@@ -63,7 +63,7 @@ fun ContactsScreen(model: AppModel, activity: MainActivity, space: PaddingValues
     fun open(user: String) { model.pages.clear(); model.pages += Page.Profile(user) }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = space) {
         item { Header("Контакты", model) { if (mayInvite) IconAction(Glyphs.Plus, "Пригласить") { isInviting = true } } }
-        if (model.contacts.isNotEmpty() || hasDirectory) item { SearchField(search, { search = it }, if (hasDirectory) "Имя или @короткое_имя" else "Найти контакт", Modifier.padding(horizontal = 8.dp).padding(bottom = 8.dp)) }
+        if (model.contacts.isNotEmpty() || hasDirectory) item { SearchField(search, { search = it }, Modifier.padding(horizontal = 8.dp).padding(bottom = 8.dp)) }
         if (search.isBlank()) {
             item { SetupCard(model) }
             items(model.pendingClaims, { it.id }) { ClaimCard(model, it) }

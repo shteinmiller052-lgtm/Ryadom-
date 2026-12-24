@@ -182,7 +182,7 @@ private fun Main(model: AppModel, activity: MainActivity) = BoxWithConstraints(M
     BackHandler(model.pages.isNotEmpty() || model.openRoom != null || model.tab != Tab.Chats) { if (model.pages.isEmpty() && model.openRoom == null) model.tab = Tab.Chats else model.goBack() }
     val layer = Layer.of(model.openRoom, model.pages)
     CompositionLocalProvider(LocalWide provides isWide) {
-        if (isWide) Row {
+        if (isWide) Row(Modifier.dropsKeyboard(layer.room == null)) {
             Box(Modifier.width(max(292.dp, full * .3f)).fillMaxHeight()) { Tabs(model, activity) }
             Box(Modifier.width(1.dp).fillMaxHeight().background(Theme.colors.line))
             Box(Modifier.weight(1f).fillMaxHeight()) {
@@ -191,7 +191,7 @@ private fun Main(model: AppModel, activity: MainActivity) = BoxWithConstraints(M
                 }
             }
         } else {
-            Deck(layer, model.below(), model::goBack) { shown -> if (shown.depth == 0) Tabs(model, activity) else Shown(model, activity, shown) }
+            Box(Modifier.dropsKeyboard(layer.room == null)) { Deck(layer, model.below(), model::goBack) { shown -> if (shown.depth == 0) Tabs(model, activity) else Shown(model, activity, shown) } }
         }
     }
     model.viewing?.let { key(it) { Viewer(model, it) } }

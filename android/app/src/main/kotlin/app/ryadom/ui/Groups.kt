@@ -77,7 +77,7 @@ private fun Choosing(model: AppModel, title: String, action: String, isReady: Bo
     Column(Modifier.column().fillMaxHeight().navigationBarsPadding().imePadding()) {
         LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(8.dp)) {
             item { top() }
-            if (all.size > 7) item { SearchField(search, { search = it }, "Поиск", Modifier.padding(horizontal = 4.dp, vertical = 8.dp)) }
+            if (all.size > 7) item { SearchField(search, { search = it }, Modifier.padding(horizontal = 4.dp, vertical = 8.dp)) }
             people(shown, chosen, onChange)
             if (all.isEmpty()) item { Empty(Glyphs.People, "Больше некого добавить", "Все ваши контакты уже здесь.") }
             else if (shown.isEmpty()) item { Empty(Glyphs.Search, "Ничего не нашлось", null) }

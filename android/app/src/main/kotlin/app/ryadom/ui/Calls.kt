@@ -16,6 +16,8 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -59,7 +61,7 @@ import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 
-private fun duration(seconds: Long) = if (seconds >= 3600) "%d:%02d:%02d".format(seconds / 3600, seconds / 60 % 60, seconds % 60) else "%d:%02d".format(seconds / 60, seconds % 60)
+fun duration(seconds: Long) = if (seconds >= 3600) "%d:%02d:%02d".format(seconds / 3600, seconds / 60 % 60, seconds % 60) else "%d:%02d".format(seconds / 60, seconds % 60)
 
 @Composable
 fun CallsScreen(model: AppModel, activity: MainActivity, space: PaddingValues) {
@@ -68,7 +70,10 @@ fun CallsScreen(model: AppModel, activity: MainActivity, space: PaddingValues) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = space) {
         item { Header("Звонки", model) }
         if (model.calls.history.isNotEmpty()) item {
-            Choice(listOf(false to "Все", true to "Пропущенные"), onlyMissed, Modifier.padding(horizontal = 8.dp).padding(bottom = 8.dp)) { onlyMissed = it }
+            Row(Modifier.padding(start = 12.dp, bottom = 4.dp).selectableGroup(), Arrangement.spacedBy(8.dp)) {
+                Chip("Все", !onlyMissed) { onlyMissed = false }
+                Chip("Пропущенные", onlyMissed) { onlyMissed = true }
+            }
         }
         items(items, { it.id }) { HistoryRow(model, activity, it) }
         if (items.isEmpty()) item { Empty(Glyphs.Phone, if (onlyMissed) "Пропущенных нет" else "Звонков пока не было", if (onlyMissed) null else "Позвонить можно из вкладки «Контакты» или из чата.") }
@@ -91,6 +96,14 @@ private fun HistoryRow(model: AppModel, activity: MainActivity, item: CallHistor
         }
         Small(brief(item.startedAt))
         Icon(if (isStranger) Glyphs.PersonAdd else if (item.isVideo) Glyphs.Video else Glyphs.Phone, null, Modifier.size(22.dp), tint = Theme.colors.link)
+    }
+}
+
+/** Небольшая капсула. Касаться можно и чуть мимо: место под пальцем больше, чем рисунок. */
+@Composable
+fun Chip(title: String, isOn: Boolean, onSelect: () -> Unit) = Box(Modifier.clip(CircleShape).selectable(isOn, role = Role.RadioButton, onClick = onSelect).heightIn(min = 44.dp), Alignment.Center) {
+    Box(Modifier.background(if (isOn) Deep else Theme.colors.field, CircleShape).heightIn(min = 30.dp).padding(horizontal = 14.dp), Alignment.Center) {
+        Text(title, fontSize = 14.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium, color = if (isOn) Color.White else Theme.colors.text, maxLines = 1)
     }
 }
 

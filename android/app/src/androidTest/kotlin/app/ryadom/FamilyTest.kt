@@ -509,6 +509,8 @@ class FamilyTest {
         type("Добро пожаловать")
         press { label("Отправить") }
         waitFor("ответ у Кати") { hers.messages.value.any { it.text == "Добро пожаловать" && it.isContent } }
+        text("Звонок без ответа")
+        dropsKeyboard()
         links(mama, hers)
         press { label("Назад") }
         search(katya, hers)
@@ -558,7 +560,7 @@ class FamilyTest {
         text("Сообщение во сне")
         shot("dark-chats")
         press { text("Сообщение во сне") }
-        text("Всё хорошо, мама!")
+        text("Пропущенный звонок") // звонки стоят в переписке между сообщениями
         shot("dark-chat")
         press { label("Назад") }
 
@@ -567,7 +569,7 @@ class FamilyTest {
         shell("wm size 1600x2560")
         shell("wm density 280")
         press { text("Сообщение во сне") }
-        text("Всё хорошо, мама!")
+        text("Пропущенный звонок") // звонки стоят в переписке между сообщениями
         shot("tablet")
         shell("wm size reset")
         shell("wm density reset")
@@ -673,6 +675,28 @@ class FamilyTest {
         text("Список покупок, строка 17") // вернулись к найденному
         press { label("Очистить") }
         text("Сообщение во сне")
+    }
+
+    /** Клавиатура уходит каждый раз, когда палец ведут вниз: и по сообщениям, и от поля ввода. */
+    private fun dropsKeyboard() {
+        fun isShown(): Boolean {
+            var isShown = false
+            instrumentation.runOnMainSync {
+                isShown = androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(androidx.test.runner.lifecycle.Stage.RESUMED)
+                    .any { androidx.core.view.ViewCompat.getRootWindowInsets(it.window.decorView)?.isVisible(androidx.core.view.WindowInsetsCompat.Type.ime()) == true }
+            }
+            return isShown
+        }
+        shell("settings put secure show_ime_with_hard_keyboard 1")
+        for (attempt in 1..4) {
+            press { field() }
+            waitFor("клавиатура открылась, раз $attempt", 40) { isShown() }
+            Thread.sleep(800)
+            if (attempt == 1) shot("keyboard")
+            val y = if (attempt % 2 == 1) device.displayHeight * 3 / 10 else steady { field().visibleBounds.centerY() }
+            device.swipe(device.displayWidth / 2, y, device.displayWidth / 2, y + device.displayHeight / 8, 12)
+            waitFor("клавиатура ушла, раз $attempt", 20) { !isShown() }
+        }
     }
 
     /** Чат закрывается пальцем слева направо. Начинается в чате, заканчивается в списке. */
@@ -966,7 +990,7 @@ class FamilyTest {
         text("Мама")
         shot("restart")
         press { text("Сообщение во сне") }
-        text("Всё хорошо, мама!")
+        text("Пропущенный звонок") // звонки стоят в переписке между сообщениями
         shot("restart-chat")
         assertEquals(4, app.model.calls.history.size)
     }

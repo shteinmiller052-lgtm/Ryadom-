@@ -1,5 +1,12 @@
 package app.ryadom.ui
 
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import kotlin.math.abs
 import android.graphics.Bitmap
 import android.provider.Settings
 import androidx.activity.ComponentActivity
@@ -252,12 +259,40 @@ fun BigField(value: String, onChange: (String) -> Unit, hint: String, modifier: 
 private fun fieldColors() = TextFieldDefaults.colors(focusedContainerColor = Theme.colors.field, unfocusedContainerColor = Theme.colors.field, cursorColor = Accent,
     focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent)
 
+/** Поиск. Капсула тонкая, а касаться можно и чуть мимо неё. */
 @Composable
-fun SearchField(value: String, onChange: (String) -> Unit, hint: String, modifier: Modifier = Modifier) = TextField(
-    value, onChange, modifier.fillMaxWidth().heightIn(min = 48.dp), placeholder = { Text(hint, color = Theme.colors.secondary) }, singleLine = true, shape = RoundedCornerShape(14.dp), colors = fieldColors(),
-    leadingIcon = { Icon(Glyphs.Search, null, Modifier.size(20.dp), tint = Theme.colors.secondary) },
-    trailingIcon = if (value.isEmpty()) null else { { IconButton({ onChange("") }) { Icon(Glyphs.Close, "Очистить", Modifier.size(18.dp), tint = Theme.colors.secondary) } } },
-)
+fun SearchField(value: String, onChange: (String) -> Unit, modifier: Modifier = Modifier) {
+    val ink = LocalTextStyle.current.copy(color = Theme.colors.text, fontSize = 16.sp, lineHeight = 20.sp)
+    BasicTextField(value, onChange, modifier.fillMaxWidth(), textStyle = ink, singleLine = true, cursorBrush = SolidColor(Accent), decorationBox = { inner ->
+        Box(Modifier.heightIn(min = 44.dp), Alignment.Center) {
+            Row(Modifier.fillMaxWidth().background(Theme.colors.field, CircleShape).heightIn(min = 36.dp).padding(start = 12.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+                Icon(Glyphs.Search, null, Modifier.size(18.dp), tint = Theme.colors.secondary)
+                Box(Modifier.weight(1f).padding(vertical = 6.dp)) { if (value.isEmpty()) Text("Найти", style = ink, color = Theme.colors.secondary); inner() }
+                if (value.isNotEmpty()) Box(Modifier.size(40.dp, 36.dp).clip(CircleShape).clickable(role = Role.Button) { onChange("") }.semantics { contentDescription = "Очистить" }, Alignment.Center) { Icon(Glyphs.Close, null, Modifier.size(16.dp), tint = Theme.colors.secondary) }
+            }
+        }
+    })
+}
+
+/** Убирает клавиатуру, когда палец ведут вниз, а если `anyWay`, то и вверх. Списку и полю движение тоже достаётся. */
+@Composable
+fun Modifier.dropsKeyboard(anyWay: Boolean): Modifier {
+    val keyboard = LocalSoftwareKeyboardController.current
+    val both by rememberUpdatedState(anyWay)
+    return pointerInput(Unit) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, PointerEventPass.Initial)
+            while (true) {
+                val change = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id } ?: break
+                if (!change.pressed) break
+                val moved = change.position - down.position
+                if (moved.getDistance() <= viewConfiguration.touchSlop) { if (change.uptimeMillis - down.uptimeMillis > viewConfiguration.longPressTimeoutMillis) break else continue } // держит: выделяет текст или пишет голосовое
+                if (abs(moved.y) > abs(moved.x) && (moved.y > 0 || both)) keyboard?.hide()
+                break
+            }
+        }
+    }
+}
 
 /** Пустой список: крупный значок, одна мысль и, если есть, одно действие. */
 @Composable

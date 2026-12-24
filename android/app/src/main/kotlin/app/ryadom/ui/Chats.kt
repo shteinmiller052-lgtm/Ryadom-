@@ -51,6 +51,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
@@ -77,6 +78,7 @@ import app.ryadom.Attachments
 import app.ryadom.MainActivity
 import app.ryadom.Page
 import app.ryadom.core.BigEmoji
+import app.ryadom.core.CallHistoryItem
 import app.ryadom.core.ChatOrder
 import app.ryadom.core.ChatSummary
 import app.ryadom.core.ContactCard
@@ -154,7 +156,7 @@ fun ChatsScreen(model: AppModel, activity: MainActivity, space: PaddingValues) {
     Box(Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize().layerBackdrop(glass).background(canvas), contentPadding = PaddingValues(space.start(), space.calculateTopPadding(), space.start(), space.calculateBottomPadding() + 72.dp)) {
             item { Header("Чаты", model) }
-            if (model.chats.isNotEmpty() || hasDirectory) item { SearchField(search, { model.searches[""] = it }, if (hasDirectory) "Имя, @имя или сообщение" else "Имя или сообщение", Modifier.padding(horizontal = 8.dp).padding(bottom = 8.dp)) }
+            if (model.chats.isNotEmpty() || hasDirectory) item { SearchField(search, { model.searches[""] = it }, Modifier.padding(start = 8.dp, end = 8.dp, bottom = 8.dp)) }
             if (search.isBlank()) {
                 item { UpdateCard(model, activity) }
                 item { SetupCard(model) }
@@ -323,9 +325,13 @@ fun ChatScreen(model: AppModel, activity: MainActivity, roomId: String) {
     var topHeight by remember { mutableStateOf(90.dp) }
     var bottomHeight by remember { mutableStateOf(90.dp) }
     val messages = timeline?.messages?.collectAsState()?.value.orEmpty()
-    val latest by rememberUpdatedState(messages)
     val summary = model.chats.firstOrNull { roomId in it.rooms }
     val peerId = summary?.peerId
+    /** Переписка вместе со звонками. */
+    val isWhole = timeline?.isWhole?.collectAsState()?.value == true
+    val history = model.calls.history
+    val feed = remember(messages, history, peerId, isWhole) { if (peerId == null) messages else ChatMessage.withCalls(messages, history.filter { it.peer == peerId }, model.me?.userId.orEmpty(), isWhole) }
+    val latest by rememberUpdatedState(feed)
     val peer = peerId?.let(model::member)
     /** Пишет тот, кого в контактах нет. */
     val stranger = peerId?.takeIf { peer == null && model.me?.hasDirectory == true }
@@ -441,7 +447,7 @@ fun ChatScreen(model: AppModel, activity: MainActivity, roomId: String) {
     val glass = rememberLayerBackdrop()
     Box(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize().layerBackdrop(glass).chatWall(model.look.pattern), Alignment.TopCenter) {
-            val lines = messages.asReversed() // снизу вверх: новые сообщения всегда у поля ввода
+            val lines = feed.asReversed() // снизу вверх: новые сообщения всегда у поля ввода
             LazyColumn(Modifier.widthIn(max = 824.dp).fillMaxSize(), list, PaddingValues(12.dp, topHeight + 6.dp, 12.dp, bottomHeight + 4.dp), reverseLayout = true) {
                 itemsIndexed(lines, { _, m -> m.id }) { i, message ->
                     val older = lines.getOrNull(i + 1)
@@ -459,6 +465,10 @@ fun ChatScreen(model: AppModel, activity: MainActivity, roomId: String) {
                             return@Column
                         }
                         Spacer(Modifier.height(if (isFirst) 10.dp else 3.dp))
+                        if (message.call != null) {
+                            CallBubble(message, message.call, isLast) { if (peer != null) activity.call(peer, message.call.isVideo) else peerId?.let { model.pages += Page.Profile(it) } }
+                            return@Column
+                        }
                         Bubble(model, message, showsSender = message.sender != peerId && isFirst, isLast = isLast, isGlowing = message.eventId != null && message.eventId == glowing,
                             isPinned = pins.any { it.eventId == message.eventId },
                             onPin = if (canPin) { on -> message.eventId?.let { id -> act { it.pin(id, on) } } } else null,
@@ -479,7 +489,7 @@ fun ChatScreen(model: AppModel, activity: MainActivity, roomId: String) {
             LaunchedEffect(list) { list.interactionSource.interactions.collect { if (it is DragInteraction.Start) follows = false } }
             LaunchedEffect(list) { snapshotFlow { list.firstVisibleItemIndex == 0 && !list.isScrollInProgress }.collect { if (it) follows = true } }
             var newest by remember { mutableStateOf<String?>(null) }
-            LaunchedEffect(messages.lastOrNull()?.id) {
+            LaunchedEffect(feed.lastOrNull()?.id) {
                 val arrived = lines.indexOfFirst { it.id == newest }.coerceAtLeast(0)
                 newest = lines.firstOrNull()?.id
                 if (follows || lines.firstOrNull()?.isOwn == true || list.firstVisibleItemIndex <= arrived + 1) { follows = true; list.animateScrollToItem(0) }
@@ -825,6 +835,27 @@ private fun Mark(message: ChatMessage, onPhoto: Boolean = false) {
 }
 
 private val InputShape = RoundedCornerShape(28.dp)
+
+/** Звонок в переписке: справа свой, слева чужой. Касание перезванивает. */
+@Composable
+private fun CallBubble(message: ChatMessage, call: CallHistoryItem, isLast: Boolean, onClick: () -> Unit) {
+    val p = Theme.colors
+    val own = message.isOwn
+    val shape = RoundedCornerShape(18.dp, 18.dp, if (own && isLast) 6.dp else 18.dp, if (!own && isLast) 6.dp else 18.dp)
+    Row(Modifier.fillMaxWidth(), if (own) Arrangement.End else Arrangement.Start) {
+        Row(Modifier.shadow(.6.dp, shape).background(if (own) p.bubbleOwn else p.panel, shape).clip(shape).clickable(onClickLabel = "Перезвонить", role = Role.Button, onClick = onClick).padding(start = 12.dp, end = 8.dp, top = 8.dp, bottom = 8.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
+            Column(Modifier.weight(1f, fill = false)) {
+                Text(message.text, color = if (call.isMissed) Danger else p.text, fontWeight = FontWeight.Medium)
+                Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                    val faint = if (own) p.bubbleOwnDim else p.secondary
+                    Icon(if (own) Glyphs.Outgoing else Glyphs.Incoming, null, Modifier.size(14.dp), tint = if (call.isMissed) Danger else faint)
+                    Text(listOfNotNull(time(message.date), call.duration?.let(::duration)).joinToString(", "), color = faint, fontSize = 13.sp, lineHeight = 18.sp, style = Tabular)
+                }
+            }
+            Box(Modifier.size(38.dp).background(p.link.copy(alpha = .12f), CircleShape), Alignment.Center) { Icon(if (call.isVideo) Glyphs.Video else Glyphs.Phone, null, Modifier.size(20.dp), tint = p.link) }
+        }
+    }
+}
 
 /** Пузырь для экрана «Оформление». */
 @Composable

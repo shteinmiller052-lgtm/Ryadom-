@@ -123,7 +123,7 @@ fun StickerPanel(stickers: Stickers, hasStickers: Boolean, onSearch: (Boolean) -
     Column(Modifier.fillMaxWidth().height(if (search != null) 216.dp else 316.dp).glass(RoundedCornerShape(28.dp))) {
         val query = search
         if (query != null) Row(Modifier.padding(start = 8.dp, top = 8.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            SearchField(query, { search = it }, "Найти стикер", Modifier.weight(1f))
+            SearchField(query, { search = it }, Modifier.weight(1f))
             IconAction(Glyphs.Close, "Закрыть поиск", shape = CircleShape, tint = Theme.colors.text) { look(null) }
         } else Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), Arrangement.spacedBy(2.dp), Alignment.CenterVertically) {

@@ -110,7 +110,7 @@ fun ContactSheet(model: AppModel, onClose: () -> Unit, onPick: (ContactCard) -> 
     val cards = (model.contacts.sortedWith(ByRank).map { it.userId } + listOfNotNull(model.me?.userId)).mapNotNull(model::card)
     LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(start = 8.dp, end = 8.dp, bottom = 24.dp)) {
         item { Title("Чьим контактом поделиться", Modifier.padding(start = 12.dp, bottom = 8.dp)) }
-        if (cards.size > 7) item { SearchField(search, { search = it }, "Имя или @короткое_имя", Modifier.padding(8.dp)) }
+        if (cards.size > 7) item { SearchField(search, { search = it }, Modifier.padding(8.dp)) }
         items(cards.filter { Username.matches(search, it.name, it.username) }, { it.userId }) { card ->
             Row(Modifier.fillMaxWidth().clip(CardShape).clickable { onClose(); onPick(card) }.padding(horizontal = 12.dp, vertical = 8.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
                 Avatar(card.name, card.userId, 42.dp)
@@ -314,7 +314,7 @@ fun ShareScreen(model: AppModel) = PageFrame(model, "Кому отправить
             val what = model.shared
             Secondary(if (what?.card != null) "${what.card.body}. Карточка отправится сразу." else if (what?.text != null) "Текст можно будет поправить перед отправкой." else "Файлов: ${what?.files?.size ?: 0}. Перед отправкой их можно посмотреть.", Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
         }
-        if (model.contacts.size > 7) item { SearchField(search, { search = it }, "Поиск", Modifier.padding(8.dp)) }
+        if (model.contacts.size > 7) item { SearchField(search, { search = it }, Modifier.padding(8.dp)) }
         items(model.chats.filter { it.isGroup && (search.isBlank() || it.title.contains(search.trim(), ignoreCase = true)) }, { it.id }) { group ->
             Row(Modifier.fillMaxWidth().clip(CardShape).clickable { model.share(group.id) }.padding(horizontal = 12.dp, vertical = 8.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
                 Avatar(group.title, group.id, 42.dp)
