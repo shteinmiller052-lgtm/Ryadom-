@@ -21,6 +21,7 @@ type App struct {
 	calls    *Calls
 	limit    *Limiter
 	search   *Limiter // поиск по короткому имени, на человека
+	uploads  *Limiter // картинки стикеров, на человека
 	presence *Presence
 	log      *slog.Logger
 	now      func() time.Time
@@ -61,6 +62,18 @@ func (a *App) fail(w http.ResponseWriter, err error) {
 		code, status, msg = "admin_contact", 409, err.Error()
 	case errors.Is(err, errNotContact):
 		code, status, msg = "not_contact", 403, err.Error()
+	case errors.Is(err, errStickerImage):
+		code, status, msg = "sticker_bad_image", 422, err.Error()
+	case errors.Is(err, errStickerSize):
+		code, status, msg = "sticker_too_big", 413, err.Error()
+	case errors.Is(err, errStickerLast):
+		code, status, msg = "sticker_last", 409, err.Error()
+	case errors.Is(err, errStickerEmpty):
+		code, status, msg = "sticker_empty", 409, err.Error()
+	case errors.Is(err, errStickerLimit):
+		code, status, msg = "sticker_limit", 409, err.Error()
+	case errors.Is(err, errStickerFull):
+		code, status, msg = "sticker_storage_full", 507, err.Error()
 	case errors.Is(err, errTooMany):
 		code, status, msg = "rate_limited", 429, err.Error()
 	case errors.Is(err, errCode):
@@ -161,13 +174,19 @@ func (a *App) authed(admin bool, h func(session, http.ResponseWriter, *http.Requ
 
 func (a *App) me(s session) any {
 	return map[string]any{"userId": s.UserID, "displayName": s.DisplayName, "role": s.Role, "deviceId": s.DeviceID, "familyName": a.cfg.FamilyName, "canRename": true,
-		"username": s.Username, "canInvite": true}
+		"username": s.Username, "canInvite": true, "canStickers": true}
 }
 
 func (a *App) reply(w http.ResponseWriter) func(any, error) {
 	return func(v any, err error) {
 		if err != nil {
 			a.fail(w, err)
+			return
+		}
+		if image, ok := v.(picture); ok {
+			w.Header().Set("Content-Type", "image/webp")
+			w.Header().Set("Cache-Control", "private, max-age=31536000, immutable")
+			_, _ = w.Write(image)
 			return
 		}
 		if v == nil {
@@ -476,9 +495,10 @@ func (a *App) routes() http.Handler {
 			_, _ = a.store.db.Exec(`UPDATE members SET removed_at=NULL WHERE user_id=?`, u) // чтобы можно было повторить
 			return nil, err
 		}
-		return nil, nil
+		return nil, a.store.dropStickersOf(u)
 	}))
 	a.mediaRoutes(m)
+	a.stickerRoutes(m)
 	return m
 }
 

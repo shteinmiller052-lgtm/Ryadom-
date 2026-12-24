@@ -100,6 +100,11 @@ final class AppModel {
     var unread: Int { visibleChats.reduce(0) { $0 + $1.unread } }
     /// Писать можно любому найденному, а звонить только своим контактам. То же правило проверяет сервер.
     func canCall(_ user: String) -> Bool { me?.canInvite != true || isContact(user) }
+    /// Перезвонить из истории: на вкладке «Звонки» или из переписки.
+    func callBack(_ item: CallHistoryItem) {
+        guard let member = person(item.peer) else { return }
+        if canCall(member.userId) { calls.start(to: member, video: item.isVideo == true) } else { calls.notice = "Чтобы позвонить, сначала добавьте человека в контакты." }
+    }
     func isContact(_ user: String) -> Bool { members.contains { $0.userId == user } }
     func name(of user: String) -> String { person(user)?.displayName ?? "Участник" }
 

@@ -186,3 +186,30 @@ public struct CallHistoryItem: Codable, Identifiable, Equatable, Sendable {
         self.isVideo = isVideo
     }
 }
+
+extension CallHistoryItem {
+    /// Подпись звонка в переписке.
+    public var title: String {
+        let what = isVideo == true ? "видеозвонок" : "звонок"
+        if duration != nil { return (direction == .outgoing ? "Исходящий " : "Входящий ") + what }
+        if isMissed { return "Пропущенный " + what }
+        let plain = isVideo == true ? "Видеозвонок" : "Звонок"
+        return switch reason {
+        case .local where direction == .outgoing: "Отменённый " + what
+        case .local, .declined: "Отклонённый " + what
+        case .elsewhere: plain + " принят на другом телефоне"
+        case .failed, .insecure: plain + " не состоялся"
+        case .missed, .remote: plain + " без ответа"
+        }
+    }
+
+    /// Куда поставить звонки среди сообщений: номер сообщения, перед которым стоит звонок, в порядке времени.
+    /// Звонок старше первого загруженного сообщения ждёт, пока догрузят историю.
+    public static func places(of calls: [CallHistoryItem], among dates: [Date], isWhole: Bool) -> [(before: Int, call: CallHistoryItem)] {
+        var next = 0
+        return calls.sorted { $0.startedAt < $1.startedAt }.compactMap { call in
+            while next < dates.count, dates[next] <= call.startedAt { next += 1 }
+            return next == 0 && !isWhole ? nil : (next, call)
+        }
+    }
+}

@@ -127,7 +127,7 @@ struct ContactPicker: View {
             .listStyle(.plain).clearList()
             .overlay { if people.isEmpty { ContentUnavailableView.search(text: search) } }
             .navigationTitle("Чей контакт отправить").navigationBarTitleDisplayMode(.inline)
-            .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: "Имя или @короткое_имя")
+            .searchField($search)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Отмена") { dismiss() } } }
             .unnamedAlert($isUnnamed)
         }
@@ -186,7 +186,7 @@ private struct ChatPicker: View {
                 if model.visibleChats.isEmpty { ContentUnavailableView("Чатов пока нет", systemImage: "bubble.left") } else if chats.isEmpty { ContentUnavailableView.search(text: search) }
             }
             .navigationTitle("Кому отправить").navigationBarTitleDisplayMode(.inline)
-            .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: "Поиск")
+            .searchField($search)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Отмена") { dismiss() } } }
         }
     }

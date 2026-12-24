@@ -12,18 +12,11 @@ struct CallsScreen: View {
         NavigationStack {
             List {
                 if !model.calls.history.isEmpty {
-                    Picker("Какие звонки показать", selection: $onlyMissed) {
-                        Text("Все").tag(false)
-                        Text("Пропущенные").tag(true)
-                    }
-                    .pickerStyle(.segmented).labelsHidden()
-                    .padding(.horizontal, 8).padding(.bottom, 8).plainRow()
+                    Chips(items: [(false, "Все"), (true, "Пропущенные")], chosen: $onlyMissed).padding(.horizontal, 8).plainRow()
                 }
                 ForEach(items) { item in
                     Button {
-                        if let member = model.person(item.peer) {
-                            if model.canCall(member.userId) { model.calls.start(to: member, video: item.isVideo == true) } else { model.calls.notice = "Чтобы позвонить, сначала добавьте человека в контакты." }
-                        }
+                        model.callBack(item)
                     } label: { row(item) }
                         .buttonStyle(RowButton()).accessibilityHint("Позвонить").plainRow()
                 }
