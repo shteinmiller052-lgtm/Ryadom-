@@ -21,7 +21,7 @@ app=build/sim/Build/Products/Debug-iphonesimulator/Ryadom.app
 id=$(plutil -extract CFBundleIdentifier raw $app/Info.plist)
 
 shoot() { # устройство, имя файла, тема, экран
-  limit 60 xcrun simctl launch --terminate-running-process "$1" "$id" -demo YES -theme "$3" -screen "$4" > $out/launch.log 2>&1 || { say "не запустилось: $2"; cat $out/launch.log; }
+  limit 60 xcrun simctl launch --terminate-running-process "$1" "$id" -demo YES -theme "$3" -screen "$4" ${6:-} > $out/launch.log 2>&1 || { say "не запустилось: $2"; cat $out/launch.log; }
   sleep "${5:-5}"
   limit 40 xcrun simctl io "$1" screenshot "$out/$2.png" > /dev/null 2>&1 || say "нет снимка: $2"
 }
@@ -30,7 +30,9 @@ limit 120 xcrun simctl install "$phone" $app; say "установлено: $?"
 xcrun simctl status_bar "$phone" override --time 9:41 || true
 shoot "$phone" light-call light call 30 # первый запуск самый медленный
 sleep 5; xcrun simctl io "$phone" screenshot $out/light-call-later.png
-for s in ${SCREENS:-stickers panel panelemoji panelovoshi emoji0 emoji1 reactions about}; do shoot "$phone" light-$s light $s 28; done
+for s in ${SCREENS:-panel panelemoji panelovoshi edited stickers}; do shoot "$phone" light-$s light $s 28; done
+# Самый крупный из обычных размеров шрифта системы.
+shoot "$phone" light-editedbig light editedbig 28 "-UIPreferredContentSizeCategoryName UICTContentSizeCategoryXXXL"
 
 # Настоящие нажатия: отправка и завершение звонка у края кнопок.
 xctest=$(ls build/sim/Build/Products/*.xctestrun | head -1)
