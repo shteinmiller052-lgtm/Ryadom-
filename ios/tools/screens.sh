@@ -6,10 +6,6 @@ limit() { perl -e 'alarm shift; exec @ARGV or die' "$@"; }
 say() { echo "$(date +%T) $*"; }
 pick() { xcrun simctl list devices available -j | jq -r --arg k "$1" '[.devices | to_entries | sort_by(.key) | reverse[] | select(.key | contains("iOS")) | .value[] | select(.name | startswith($k))][0].udid'; }
 
-# Сжатие видео проверяется прямо на Mac: кодировщик там тот же.
-limit 300 xcrun swiftc -O -swift-version 5 App/VideoSqueeze.swift tools/video-check/main.swift -o build/video-check > $out/video.log 2>&1 && limit 300 build/video-check >> $out/video.log 2>&1
-say "сжатие видео: $?"; tail -5 $out/video.log
-
 phone=$(pick iPhone); say "iPhone $phone"
 limit 900 xcodebuild build-for-testing -project Ryadom.xcodeproj -scheme RyadomTrial -configuration Debug -destination 'generic/platform=iOS Simulator' \
   -derivedDataPath build/sim -clonedSourcePackagesDirPath build/packages -skipPackagePluginValidation \

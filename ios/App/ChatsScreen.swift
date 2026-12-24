@@ -997,8 +997,7 @@ struct Bubble<Menu: View>: View {
                     }
                 if let caption = attachment.caption { words(caption).frame(maxWidth: isPicture ? attachment.shownSize.width - 16 : nil, alignment: .leading) }
             } else if let contact = message.contact {
-                ContactCardView(card: contact)
-                if !hasFooter { meta.frame(maxWidth: .infinity, alignment: .trailing) }
+                ContactCardView(card: contact).overlay(alignment: .bottomTrailing) { if !hasFooter { meta } }
             } else { words(message.text) }
             if !message.reactions.isEmpty { reactions.frame(maxWidth: isPicture ? message.attachment.map { $0.shownSize.width - 16 } : nil, alignment: .leading) }
         }

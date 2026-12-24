@@ -77,7 +77,7 @@ struct ContactCardView: View {
                 }
                 Text("Открыть профиль").font(.subheadline.weight(.semibold)).foregroundStyle(Color.link)
             }
-            .frame(minWidth: 190, alignment: .leading)
+            .frame(minWidth: 216, alignment: .leading) // справа внизу место под время
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
