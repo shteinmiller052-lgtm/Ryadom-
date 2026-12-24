@@ -1,5 +1,6 @@
 #if DEBUG
 import Foundation
+import RyadomCore
 
 // Образцы для снимков экранов в проверке. В сборку для людей не попадают.
 extension ChatSummary {
@@ -9,16 +10,16 @@ extension ChatSummary {
 }
 
 extension ChatMessage {
-    public init(sample id: String, from sender: String, isOwn: Bool, _ text: String, date: Date, quote: Quote? = nil, reactions: [Reaction] = [], attachment: Attachment? = nil, isEdited: Bool = false, status: Status = .read) {
+    public init(sample id: String, from sender: String, isOwn: Bool, _ text: String, date: Date, quote: Quote? = nil, reactions: [Reaction] = [], attachment: Attachment? = nil, contact: ContactCard? = nil, isEdited: Bool = false, status: Status = .read) {
         self.init(id: id, eventID: "$" + id, sender: sender, isOwn: isOwn, text: text, date: date, isEdited: isEdited, isContent: true,
-                  quote: quote, reactions: reactions, attachment: attachment, event: nil, progress: nil, status: status)
+                  quote: quote, reactions: reactions, attachment: attachment, contact: contact, event: nil, progress: nil, status: status)
     }
 }
 
 extension ChatMessage {
     public init(sample id: String, from sender: String, _ event: GroupEvent, date: Date) {
         self.init(id: id, eventID: nil, sender: sender, isOwn: false, text: "", date: date, isEdited: false, isContent: false,
-                  quote: nil, reactions: [], attachment: nil, event: event, progress: nil, status: .sent)
+                  quote: nil, reactions: [], attachment: nil, contact: nil, event: event, progress: nil, status: .sent)
     }
 }
 
@@ -39,6 +40,6 @@ extension Attachment {
     }
 }
 
-extension ChatMessage.Quote { public init(sampleFrom sender: String, _ text: String) { self.init(sender: sender, text: text) } }
+extension ChatMessage.Quote { public init(sampleFrom sender: String, _ text: String, of eventID: String? = nil) { self.init(sender: sender, text: text, eventID: eventID) } }
 extension ChatMessage.Reaction { public init(sample emoji: String, count: Int = 1, isMine: Bool = false) { self.init(emoji: emoji, count: count, isMine: isMine) } }
 #endif

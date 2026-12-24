@@ -56,6 +56,7 @@ struct ProfileScreen: View {
                         InfoRow(icon: "camera", title: isMine ? "Заменить фото для себя" : "Поставить фото для себя",
                                 detail: "Увидите только вы, у других ничего не изменится")
                     }
+                    ShareContactRow(member: member) { dismiss() }
                     if isMine {
                         Button { photos.choose(nil, for: member.userId) } label: { InfoRow(icon: "trash", title: "Убрать фото для себя", tint: .danger) }
                     }
@@ -293,6 +294,7 @@ struct SafetyScreen: View {
 /// Своя страница: фото, которое видят все.
 struct MyProfileScreen: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
     @State private var isPicking = false
     @State private var isBusy = false
     @State private var isRenaming = false
@@ -320,6 +322,7 @@ struct MyProfileScreen: View {
                     let hasPhoto = PhotoStore.shared.image(of: me.userId) != nil
                     Button { isPicking = true } label: { InfoRow(icon: "camera", title: hasPhoto ? "Заменить фото" : "Выбрать фото", detail: "Его увидят все контакты") }
                     if hasPhoto { Button { save(nil) } label: { InfoRow(icon: "trash", title: "Убрать фото", tint: .danger) } }
+                    if let mine = model.members.first(where: { $0.userId == me.userId }) { ShareContactRow(member: mine) { dismiss() } }
                     if let birthday = model.members.first(where: { $0.userId == me.userId })?.birthday {
                         InfoRow(icon: "gift", title: birthday.withYear, detail: "День рождения " + Birthday.left(birthday.daysLeft()))
                     }

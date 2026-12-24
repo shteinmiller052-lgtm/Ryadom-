@@ -188,7 +188,7 @@ extension Date {
 
 extension Locale { static let russian = Locale(identifier: "ru_RU") }
 
-private struct PersonLabel: View {
+struct PersonLabel: View {
     let member: Member
 
     var body: some View {
@@ -244,6 +244,10 @@ final class ChatModel {
     private(set) var isReady = false
     private(set) var changed: [String] = []
     private(set) var roomChange: RoomChange?
+    private(set) var pinned: [ChatMessage] = []
+    private(set) var canPin = false
+    /// Идёт поиск старого сообщения, которое ещё не загружено.
+    private(set) var isSeeking = false
     var error: String?
     private var session: MatrixSession?
     private var timeline: Dialog?
@@ -255,6 +259,7 @@ final class ChatModel {
             messages = Demo.messages(in: rooms.first ?? "")
             if Demo.screen == "newcomers" { roomChange = .newcomers(["@anna", "@liza"]) }
             if Demo.screen == "intruder" { roomChange = .strangers(["@oleg"]) }
+            if Demo.screen == "contact" { pinned = [messages[0], messages[12]]; canPin = true }
             isReady = true
             return
         }
@@ -272,6 +277,8 @@ final class ChatModel {
             changed = await timeline?.changedIdentities() ?? []
             await checkPeople()
             await timeline?.markRead()
+            try await timeline?.observePinned { list in Task { @MainActor [weak self] in self?.pinned = list } }
+            canPin = await timeline?.canPin() ?? false
         } catch is CancellationError {} catch { self.error = error.userText }
     }
 
@@ -308,6 +315,25 @@ final class ChatModel {
                 onError()
             }
         }
+    }
+
+    /// Находит сообщение, догружая историю назад, пока оно не встретится.
+    /// - Returns: номер строки ленты или `nil`, если сообщения нет.
+    func seek(_ eventID: String) async -> String? {
+        func row() -> String? { messages.first { $0.eventID == eventID }?.id }
+        if let id = row() { return id }
+        guard let timeline, !isSeeking else { return nil }
+        isSeeking = true
+        defer { isSeeking = false }
+        do {
+            while !Task.isCancelled {
+                let isStart = try await timeline.loadOlder()
+                try await Task.sleep(for: .milliseconds(150)) // лента приходит следом за ответом
+                if let id = row() { return id }
+                if isStart { error = "Этого сообщения здесь больше нет."; return nil }
+            }
+        } catch is CancellationError {} catch { self.error = error.userText }
+        return nil
     }
 
     /// Голосовое сразу за данным, если следующее сообщение тоже голосовое.
@@ -424,6 +450,11 @@ struct ChatScreen: View {
     @State private var shift: CGFloat = 0
     @State private var showsPanel = false
     @State private var reacting: ChatMessage?
+    @State private var person: Member?
+    @State private var showsContacts = false
+    @State private var flashed: String?
+    @State private var isAtEnd = true
+    @State private var jump: Task<Void, Never>?
     @FocusState private var isTyping: Bool
     /// Группа, из которой нас удалили, исчезает из списка, и чат закрывается.
     @State private var wasInGroup = false
@@ -437,10 +468,21 @@ struct ChatScreen: View {
     private var canSend: Bool { chat.isReady && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     var body: some View {
+        ScrollViewReader { proxy in
+            thread(proxy)
+                .environment(\.openPerson) { open($0) }
+        }
+    }
+
+    private func thread(_ proxy: ScrollViewProxy) -> some View {
         ScrollView {
             LazyVStack(spacing: 0) {
                 Color.clear.frame(height: 1).onAppear { chat.loadOlder() }
-                ForEach(Array(chat.messages.enumerated()), id: \.element.id) { index, message in row(index, message) }
+                ForEach(Array(chat.messages.enumerated()), id: \.element.id) { index, message in
+                    row(index, message) { seek($0, proxy) }
+                        .background(Color.accent.opacity(flashed == message.id ? 0.18 : 0).padding(.horizontal, -12))
+                }
+                Color.clear.frame(height: 1).id(Self.end).onAppear { isAtEnd = true }.onDisappear { isAtEnd = false }
             }
             .padding(.horizontal, 12).padding(.bottom, 8)
             .frame(maxWidth: 824)
@@ -450,8 +492,17 @@ struct ChatScreen: View {
         .defaultScrollAnchor(.bottom)
         .scrollDismissesKeyboard(.interactively)
         .background(ChatWall())
+        .overlay(alignment: .bottomTrailing) { if !isAtEnd { downButton(proxy) } }
+        .overlay(alignment: .top) { if chat.isSeeking { seeking } }
         .safeAreaInset(edge: .bottom, spacing: 0) { bottom }
-        .safeAreaInset(edge: .top) { if let peer { StrangerBar(member: peer) } }
+        .safeAreaInset(edge: .top) {
+            VStack(spacing: 0) {
+                if let peer { StrangerBar(member: peer) }
+                if !chat.pinned.isEmpty {
+                    PinnedBar(pinned: chat.pinned, canPin: chat.canPin, open: { if let id = $0.eventID { seek(id, proxy) } }, unpin: { pin($0, false) })
+                }
+            }
+        }
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -475,6 +526,9 @@ struct ChatScreen: View {
         .quickLookPreview($preview)
         .sheet(isPresented: $attach.isShown, onDismiss: attach.cancel) { attachSheet }
         .sheet(isPresented: $showsProfile) { profileSheet }
+        .sheet(item: $person) { PersonSheet(member: $0) }
+        .sheet(isPresented: $showsContacts) { ContactPicker { send($0) } }
+        .onDisappear { jump?.cancel() }
         .sheet(item: $reacting) { message in ReactionSheet { emoji in if let id = message.eventID { chat.act { try await $0.react(id, emoji: emoji) } } } }
         .confirmationDialog("Удалить сообщение у всех?", isPresented: Binding(get: { toDelete != nil }, set: { if !$0 { toDelete = nil } }), titleVisibility: .visible) {
             Button("Удалить у всех", role: .destructive) {
@@ -484,11 +538,71 @@ struct ChatScreen: View {
         .alert("Рядом", isPresented: Binding(get: { chat.error != nil }, set: { if !$0 { chat.error = nil } })) { Button("Понятно") {} } message: { Text(chat.error ?? "") }
     }
 
-    @ViewBuilder private func row(_ index: Int, _ message: ChatMessage) -> some View {
+    private static let end = "end"
+
+    private func open(_ link: PersonLink) {
+        Task {
+            switch await model.person(at: link) {
+            case let .success(found): person = found
+            case let .failure(reason): chat.error = reason.text
+            }
+        }
+    }
+
+    /// Прокручивает к сообщению и на секунду подсвечивает его.
+    private func seek(_ eventID: String, _ proxy: ScrollViewProxy) {
+        jump?.cancel()
+        jump = Task {
+            guard let id = await chat.seek(eventID) else { return }
+            withAnimation(still ? nil : .snappy(duration: 0.3)) { proxy.scrollTo(id, anchor: .center) }
+            try? await Task.sleep(for: .milliseconds(400))
+            proxy.scrollTo(id, anchor: .center) // высота далёких строк сначала приблизительная
+            withAnimation(still ? nil : .easeIn(duration: 0.15)) { flashed = id }
+            try? await Task.sleep(for: .seconds(1))
+            withAnimation(still ? nil : .easeOut(duration: 0.4)) { flashed = nil }
+        }
+    }
+
+    private func pin(_ message: ChatMessage, _ isOn: Bool) {
+        guard let id = message.eventID else { return }
+        if isOn, chat.pinned.count >= 50 { chat.error = "Закрепить можно не больше 50 сообщений."; return }
+        chat.act { try await $0.pin(id, isOn) }
+    }
+
+    private func send(_ card: ContactCard) {
+        let reply = replyTo?.eventID
+        chat.act { try await $0.send(card, replyTo: reply) }
+        replyTo = nil
+        sent += 1
+    }
+
+    private var seeking: some View {
+        HStack(spacing: 10) {
+            ProgressView()
+            Text("Ищем сообщение…").font(.footnote.weight(.medium)).foregroundStyle(Color.ink)
+            Button("Отмена") { jump?.cancel() }.font(.footnote.weight(.semibold)).foregroundStyle(Color.link).frame(minHeight: 44)
+        }
+        .padding(.horizontal, 16).glass(Capsule()).padding(.top, 8)
+    }
+
+    private func downButton(_ proxy: ScrollViewProxy) -> some View {
+        Button {
+            jump?.cancel()
+            withAnimation(still ? nil : .snappy(duration: 0.3)) { proxy.scrollTo(Self.end, anchor: .bottom) }
+        } label: {
+            Image(systemName: "chevron.down").font(.system(size: 18, weight: .semibold)).foregroundStyle(Color.link).frame(width: 44, height: 44).contentShape(Circle())
+        }
+        .buttonStyle(PressButton())
+        .glass(Circle())
+        .padding(12)
+        .accessibilityLabel("Вниз")
+    }
+
+    @ViewBuilder private func row(_ index: Int, _ message: ChatMessage, seek: @escaping (String) -> Void) -> some View {
         let isFirst = startsGroup(index), isLast = index == chat.messages.count - 1 || startsGroup(index + 1)
         if startsDay(index) { DayMark(date: message.date) }
         if let event = message.event { EventMark(text: model.text(event, by: message.sender)) } else {
-            bubble(message, isFirst: isFirst, isLast: isLast)
+            bubble(message, isFirst: isFirst, isLast: isLast, seek: seek)
                 .padding(.leading, isGroup && !message.isOwn ? 38 : 0)
                 .overlay(alignment: .bottomLeading) {
                     if isGroup, !message.isOwn, isLast { Avatar(name: model.name(of: message.sender), id: message.sender, size: 32) }
@@ -497,8 +611,8 @@ struct ChatScreen: View {
         }
     }
 
-    private func bubble(_ message: ChatMessage, isFirst: Bool, isLast: Bool) -> some View {
-        Bubble(message: message, showsSender: isGroup && isFirst, isLast: isLast, menu: { menu(message) }, open: { open($0) },
+    private func bubble(_ message: ChatMessage, isFirst: Bool, isLast: Bool, seek: @escaping (String) -> Void) -> some View {
+        Bubble(message: message, showsSender: isGroup && isFirst, isLast: isLast, menu: { menu(message) }, open: { open($0) }, seek: seek,
                resend: { chat.act { try await $0.resend(message.id) } }, discard: { chat.act { try await $0.discard(message.id) } }) { emoji in
             if let id = message.eventID { chat.act { try await $0.react(id, emoji: emoji) } }
         }
@@ -572,10 +686,14 @@ struct ChatScreen: View {
             Button("Другая реакция", systemImage: "face.smiling") { reacting = message }
             Button("Ответить", systemImage: "arrowshape.turn.up.left") { replyTo = message; editing = nil }
             if message.attachment == nil || message.attachment?.caption != nil {
-                Button("Скопировать", systemImage: "doc.on.doc") { UIPasteboard.general.string = message.text }
+                Button("Скопировать", systemImage: "doc.on.doc") { UIPasteboard.general.string = message.contact.map { "@" + $0.username } ?? message.text }
+            }
+            if chat.canPin {
+                let isPinned = chat.pinned.contains { $0.eventID == id }
+                Button(isPinned ? "Открепить" : "Закрепить", systemImage: isPinned ? "pin.slash" : "pin") { pin(message, !isPinned) }
             }
             if message.isOwn {
-                if message.attachment == nil { Button("Изменить", systemImage: "pencil") { editing = message; replyTo = nil; draft = message.text } }
+                if message.attachment == nil, message.contact == nil { Button("Изменить", systemImage: "pencil") { editing = message; replyTo = nil; draft = message.text } }
                 Button("Удалить у всех", systemImage: "trash", role: .destructive) { toDelete = message }
             }
         } else if message.eventID == nil, message.attachment != nil {
@@ -668,7 +786,7 @@ struct ChatScreen: View {
 
     private var entry: some View {
         HStack(alignment: .bottom, spacing: 0) {
-            if editing == nil { AttachButton(draft: attach).disabled(!chat.isReady) }
+            if editing == nil { AttachButton(draft: attach) { showsContacts = true }.disabled(!chat.isReady) }
             TextField("Сообщение", text: $draft, axis: .vertical)
                 .lineLimit(1 ... 6).font(.callout).foregroundStyle(Color.ink).focused($isTyping)
                 .padding(.leading, editing == nil ? 2 : 14).padding(.trailing, 6).padding(.vertical, 11)
@@ -770,6 +888,7 @@ private struct EventMark: View {
 struct Bubble<Menu: View>: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var still
+    @Environment(\.openPerson) private var openPerson
     @AppStorage(LookKey.textSize) private var textSize = 16.0
     @ScaledMetric(relativeTo: .callout) private var systemScale = 1.0
     let message: ChatMessage
@@ -777,6 +896,7 @@ struct Bubble<Menu: View>: View {
     let isLast: Bool
     @ViewBuilder let menu: Menu
     let open: (Attachment) -> Void
+    let seek: (String) -> Void
     let resend: () -> Void
     let discard: () -> Void
     let react: (String) -> Void
@@ -827,11 +947,16 @@ struct Bubble<Menu: View>: View {
         if showsSender, !message.isOwn { Text(model.name(of: message.sender)).font(.footnote.weight(.semibold)).foregroundStyle(Avatar.color(message.sender)) }
         if let quote = message.quote {
             VStack(alignment: .leading, spacing: 0) {
-                Text(model.name(of: quote.sender)).font(.footnote.weight(.semibold)).foregroundStyle(Color.link)
+                if !quote.sender.isEmpty { Text(model.name(of: quote.sender)).font(.footnote.weight(.semibold)).foregroundStyle(Color.link) }
                 Text(quote.text).font(.footnote).foregroundStyle(Color.ink).lineLimit(1)
             }
             .padding(.horizontal, 10).padding(.vertical, 5)
             .background(Color.highlight, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .contentShape(Rectangle())
+            .onTapGesture { if let id = quote.eventID { seek(id) } }
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityHint("Перейти к исходному сообщению")
         }
     }
 
@@ -850,6 +975,9 @@ struct Bubble<Menu: View>: View {
                         if attachment.caption == nil { if isPicture { pictureTime } else { meta.offset(y: 4) } }
                     }
                 if let caption = attachment.caption { words(caption).frame(maxWidth: isPicture ? attachment.shownSize.width - 16 : nil, alignment: .leading) }
+            } else if let contact = message.contact {
+                ContactCardView(card: contact)
+                if !hasFooter { meta.frame(maxWidth: .infinity, alignment: .trailing) }
             } else { words(message.text) }
             if !message.reactions.isEmpty { reactions.frame(maxWidth: isPicture ? message.attachment.map { $0.shownSize.width - 16 } : nil, alignment: .leading) }
         }
@@ -869,9 +997,18 @@ struct Bubble<Menu: View>: View {
     private func words(_ text: String) -> some View {
         let tail = hasFooter ? "" : "\u{2003}" + (message.isEdited ? "изменено\u{00A0}" : "") + time + (message.isOwn ? "000" : "")
         let font = Font.system(size: textSize * systemScale)
-        return (Text(text).font(message.isContent ? font : font.italic()).foregroundStyle(message.isContent ? Color.ink : .dim)
+        return (Text(message.isContent ? MentionText.make(text) : AttributedString(text)).font(message.isContent ? font : font.italic()).foregroundStyle(message.isContent ? Color.ink : .dim)
             + Text(tail).font(.caption.monospacedDigit()).foregroundStyle(.clear))
+            .tint(Color.link)
+            .environment(\.openURL, OpenURLAction { url in
+                guard let link = MentionText.person(url) else { return .discarded }
+                openPerson(link)
+                return .handled
+            })
             .accessibilityLabel(text)
+            .accessibilityActions {
+                ForEach(message.isContent ? Mentions.find(in: text).map(\.name) : [], id: \.self) { name in Button("Открыть профиль @\(name)") { openPerson(.init(username: name)) } }
+            }
             .overlay(alignment: .bottomTrailing) { if !hasFooter { meta } }
     }
 

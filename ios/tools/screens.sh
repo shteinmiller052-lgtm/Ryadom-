@@ -6,6 +6,10 @@ limit() { perl -e 'alarm shift; exec @ARGV or die' "$@"; }
 say() { echo "$(date +%T) $*"; }
 pick() { xcrun simctl list devices available -j | jq -r --arg k "$1" '[.devices | to_entries | sort_by(.key) | reverse[] | select(.key | contains("iOS")) | .value[] | select(.name | startswith($k))][0].udid'; }
 
+# Сжатие видео проверяется прямо на Mac: кодировщик там тот же.
+limit 300 xcrun swiftc -O -swift-version 5 App/VideoSqueeze.swift tools/video-check/main.swift -o build/video-check > $out/video.log 2>&1 && limit 300 build/video-check >> $out/video.log 2>&1
+say "сжатие видео: $?"; tail -5 $out/video.log
+
 phone=$(pick iPhone); say "iPhone $phone"
 limit 900 xcodebuild build-for-testing -project Ryadom.xcodeproj -scheme RyadomTrial -configuration Debug -destination 'generic/platform=iOS Simulator' \
   -derivedDataPath build/sim -clonedSourcePackagesDirPath build/packages -skipPackagePluginValidation \
@@ -36,13 +40,13 @@ shoot "$phone" light-call light call 30 # первый запуск самый �
 sleep 5; xcrun simctl io "$phone" screenshot $out/light-call-later.png
 shoot "$phone" light-second light group 28
 sleep 20; xcrun simctl io "$phone" screenshot $out/light-second-later.png # второй запуск бывает пустым: медленно или сломано?
-for s in ${SCREENS:-group profile newcomers chats}; do shoot "$phone" light-$s light $s 28; done
+for s in ${SCREENS:-contact chats profile}; do shoot "$phone" light-$s light $s 28; done
 # Самый крупный из обычных размеров шрифта системы.
 shoot "$phone" light-editedbig light editedbig 28 "-UIPreferredContentSizeCategoryName UICTContentSizeCategoryXXXL"
 
 # Настоящие нажатия: отправка и завершение звонка у края кнопок.
 xctest=$(ls build/sim/Build/Products/*.xctestrun | head -1)
-limit 1200 xcodebuild test-without-building -xctestrun "$xctest" -destination "id=$phone" -only-testing:LaunchTests/LaunchTests/testTapsNearEdges -only-testing:LaunchTests/LaunchTests/testPermissions -only-testing:LaunchTests/LaunchTests/testVoice -only-testing:LaunchTests/LaunchTests/testStickers -only-testing:LaunchTests/LaunchTests/testSearch \
+limit 1200 xcodebuild test-without-building -xctestrun "$xctest" -destination "id=$phone" -only-testing:LaunchTests/LaunchTests/testTapsNearEdges -only-testing:LaunchTests/LaunchTests/testPermissions -only-testing:LaunchTests/LaunchTests/testVoice -only-testing:LaunchTests/LaunchTests/testStickers -only-testing:LaunchTests/LaunchTests/testSearch -only-testing:LaunchTests/LaunchTests/testJumpsAndCards \
   -resultBundlePath build/taps.xcresult > $out/taps.log 2>&1; taps=$?; say "нажатия: $taps"
 grep -E "error:|Test Case|Executed" $out/taps.log
 limit 60 xcrun xcresulttool export attachments --path build/taps.xcresult --output-path $out/taps > /dev/null 2>&1

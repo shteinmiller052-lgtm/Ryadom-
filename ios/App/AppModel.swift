@@ -57,7 +57,9 @@ final class AppModel {
     private(set) var members: [Member] = SharedStore.read([Member].self, "members.json") ?? []
     /// Люди из общих чатов и поиска, которых нет в контактах.
     private(set) var others: [String: Member] = SharedStore.read([String: Member].self, "others.json") ?? [:]
-    private(set) var blocked: Set<String> = []
+    private(set) var blocked: Set<String> = SharedStore.read(Set<String>.self, "blocked.json") ?? [] {
+        didSet { if blocked != oldValue { SharedStore.write(blocked, "blocked.json") } }
+    }
     private(set) var chats: [ChatSummary] = []
     private(set) var link = LinkState.connecting
     private(set) var pendingClaims: [PendingClaim] = []
@@ -98,6 +100,9 @@ final class AppModel {
     func canCall(_ user: String) -> Bool { me?.canInvite != true || isContact(user) }
     func isContact(_ user: String) -> Bool { members.contains { $0.userId == user } }
     func name(of user: String) -> String { person(user)?.displayName ?? "Участник" }
+
+    /// То же, но без вопроса серверу.
+    func known(_ user: String) -> Member? { members.first { $0.userId == user } ?? others[user] }
 
     /// Контакт или человек из общего чата. О незнакомом один раз за запуск спрашивает сервер, и имя появляется чуть позже.
     func person(_ user: String) -> Member? {
@@ -607,6 +612,7 @@ final class AppModel {
         asked = []
         others = [:]
         blocked = []
+        try? FileManager.default.removeItem(at: SharedStore.root.appendingPathComponent("blocked.json"))
         hasLearned = false
         isUsernameLater = false
         pendingClaims = []

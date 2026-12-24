@@ -124,6 +124,9 @@ public final class MatrixSession: @unchecked Sendable {
         set { queue.sync { held = newValue } }
     }
     private var running: Set<String> = []
+    private var isHeard = false
+    private var watchdog: Task<Void, Never>?
+    let downloads = Downloads()
     var resumed: Set<String> {
         get { queue.sync { running } }
         set { queue.sync { running = newValue } }
@@ -334,6 +337,11 @@ public final class MatrixSession: @unchecked Sendable {
         init(_ f: @escaping @Sendable (SyncServiceState) -> Void) { self.f = f }
         func onUpdate(state: SyncServiceState) { f(state) }
     }
+    private final class ListObserver: RoomListServiceStateListener {
+        let f: @Sendable (RoomListServiceState) -> Void
+        init(_ f: @escaping @Sendable (RoomListServiceState) -> Void) { self.f = f }
+        func onUpdate(state: RoomListServiceState) { f(state) }
+    }
     private final class RoomsObserver: RoomListEntriesListener {
         let f: @Sendable ([RoomListEntriesUpdate]) -> Void
         init(_ f: @escaping @Sendable ([RoomListEntriesUpdate]) -> Void) { self.f = f }
@@ -365,8 +373,42 @@ public final class MatrixSession: @unchecked Sendable {
         }
     }
 
+    /// Синхронизация считается запущенной ещё до ответа сервера, поэтому «на связи» говорим только после него.
+    private func heard(_ isHeard: Bool) {
+        queue.async {
+            self.isHeard = isHeard
+            guard isHeard else { return }
+            self.watchdog?.cancel()
+            self.watchdog = nil
+            self.sendFailures = 0
+            self.resumeSending(after: 0)
+            self.onLink?(.online)
+        }
+    }
+
+    /// Замершее соединение отпустило бы запрос только через полминуты. Не дождавшись ответа, начинаем его заново.
+    private func watchStart() {
+        queue.async {
+            guard !self.isHeard, self.watchdog == nil else { return }
+            self.watchdog = Task { [weak self] in
+                for pause in [6.0, 12, 24, 48] {
+                    try? await Task.sleep(for: .seconds(pause))
+                    guard !Task.isCancelled, let self, let sync = self.sync else { return }
+                    await sync.stop()
+                    guard !Task.isCancelled else { return }
+                    await sync.start()
+                }
+                self?.queue.async { self?.watchdog = nil }
+            }
+        }
+    }
+
     public func start() async throws {
-        if let sync { await sync.start(); return }
+        if let sync {
+            await sync.start()
+            watchStart()
+            return
+        }
         // Неушедшее в прошлый раз ждёт проверки состава чатов: очереди включит `resumeQueues`, когда появится связь.
         await client.enableAllSendQueues(enable: false)
         handles = [] // прошлая попытка могла оборваться на середине
@@ -395,11 +437,15 @@ public final class MatrixSession: @unchecked Sendable {
             switch state {
             case .running:
                 guard let self else { return }
-                queue.async { self.sendFailures = 0 }
-                resumeSending(after: 0)
-                onLink?(.online)
+                queue.async { if self.isHeard { self.resumeSending(after: 0); self.onLink?(.online) } }
             case .offline, .error, .terminated: self?.onLink?(.offline)
             case .idle: self?.onLink?(.connecting)
+            }
+        }))
+        handles.append(service.roomListService().state(listener: ListObserver { [weak self] state in
+            switch state {
+            case .settingUp, .recovering, .running: self?.heard(true)
+            case .initial, .error, .terminated: self?.heard(false)
             }
         }))
         let list = try await service.roomListService().allRooms()
@@ -409,9 +455,13 @@ public final class MatrixSession: @unchecked Sendable {
         handles.append(result.entriesStream())
         _ = result.controller().setFilter(kind: .all(filters: [.nonLeft, .nonSpace, .deduplicateVersions]))
         await service.start()
+        watchStart()
     }
 
-    public func stop() async { await sync?.stop() }
+    public func stop() async {
+        queue.sync { watchdog?.cancel(); watchdog = nil; isHeard = false }
+        await sync?.stop()
+    }
 
     // MARK: Список чатов
 
@@ -596,6 +646,9 @@ public final class MatrixSession: @unchecked Sendable {
         for room in rooms { parts.append(try await timeline(room)) }
         return Dialog(parts)
     }
+
+    /// Открытый чат: только для него сервер присылает закреплённые сообщения, а после обрыва связи больше пропущенных.
+    func watch(_ rooms: [String]) async { try? await sync?.roomListService().setRoomSubscriptions(roomIds: rooms) }
 
     private func timeline(_ roomID: String) async throws -> ChatTimeline {
         guard let room = try client.getRoom(roomId: roomID) else { throw MatrixError.notReady }

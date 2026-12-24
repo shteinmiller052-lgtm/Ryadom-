@@ -202,6 +202,9 @@ func strangers(_ admin: Phone, _ mama: Phone, _ papa: Phone, open: GateClient, r
     try await chat.send(text)
     try await wait("сообщение незнакомца дошло") { friend.chats.get.contains { $0.peerID == papaID && $0.preview == text } }
     try await stickers(papa, friend, chat: chat, root: root)
+    let named = try await friend.gate.members().first { $0.username?.isEmpty == false }
+    if let named { try await cards(papa, friend, about: named) }
+    try check("карточку проверили", named != nil)
     try await keeping(papa, friend, chat: chat, root: root)
     let card = try await friend.gate.people([papaID, "@net:nowhere"])
     try check("имя незнакомца известно", card.count == 1 && card[0].userId == papaID && !card[0].displayName.isEmpty)
@@ -411,7 +414,8 @@ func run() async throws {
         _ = FileManager.default.createFile(atPath: flag, contents: nil)
         try await Task.sleep(for: .seconds(1))
         try await at.send("Без связи")
-        try await Task.sleep(for: .seconds(45))
+        try await launchOffline(papa)
+        try await Task.sleep(for: .seconds(18))
         print("  при обрыве статус: \(at1.get.last.map { "\($0.status)" } ?? "нет")")
         try FileManager.default.removeItem(atPath: flag)
         try await at.send("Связь вернулась")
