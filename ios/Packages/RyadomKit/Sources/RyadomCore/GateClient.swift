@@ -25,8 +25,13 @@ public struct Credentials: Codable, Sendable {
 public struct Member: Codable, Identifiable, Hashable, Sendable {
     public let userId, displayName, role: String
     public let birthday: Birthday?
-    /// Пометка из приглашения. Приходит только администратору.
+    /// Пометка из приглашения. Приходит только тому, кто пригласил.
     public let note: String?
+    /// Короткое имя без «@». Пустое, пока человек его не выбрал.
+    public let username: String?
+    /// Кто пригласил. Приходит только в общем списке администратора.
+    public let invitedBy: String?
+    public var handle: String? { username.flatMap { $0.isEmpty ? nil : "@" + $0 } }
     public var id: String { userId }
     public var isAdmin: Bool { role == "admin" }
 
@@ -34,9 +39,11 @@ public struct Member: Codable, Identifiable, Hashable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         userId = try c.decode(String.self, forKey: .userId)
         displayName = try c.decode(String.self, forKey: .displayName)
-        role = try c.decode(String.self, forKey: .role)
+        role = try c.decodeIfPresent(String.self, forKey: .role) ?? "member" // о людях не из контактов роль не приходит
         birthday = (try c.decodeIfPresent(String.self, forKey: .birthday)).flatMap { Birthday($0) } // пустая строка: даты нет
         note = try c.decodeIfPresent(String.self, forKey: .note)
+        username = try c.decodeIfPresent(String.self, forKey: .username)
+        invitedBy = try c.decodeIfPresent(String.self, forKey: .invitedBy)
     }
 }
 
@@ -44,6 +51,9 @@ public struct Me: Codable, Sendable {
     public let userId, displayName, role, deviceId, familyName: String
     /// Сервер умеет менять имя. У прежних версий сервера этого поля нет.
     public let canRename: Bool?
+    /// Приглашать могут все, у каждого свои контакты и короткое имя. У прежних версий сервера этих полей нет.
+    public let canInvite: Bool?
+    public let username: String?
     public var isAdmin: Bool { role == "admin" }
 }
 
@@ -137,7 +147,19 @@ public struct GateClient: Sendable {
 
     public func me() async throws -> Me { try await send("GET", "me") }
     public func rename(_ name: String) async throws -> Me { try await send("PUT", "me/name", body: ["displayName": name]) }
+    /// Свои контакты и сам человек. Прежний сервер присылает всех.
     public func members() async throws -> [Member] { try await send("GET", "members") }
+    public func setUsername(_ username: String) async throws -> Me { try await send("PUT", "me/username", body: ["username": username]) }
+    /// Поиск только по точному короткому имени.
+    public func find(username: String) async throws -> Member? {
+        do { return try await send("GET", "people?username=\(escape(username))") } catch let error as GateError where error.code == "not_found" { return nil }
+    }
+    /// Имена людей из общих чатов, которых нет в контактах.
+    public func people(_ ids: [String]) async throws -> [Member] { try await send("POST", "people", body: ["ids": ids]) }
+    public func addContact(_ userID: String) async throws { try await run("PUT", "contacts/\(escape(userID))") }
+    public func removeContact(_ userID: String) async throws { try await run("DELETE", "contacts/\(escape(userID))") }
+    /// Пометку видит только пригласивший, имя человек выбирает сам.
+    public func invite(note: String) async throws -> NewInvite { try await send("POST", "invites", body: ["note": note]) }
     public func devices() async throws -> [FamilyDevice] { try await send("GET", "devices") }
     public func revokeDevice(_ id: String) async throws { try await run("DELETE", "devices/\(escape(id))") }
 
@@ -185,7 +207,10 @@ public struct GateClient: Sendable {
 
     // MARK: Администратор
 
-    /// Пометку видит администратор, имя человек выбирает сам.
+    /// Все участники, а не только свои контакты.
+    public func everyone() async throws -> [Member] { try await send("GET", "admin/members") }
+
+    /// Для прежнего сервера и для нового администратора.
     public func createInvite(note: String, admin: Bool = false) async throws -> NewInvite {
         let note = note.trimmingCharacters(in: .whitespaces)
         return try await send("POST", "admin/invites", body: ["displayName": note.isEmpty ? "Новый участник" : note, "role": admin ? "admin" : "member"])

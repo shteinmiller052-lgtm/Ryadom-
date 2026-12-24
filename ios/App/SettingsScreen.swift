@@ -19,12 +19,15 @@ struct SettingsScreen: View {
                                 Avatar(name: me.displayName, id: me.userId)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(me.displayName).font(.callout.weight(.semibold)).foregroundStyle(Color.ink)
-                                    Text("Фото и день рождения").font(.subheadline).foregroundStyle(Color.dim)
+                                    Text(me.username.flatMap { $0.isEmpty ? nil : "@" + $0 } ?? "Фото и день рождения").font(.subheadline).foregroundStyle(Color.dim)
                                 }
                                 Spacer(minLength: 0)
                             }
                             .padding(.vertical, 10)
                         }
+                    }
+                    if model.me?.isAdmin == true, model.me?.canInvite == true {
+                        NavigationLink { EveryoneScreen() } label: { InfoRow(icon: "person.3", title: "Все участники") }
                     }
                     NavigationLink { NotificationCheckScreen() } label: { InfoRow(icon: "bell", title: "Уведомления") }
                     NavigationLink { AppearanceScreen() } label: { InfoRow(icon: "paintpalette", title: "Оформление", value: theme.title) }

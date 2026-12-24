@@ -8,9 +8,21 @@ struct ContactsScreen: View {
     @State private var search = ""
     @State private var path: [Member] = []
 
-    private var isAdmin: Bool { model.me?.isAdmin == true }
+    /// Кого нашёл сервер по короткому имени и по какому запросу.
+    @State private var found: (query: String, person: Member?)?
+
+    private var canInvite: Bool { model.me?.isAdmin == true || model.me?.canInvite == true }
+    /// Запрос, похожий на чьё-то короткое имя. Остальное серверу не отправляем.
+    private var handle: String? {
+        model.me?.canInvite == true ? Username.clean(search) : nil
+    }
+    /// Найденный, если его ещё нет среди показанных контактов.
+    private var stranger: Member? {
+        guard let handle, found?.query == handle, let person = found?.person, !people.contains(where: { $0.id == person.id }) else { return nil }
+        return person
+    }
     private var people: [Member] {
-        model.contacts.filter { search.isEmpty || $0.displayName.localizedCaseInsensitiveContains(search) }
+        model.contacts.filter { search.isEmpty || $0.displayName.localizedCaseInsensitiveContains(search) || handle.map($0.isNamed) == true }
             .sorted { $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending }
     }
     private var letters: [(letter: String, people: [Member])] {
@@ -27,13 +39,17 @@ struct ContactsScreen: View {
         NavigationStack(path: $path) {
             List {
                 ForEach(model.pendingClaims) { ClaimCard(claim: $0).padding(.horizontal, 8).padding(.vertical, 6).plainRow() }
-                if isAdmin, search.isEmpty {
+                if canInvite, search.isEmpty {
                     Button { isInviting = true } label: { InfoRow(icon: "qrcode", title: "Пригласить человека", detail: "Личная ссылка или QR-код") }
                         .buttonStyle(RowButton()).plainRow()
                 }
                 if search.isEmpty, !soon.isEmpty {
                     header("Скоро день рождения")
                     ForEach(soon, id: \.member.id) { item in ContactRow(member: item.member, note: Birthday.left(item.days)) { path = [item.member] } }
+                }
+                if let stranger {
+                    header("Найден по короткому имени")
+                    ContactRow(member: stranger) { path = [stranger] }
                 }
                 ForEach(letters, id: \.letter) { group in
                     header(group.letter)
@@ -46,19 +62,43 @@ struct ContactsScreen: View {
                 if model.contacts.isEmpty, model.pendingClaims.isEmpty {
                     ContentUnavailableView {
                         Label("Пока здесь только вы", systemImage: "person.2").symbolVariant(.none)
-                    } description: { Text(isAdmin ? "Пригласите первого человека." : "Администратор скоро пригласит остальных.") }
-                } else if !search.isEmpty, people.isEmpty { ContentUnavailableView.search(text: search) }
+                    } description: { Text(canInvite ? "Пригласите человека или найдите его по короткому имени." : "Администратор скоро пригласит остальных.") }
+                } else if !search.isEmpty, people.isEmpty, stranger == nil { nobody }
             }
             .navigationTitle("Контакты").toolbarTitleDisplayMode(.inlineLarge)
             .toolbar {
-                if isAdmin {
+                if canInvite {
                     ToolbarItem(placement: .topBarTrailing) { Button { isInviting = true } label: { Label("Пригласить человека", systemImage: "plus") } }
                 }
             }
-            .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: "Найти контакт")
+            .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: model.me?.canInvite == true ? "Имя или @короткое_имя" : "Найти контакт")
+            .textInputAutocapitalization(.never).autocorrectionDisabled()
+            .task(id: handle) { await look() }
             .refreshable { await model.refresh() }
             .navigationDestination(for: Member.self) { ProfileScreen(member: $0) }
             .sheet(isPresented: $isInviting) { InviteSheet() }
+        }
+    }
+
+    @ViewBuilder private var nobody: some View {
+        if let handle, found?.query != handle { ProgressView() } else {
+            ContentUnavailableView {
+                Label("Никого не нашли", systemImage: "magnifyingglass")
+            } description: { Text(model.me?.canInvite == true ? "Чтобы найти нового человека, введите его короткое имя целиком, например @marti_77." : "Проверьте, как написано имя.") }
+        }
+    }
+
+    private func look() async {
+        guard let handle else { return }
+        do {
+            try await Task.sleep(for: .milliseconds(400)) // ждём, пока человек допишет
+            let person = try await model.connect().1.find(username: handle)
+            if let person { model.meet([person]) }
+            if !Task.isCancelled { found = (handle, person) }
+        } catch {
+            guard !Task.isCancelled else { return }
+            found = (handle, nil)
+            model.alert = error.userText
         }
     }
 
@@ -78,7 +118,7 @@ private struct ContactRow: View {
                     Avatar(name: member.displayName, id: member.userId, size: 42)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(member.displayName).font(.callout.weight(.semibold)).foregroundStyle(Color.ink).lineLimit(1)
-                        if let birthday = member.birthday { Text(birthday.shown).font(.subheadline).foregroundStyle(Color.dim) }
+                        if let line = member.birthday?.shown ?? member.handle { Text(line).font(.subheadline).foregroundStyle(Color.dim) }
                     }
                     Spacer(minLength: 6)
                     if let note { Text(note).font(.footnote).foregroundStyle(Color.dim) }
@@ -86,7 +126,7 @@ private struct ContactRow: View {
                 .padding(.vertical, 8)
             }
             .buttonStyle(RowButton())
-            if note == nil {
+            if note == nil, model.canCall(member.userId) {
                 Button { model.calls.start(to: member) } label: {
                     Image(systemName: "phone").font(.system(size: 19)).foregroundStyle(Color.link).frame(width: 48, height: 48).contentShape(Rectangle())
                 }
@@ -165,7 +205,7 @@ struct InviteSheet: View {
             Task {
                 do {
                     let (_, gate) = try await model.connect()
-                    if let member { invite = try await gate.createDeviceInvite(userID: member.userId) } else { invite = try await gate.createInvite(note: note) }
+                    if let member { invite = try await gate.createDeviceInvite(userID: member.userId) } else if model.me?.canInvite == true { invite = try await gate.invite(note: note.trimmingCharacters(in: .whitespaces)) } else { invite = try await gate.createInvite(note: note) }
                 } catch { self.error = error.userText }
                 isBusy = false
             }
@@ -195,6 +235,10 @@ struct InviteSheet: View {
         guard let image = filter.outputImage, let cg = CIContext().createCGImage(image, from: image.extent) else { return nil }
         return UIImage(cgImage: cg)
     }
+}
+
+extension Member {
+    func isNamed(_ handle: String) -> Bool { username == handle }
 }
 
 extension Birthday {

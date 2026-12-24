@@ -698,6 +698,18 @@ func TestContactsAndSearch(t *testing.T) {
 		t.Fatal(b)
 	}
 
+	st, b = w.call("POST", "/gate/v1/people", "friend", map[string][]string{"ids": {adminID, "@net:x.test"}})
+	if w.want(200, st, b); len(b["list"].([]any)) != 1 || b["list"].([]any)[0].(map[string]any)["displayName"] != "Админ" {
+		t.Fatal(b)
+	}
+
+	// Писать найденному можно сразу, а звонить только тому, кто у звонящего в контактах.
+	ring := func(token, to string) int {
+		st, _ := w.call("POST", "/gate/v1/calls", token, map[string]any{"id": randomID(20), "to": to})
+		return st
+	}
+	w.want(403, ring("friend", papaID), "звонок не из контактов")
+
 	// Добавление одностороннее, день рождения виден только взаимным контактам.
 	st, b = w.call("PUT", "/gate/v1/contacts/"+papaID, "friend", nil)
 	w.want(200, st, b)
@@ -710,6 +722,8 @@ func TestContactsAndSearch(t *testing.T) {
 			t.Fatal("день рождения виден незнакомцу", x)
 		}
 	}
+	w.want(200, ring("friend", papaID), "звонок контакту")
+	w.want(403, ring(papa, friend), "обратный звонок не из контактов")
 	if m := w.people(papa); len(m) != 2 {
 		t.Fatal(m)
 	}

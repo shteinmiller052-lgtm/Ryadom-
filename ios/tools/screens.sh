@@ -30,7 +30,7 @@ limit 120 xcrun simctl install "$phone" $app; say "установлено: $?"
 xcrun simctl status_bar "$phone" override --time 9:41 || true
 shoot "$phone" light-call light call 30 # первый запуск самый медленный
 sleep 5; xcrun simctl io "$phone" screenshot $out/light-call-later.png
-for s in ${SCREENS:-chat group groupinfo newgroup}; do shoot "$phone" light-$s light $s 16; done
+for s in ${SCREENS:-contacts username stranger everyone me profile}; do shoot "$phone" light-$s light $s 16; done
 
 # Настоящие нажатия: отправка и завершение звонка у края кнопок.
 xctest=$(ls build/sim/Build/Products/*.xctestrun | head -1)

@@ -17,6 +17,9 @@ enum Demo {
             case "profile2": ProfileScreen(member: members[4])
             case "safety": SafetyScreen(member: members[1])
             case "me": MyProfileScreen()
+            case "username": UsernameScreen(isFirst: true)
+            case "everyone": EveryoneScreen()
+            case "stranger": ChatScreen(roomID: "!stranger")
             case "crop": CropScreen(image: photo) { _ in }
             case "attach": AttachSheet(draft: draft) { _, _ in }
             case "appearance": AppearanceScreen()
@@ -27,7 +30,7 @@ enum Demo {
             }
         }
     }
-    static let hasDetail = ["profile", "profile2", "safety", "me", "crop", "attach", "appearance", "invite", "groupinfo", "newgroup", "notifications"].contains(screen)
+    static let hasDetail = ["profile", "profile2", "safety", "me", "username", "everyone", "stranger", "crop", "attach", "appearance", "invite", "groupinfo", "newgroup", "notifications"].contains(screen)
 
     @MainActor private static let draft: AttachDraft = {
         let draft = AttachDraft()
@@ -42,10 +45,10 @@ enum Demo {
         return String(format: "%02d-%02d", date.month ?? 1, date.day ?? 1)
     }
 
-    static let me: Me = decode(#"{"userId":"@misha","displayName":"Миша","role":"admin","deviceId":"D","familyName":"рядом","canRename":true}"#)
+    static let me: Me = decode(#"{"userId":"@misha","displayName":"Миша","role":"admin","deviceId":"D","familyName":"рядом","canRename":true,"canInvite":true,"username":"misha"}"#)
     static let members: [Member] = decode("""
     [{"userId":"@misha","displayName":"Миша","role":"admin","birthday":"1990-05-02"},
-     {"userId":"@anna","displayName":"Анна Соколова","role":"member","birthday":"1988-03-14"},
+     {"userId":"@anna","displayName":"Анна Соколова","role":"member","username":"anna_sokolova","birthday":"1988-03-14"},
      {"userId":"@liza","displayName":"Лиза Орлова","role":"member","birthday":"\(birthday(in: 12))"},
      {"userId":"@viktor","displayName":"Виктор Ильич","role":"member","birthday":"08-19"},
      {"userId":"@nina","displayName":"Нина Белова","role":"member","birthday":"1951-\(birthday(in: 7))"},
@@ -62,7 +65,8 @@ enum Demo {
         .init(sample: "!viktor", peer: "@viktor", preview: "Вы: Завтра наберу после обеда, расскажу всё по порядку", date: ago(96)),
         .init(sample: "!oleg", peer: "@oleg", preview: "Кофе спасает", date: ago(60 * 26), unread: 1),
         .init(sample: "!nina", peer: "@nina", preview: "Спасибо, дорогие мои", date: ago(60 * 24 * 5)),
-    ]
+    ] + (screen == "stranger" ? [.init(sample: "!stranger", peer: "@denis", preview: "Привет! Это Денис с дачи", date: ago(1), unread: 1)] : [])
+    static let strangers: [Member] = decode(#"[{"userId":"@denis","displayName":"Денис Громов","username":"denis_gromov"}]"#)
 
     static let group = GroupInfo(id: "!group", name: "Новый год", people: [
         .init(id: "@misha", isAdmin: true, isWaiting: false, isBelowMe: false), .init(id: "@anna", isAdmin: true, isWaiting: false, isBelowMe: true),

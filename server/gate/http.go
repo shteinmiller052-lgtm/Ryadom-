@@ -56,6 +56,8 @@ func (a *App) fail(w http.ResponseWriter, err error) {
 		code, status, msg = "name_taken", 409, err.Error()
 	case errors.Is(err, errUsernameTaken):
 		code, status, msg = "username_taken", 409, err.Error()
+	case errors.Is(err, errNotContact):
+		code, status, msg = "not_contact", 403, err.Error()
 	case errors.Is(err, errTooMany):
 		code, status, msg = "rate_limited", 429, err.Error()
 	case errors.Is(err, errCode):
@@ -286,8 +288,14 @@ func (a *App) routes() http.Handler {
 		}
 		return a.findByUsername(s.UserID, r.URL.Query().Get("username"))
 	}))
-	m.HandleFunc("GET /gate/v1/people/{user}", a.authed(false, func(s session, _ http.ResponseWriter, r *http.Request) (any, error) {
-		return a.find(s.UserID, "user_id", r.PathValue("user")) // адрес случайный: его знает только тот, с кем уже есть общий чат
+	m.HandleFunc("POST /gate/v1/people", a.authed(false, func(s session, w http.ResponseWriter, r *http.Request) (any, error) {
+		in, err := decode[struct {
+			IDs []string `json:"ids"`
+		}](w, r)
+		if err != nil {
+			return nil, err
+		}
+		return a.cards(s.UserID, in.IDs)
 	}))
 	m.HandleFunc("POST /gate/v1/invites", a.authed(false, func(s session, w http.ResponseWriter, r *http.Request) (any, error) {
 		in, err := decode[struct {

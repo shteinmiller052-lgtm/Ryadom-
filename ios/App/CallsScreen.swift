@@ -21,7 +21,9 @@ struct CallsScreen: View {
                 }
                 ForEach(items) { item in
                     Button {
-                        if let member = model.members.first(where: { $0.userId == item.peer }) { model.calls.start(to: member, video: item.isVideo == true) }
+                        if let member = model.person(item.peer) {
+                            if model.canCall(member.userId) { model.calls.start(to: member, video: item.isVideo == true) } else { model.calls.notice = "Чтобы позвонить, сначала добавьте человека в контакты." }
+                        }
                     } label: { row(item) }
                         .buttonStyle(RowButton()).accessibilityHint("Позвонить").plainRow()
                 }

@@ -51,6 +51,9 @@ final class AppModel {
     private(set) var request: JoinRequest?
     private(set) var me: Me? = SharedStore.read(Me.self, "me.json")
     private(set) var members: [Member] = SharedStore.read([Member].self, "members.json") ?? []
+    /// Люди из общих чатов и поиска, которых нет в контактах.
+    private(set) var others: [String: Member] = SharedStore.read([String: Member].self, "others.json") ?? [:]
+    private(set) var blocked: Set<String> = []
     private(set) var chats: [ChatSummary] = []
     private(set) var link = LinkState.connecting
     private(set) var pendingClaims: [PendingClaim] = []
@@ -64,6 +67,7 @@ final class AppModel {
     let permissions = Permissions()
     /// «Не сейчас» действует до следующего запуска.
     var isNameLater = false
+    var isUsernameLater = false
     var chatPath: [String] = []
 
     enum Tab: Hashable { case chats, contacts, calls, settings }
@@ -78,10 +82,50 @@ final class AppModel {
     /// О ком уже спрашивали сервер. Удалённых людей в контактах не будет, и спрашивать о них снова незачем.
     @ObservationIgnored private var askedAbout: Set<String> = []
     @ObservationIgnored private var hasLearned = false
+    @ObservationIgnored private var asked: Set<String> = []
+    @ObservationIgnored private var toAsk: Set<String> = []
 
     var contacts: [Member] { members.filter { $0.userId != me?.userId } }
     var unread: Int { chats.reduce(0) { $0 + $1.unread } }
-    func name(of user: String) -> String { members.first { $0.userId == user }?.displayName ?? "Участник" }
+    /// Писать можно любому найденному, а звонить только своим контактам. То же правило проверяет сервер.
+    func canCall(_ user: String) -> Bool { me?.canInvite != true || isContact(user) }
+    func isContact(_ user: String) -> Bool { members.contains { $0.userId == user } }
+    func name(of user: String) -> String { person(user)?.displayName ?? "Участник" }
+
+    /// Контакт или человек из общего чата. О незнакомом один раз за запуск спрашивает сервер, и имя появляется чуть позже.
+    func person(_ user: String) -> Member? {
+        if let member = members.first(where: { $0.userId == user }) { return member }
+        wonder(user)
+        return others[user]
+    }
+
+    private func wonder(_ user: String) {
+        guard me?.canInvite == true, user.hasPrefix("@"), asked.insert(user).inserted else { return }
+        toAsk.insert(user)
+        guard toAsk.count == 1 else { return }
+        Task {
+            try? await Task.sleep(for: .milliseconds(200)) // собираем всех с экрана в один запрос
+            let users = Array(toAsk)
+            toAsk = []
+            for start in stride(from: 0, to: users.count, by: 200) {
+                let part = Array(users[start ..< min(start + 200, users.count)])
+                do { meet(try await connect().1.people(part)) } catch { asked.subtract(part) }
+            }
+        }
+    }
+
+    func meet(_ people: [Member]) {
+        guard !people.isEmpty, stage != .revoked, stage != .welcome else { return }
+        for person in people { others[person.userId] = person }
+        SharedStore.write(others, "others.json")
+        saveNames()
+    }
+
+    private func saveNames() {
+        var names = others.mapValues(\.displayName)
+        for member in members { names[member.userId] = member.displayName }
+        SharedStore.names = names
+    }
     func title(of chat: ChatSummary) -> String { chat.peerID.map(name(of:)) ?? chat.title }
 
     init() {
@@ -103,6 +147,13 @@ final class AppModel {
             return try await self.connect()
         }
         VoiceAudio.isCalling = { [weak self] in self?.calls.current != nil }
+        calls.whoIs = { [weak self] user in
+            guard let self, !self.blocked.contains(user) else { return false }
+            if SharedStore.names[user] != nil { return true }
+            guard let found = try? await self.connect().1.people([user]) else { return false }
+            self.meet(found)
+            return !found.isEmpty
+        }
         calls.onIdle = { [weak self] in
             if self?.backgroundedAt != nil { Task { await self?.matrix?.stop() } }
         }
@@ -357,7 +408,8 @@ final class AppModel {
         pendingClaims = claims
         SharedStore.write(newMe, "me.json")
         SharedStore.write(newMembers, "members.json")
-        SharedStore.names = Dictionary(uniqueKeysWithValues: newMembers.map { ($0.userId, $0.displayName) })
+        saveNames()
+        if let list = try? await matrix?.blocked() { blocked = Set(list) }
         return gate
     }
 
@@ -415,6 +467,37 @@ final class AppModel {
         } catch { return error.userText }
         Task { await refresh() }
         return nil
+    }
+
+    // MARK: Короткое имя и контакты
+
+    var needsUsername: Bool { stage == .main && !isUsernameLater && me?.canInvite == true && me?.username?.isEmpty != false }
+
+    /// - Returns: `nil`, если имя принято.
+    func takeUsername(_ username: String) async -> String? {
+        do {
+            me = try await connect().1.setUsername(username)
+            SharedStore.write(me, "me.json")
+            return nil
+        } catch { return error.userText }
+    }
+
+    func setContact(_ member: Member, _ isOn: Bool) async {
+        do {
+            let gate = try await connect().1
+            meet([member]) // чат останется, и имя в нём тоже
+            if isOn { try await gate.addContact(member.userId) } else { try await gate.removeContact(member.userId) }
+            await refresh()
+            // Через общий чат телефоны узнают ключи друг друга, поэтому он нужен до первого звонка.
+            if isOn { _ = try await connect().0.directRoom(with: member.userId) }
+        } catch { alert = error.userText }
+    }
+
+    func setBlocked(_ user: String, _ isOn: Bool) async {
+        do {
+            try await connect().0.setBlocked(user, isOn)
+            if isOn { blocked.insert(user) } else { blocked.remove(user) }
+        } catch { alert = error.userText }
     }
 
     /// Новое имя сразу видно здесь, а у остальных после следующего обновления контактов.
@@ -492,12 +575,15 @@ final class AppModel {
         matrix = nil
         connecting = nil
         if let folder { try? FileManager.default.removeItem(at: SharedStore.root.appendingPathComponent(folder)) }
-        for file in ["me.json", "members.json", "names.json", "calls.json"] { try? FileManager.default.removeItem(at: SharedStore.root.appendingPathComponent(file)) }
+        for file in ["me.json", "members.json", "others.json", "names.json", "calls.json"] { try? FileManager.default.removeItem(at: SharedStore.root.appendingPathComponent(file)) }
         PhotoStore.shared.wipe()
         MediaStore.shared.wipe()
         chats = []
         members = []
         askedAbout = []
+        asked = []
+        others = [:]
+        blocked = []
         hasLearned = false
         pendingClaims = []
         me = nil
@@ -514,6 +600,7 @@ final class AppModel {
     private func showDemo() {
         me = Demo.me
         members = Demo.members
+        others = Dictionary(uniqueKeysWithValues: Demo.strangers.map { ($0.userId, $0) })
         chats = Demo.chats
         pendingClaims = Demo.claims
         link = .online

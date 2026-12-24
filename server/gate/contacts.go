@@ -19,6 +19,7 @@ const (
 
 var (
 	errUsernameTaken = errors.New("это короткое имя уже занято")
+	errNotContact    = errors.New("чтобы позвонить, сначала добавьте человека в контакты")
 	errTooMany       = errors.New("слишком много запросов, подождите минуту")
 	usernameShape    = regexp.MustCompile(`^[a-z][a-z0-9_]{3,31}$`)
 )
@@ -75,6 +76,25 @@ func (a *App) findByUsername(viewer, username string) (Card, error) {
 		return Card{}, errNotFound // такого имени ни у кого быть не может
 	}
 	return a.find(viewer, "username", username)
+}
+
+// cards называет людей из общих чатов. Адрес случайный, поэтому знает его только тот, с кем общий чат уже есть.
+func (a *App) cards(viewer string, ids []string) ([]Card, error) {
+	if len(ids) > 200 {
+		return nil, badRequest("не больше 200 человек за раз")
+	}
+	out := []Card{}
+	for _, id := range ids {
+		c, err := a.find(viewer, "user_id", id)
+		if errors.Is(err, errNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, nil
 }
 
 func (a *App) addContact(owner, user string) (Card, error) {
