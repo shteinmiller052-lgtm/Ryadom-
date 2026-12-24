@@ -73,6 +73,8 @@ final class AppModel {
     @ObservationIgnored private var creatingKey: Task<Void, Error>?
     @ObservationIgnored private var alertToken: String?
     @ObservationIgnored private var backgroundedAt: Date?
+    /// О ком уже спрашивали сервер. Удалённых людей в контактах не будет, и спрашивать о них снова незачем.
+    @ObservationIgnored private var askedAbout: Set<String> = []
 
     var contacts: [Member] { members.filter { $0.userId != me?.userId } }
     var unread: Int { chats.reduce(0) { $0 + $1.unread } }
@@ -175,6 +177,12 @@ final class AppModel {
 
     private func show(_ list: [ChatSummary]) {
         chats = list
+        // Написал тот, кого ещё нет в контактах: значит, он только что вошёл.
+        let strangers = Set(list.compactMap(\.peerID)).subtracting(members.map(\.userId)).subtracting(askedAbout)
+        if !strangers.isEmpty, stage == .main {
+            askedAbout.formUnion(strangers)
+            Task { await refresh() }
+        }
         UNUserNotificationCenter.current().setBadgeCount(unread)
     }
 
@@ -300,32 +308,58 @@ final class AppModel {
 
     // MARK: Данные
 
+    /// Выполняется до конца, даже если экран, который попросил обновление, уже закрыли.
     func refresh() async {
         #if DEBUG
         if Demo.isOn { return }
         #endif
-        do {
-            let (_, gate) = try await connect()
-            async let me = gate.me()
-            async let members = gate.members()
-            self.me = try await me
-            self.members = try await members
-            SharedStore.write(self.me, "me.json")
-            SharedStore.write(self.members, "members.json")
-            SharedStore.names = Dictionary(uniqueKeysWithValues: self.members.map { ($0.userId, $0.displayName) })
-            if self.me?.isAdmin == true { pendingClaims = try await gate.pendingClaims() }
-            try? await calls.uploadVoIPToken()
-            if let alertToken { try? await upload(alertToken) }
-            await finishJoin(gate)
-            if stage == .main, recoveryKey == nil, creatingKey == nil {
-                Task { do { try await makeRecoveryKey(replacing: false) } catch { ErrorLog.note(error) } }
-            }
-        } catch let error as GateError where error.code == "unauthorized" || error.code == "forbidden" {
-            wipe(revoked: true)
-        } catch {
-            ErrorLog.note(error)
-            link = .offline
+        await Task {
+            do {
+                let gate = try await updatePeople()
+                try? await calls.uploadVoIPToken()
+                if let alertToken { try? await upload(alertToken) }
+                await finishJoin(gate)
+                if stage == .main, recoveryKey == nil, creatingKey == nil {
+                    Task { do { try await makeRecoveryKey(replacing: false) } catch { ErrorLog.note(error) } }
+                }
+            } catch { failed(error) }
+        }.value
+    }
+
+    /// Пока приложение на экране, новые люди и заявки появляются сами, на какой бы вкладке человек ни был.
+    func keepFresh() async {
+        #if DEBUG
+        if Demo.isOn { return }
+        #endif
+        while !Task.isCancelled {
+            try? await Task.sleep(for: .seconds(link != .online || me?.isAdmin == true ? 8 : 60))
+            guard !Task.isCancelled else { return }
+            await Task { do { _ = try await updatePeople() } catch { failed(error) } }.value
         }
+    }
+
+    @discardableResult
+    private func updatePeople() async throws -> GateClient {
+        let (_, gate) = try await connect()
+        async let me = gate.me()
+        async let members = gate.members()
+        let (newMe, newMembers) = try await (me, members)
+        let claims = newMe.isAdmin ? try await gate.pendingClaims() : []
+        guard stage != .revoked, stage != .welcome else { return gate } // пока шёл запрос, из приложения вышли
+        self.me = newMe
+        self.members = newMembers
+        pendingClaims = claims
+        SharedStore.write(newMe, "me.json")
+        SharedStore.write(newMembers, "members.json")
+        SharedStore.names = Dictionary(uniqueKeysWithValues: newMembers.map { ($0.userId, $0.displayName) })
+        return gate
+    }
+
+    private func failed(_ error: Error) {
+        if let error = error as? GateError, error.code == "unauthorized" || error.code == "forbidden" { return wipe(revoked: true) }
+        ErrorLog.note(error)
+        // О связи судит синхронизация: она же снимет надпись, когда сеть вернётся. Один неудачный запрос ещё не обрыв.
+        if matrix == nil { link = .offline }
     }
 
     func decide(_ claim: PendingClaim, approve: Bool) async {
@@ -429,6 +463,8 @@ final class AppModel {
         MediaStore.shared.wipe()
         chats = []
         members = []
+        askedAbout = []
+        pendingClaims = []
         me = nil
         recoveryKey = nil
         chatPath = []

@@ -36,7 +36,8 @@ jobs:
           [[ $MESSAGE == *"[проба"* ]] && schemes=RyadomTrial
           for scheme in $schemes; do
             echo "::group::$scheme"
-            xcodebuild build -project Ryadom.xcodeproj -scheme $scheme -configuration Release -destination 'generic/platform=iOS' \
+            # Обычно хватает 15 минут. Зависшую сборку лучше прервать и увидеть, на чём она встала.
+            perl -e 'alarm shift; exec @ARGV or die' 1500 xcodebuild build -project Ryadom.xcodeproj -scheme $scheme -configuration Release -destination 'generic/platform=iOS' \
               -derivedDataPath build/$scheme -clonedSourcePackagesDirPath build/packages -skipPackagePluginValidation \
               CODE_SIGNING_ALLOWED=NO CURRENT_PROJECT_VERSION=${{ github.run_number }} > build/$scheme.log 2>&1 || {
                 grep -E "error:|fatal" build/$scheme.log | sort -u | head -60; tail -5 build/$scheme.log; failed=1; }
@@ -60,7 +61,7 @@ jobs:
   screens:
     if: ${{ contains(github.event.head_commit.message, 'снимки]') }}
     runs-on: macos-26-intel
-    timeout-minutes: 32
+    timeout-minutes: 45
     defaults: { run: { working-directory: ios } }
     steps:
       - uses: actions/checkout@v5

@@ -111,6 +111,7 @@ final class CallWindow {
 
 struct RootView: View {
     @Environment(\.accessibilityReduceMotion) private var still
+    @Environment(\.scenePhase) private var phase
     @Environment(AppModel.self) private var model
     @AppStorage(LookKey.theme) private var theme = Theme.light
 
@@ -139,6 +140,7 @@ struct RootView: View {
         .animation(still ? nil : .smooth(duration: 0.22), value: model.stage)
         .animation(still ? nil : .smooth(duration: 0.22), value: model.isLocked)
         .task(id: model.stage) { if model.stage == .main { await model.permissions.check() } }
+        .task(id: model.stage == .main && phase == .active) { if model.stage == .main, phase == .active { await model.keepFresh() } }
         .fullScreenCover(isPresented: Binding(get: { model.stage == .main && !model.isLocked && !model.permissions.steps.isEmpty }, set: { _ in })) {
             PermissionsScreen(permissions: model.permissions).preferredColorScheme(theme.scheme)
         }

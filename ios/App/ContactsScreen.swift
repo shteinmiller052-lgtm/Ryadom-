@@ -58,13 +58,6 @@ struct ContactsScreen: View {
             .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: "Найти контакт")
             .refreshable { await model.refresh() }
             .navigationDestination(for: Member.self) { ProfileScreen(member: $0) }
-            .task(id: isAdmin) {
-                guard isAdmin else { return }
-                while !Task.isCancelled { // пока экран открыт, новые заявки появляются сами
-                    try? await Task.sleep(for: .seconds(8))
-                    if !Task.isCancelled { await model.refresh() }
-                }
-            }
             .sheet(isPresented: $isInviting) { InviteSheet() }
         }
     }

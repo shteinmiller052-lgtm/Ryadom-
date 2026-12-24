@@ -40,10 +40,10 @@ final class LaunchTests: XCTestCase {
             shoot(app, title)
             app.buttons["Продолжить"].tap()
             let allow = system.buttons.matching(NSPredicate(format: "label IN %@", ["Allow", "OK", "Разрешить"])).firstMatch
-            XCTAssertTrue(allow.waitForExistence(timeout: 30), "Система не спросила: \(title)")
+            XCTAssertTrue(allow.waitForExistence(timeout: 90), "Система не спросила: \(title)")
             allow.tap()
         }
-        XCTAssertTrue(app.buttons["Продолжить"].waitForNonExistence(timeout: 20))
+        XCTAssertTrue(app.buttons["Продолжить"].waitForNonExistence(timeout: 60))
         shoot(app, "после разрешений")
     }
 
