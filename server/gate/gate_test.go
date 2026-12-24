@@ -36,6 +36,8 @@ type world struct {
 	headers []http.Header
 	apnsBad string
 	rooms   map[string][]string // комната -> участники, у групп адрес начинается с «!g»
+	devices map[string][]string
+	media   map[string]string // номер файла -> кто загрузил
 }
 
 func newWorld(t *testing.T) *world {
@@ -51,6 +53,22 @@ func newWorld(t *testing.T) *world {
 				return
 			}
 			writeJSON(rw, 200, whoami{u, "DEV-" + u})
+		case strings.HasSuffix(r.URL.Path, "/devices"):
+			u, list := strings.Split(r.URL.Path, "/")[5], []Device{}
+			for _, d := range w.devices[u] {
+				list = append(list, Device{DeviceID: d})
+			}
+			writeJSON(rw, 200, map[string]any{"devices": list})
+		case strings.Contains(r.URL.Path, "/v1/media/x.test/"):
+			id := strings.Split(r.URL.Path, "/")[6]
+			if w.media[id] == "" {
+				writeJSON(rw, 404, map[string]string{"errcode": "M_NOT_FOUND"})
+				return
+			}
+			writeJSON(rw, 200, map[string]any{"media_info": map[string]any{"user_id": w.media[id]}})
+			if r.Method == "DELETE" {
+				delete(w.media, id)
+			}
 		case strings.HasSuffix(r.URL.Path, "/register") && r.Method == "GET":
 			writeJSON(rw, 200, map[string]string{"nonce": "n"})
 		case strings.HasSuffix(r.URL.Path, "/register"):
@@ -801,4 +819,51 @@ func TestCarryOver(t *testing.T) {
 	if m := w.people(mama); m["Папа"] != nil {
 		t.Fatal(m)
 	}
+}
+
+func TestMediaDeletedOnlyWhenEveryPhoneSavedIt(t *testing.T) {
+	w := newWorld(t)
+	mom, momID := w.join("Мама", "admin", "")
+	son, sonID := w.join("Сын", "member", mom)
+	stranger, strangerID := w.join("Чужой", "member", mom)
+	w.mu.Lock()
+	w.devices = map[string][]string{momID: {"DEV-" + momID}, sonID: {"DEV-" + sonID, "TABLET"}, strangerID: {"DEV-" + strangerID}}
+	w.media = map[string]string{"photo": momID, "small": momID, "group": momID}
+	w.mu.Unlock()
+	alive := func(id string) bool { w.mu.Lock(); defer w.mu.Unlock(); return w.media[id] != "" }
+	sent := func(token, to string, ids ...string) int {
+		st, _ := w.call("POST", "/gate/v1/media/sent", token, map[string]any{"to": to, "ids": ids})
+		return st
+	}
+	saved := func(token string, ids ...string) int {
+		st, _ := w.call("POST", "/gate/v1/media/saved", token, map[string]any{"ids": ids})
+		return st
+	}
+	check := func(what string, ok bool) {
+		t.Helper()
+		if !ok {
+			t.Fatal(what)
+		}
+	}
+	// Чужой не может объявить чужой файл своим и стереть его.
+	check("чужой файл", sent(stranger, momID, "photo") == 404)
+	check("чужое подтверждение", saved(stranger, "photo") < 300 && alive("photo"))
+	// Подтверждение может прийти раньше, чем отправитель назвал получателя.
+	check("сын сохранил", saved(son, "photo", "small", "group") < 300)
+	check("мама отправила", sent(mom, sonID, "photo", "small") < 300 && alive("photo"))
+	// Получателя нельзя подменить позже.
+	check("повтор", sent(mom, strangerID, "photo") < 300)
+	check("мама сохранила", saved(mom, "photo", "small", "group") < 300)
+	check("планшет ещё не скачал", alive("photo"))
+	w.mu.Lock()
+	w.devices[sonID] = w.devices[sonID][:1]
+	w.mu.Unlock()
+	check("последнее подтверждение", saved(son, "photo", "small") < 300 && !alive("photo") && !alive("small"))
+	check("вложение группы", alive("group"))
+	foreign, _ := w.call("POST", "/gate/v1/media/delete", son, map[string]any{"ids": []string{"group"}})
+	check("чужое удалить нельзя", foreign == 404 && alive("group"))
+	own, _ := w.call("POST", "/gate/v1/media/delete", mom, map[string]any{"ids": []string{"group", "photo"}})
+	check("своё удаляется сразу", own < 300 && !alive("group"))
+	check("повтор после удаления", sent(mom, sonID, "photo") < 300 && saved(son, "photo") < 300)
+	check("плохой номер", saved(son, "../users") == 400 && saved(son) == 400)
 }

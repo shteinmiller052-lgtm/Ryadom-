@@ -247,6 +247,20 @@ final class AppModel {
             Task { await refresh() }
         }
         UNUserNotificationCenter.current().setBadgeCount(unread)
+        keepMedia()
+    }
+
+    private func keepMedia() {
+        guard stage == .main, let matrix, let gate = mediaGate else { return }
+        MediaStore.shared.keep(chats, session: matrix, gate: gate)
+    }
+
+    private var mediaGate: GateClient? { (try? SharedStore.loadSession()).map { Self.gate($0.server) } }
+
+    /// Стирает файл своего сообщения, удалённого у всех, и здесь, и на сервере.
+    func deleteMedia(of message: ChatMessage) async {
+        guard message.isOwn, let item = message.attachment, let id = message.eventID, let gate = mediaGate else { return }
+        await MediaStore.shared.keeper.delete(item, eventID: id, gate: gate)
     }
 
     // MARK: Регистрация
@@ -398,6 +412,7 @@ final class AppModel {
             try? await Task.sleep(for: .seconds(link != .online || me?.isAdmin == true ? 8 : 60))
             guard !Task.isCancelled else { return }
             await Task { do { _ = try await updatePeople() } catch { failed(error) } }.value
+            keepMedia() // большое ждёт Wi-Fi, а несообщённое серверу ждёт связи
         }
     }
 

@@ -1,29 +1,59 @@
 import AVFoundation
+import Network
 import Observation
 import PhotosUI
+import RyadomCore
 import RyadomMatrix
 import SwiftUI
 import UniformTypeIdentifiers
 
 // Вложения: подготовка перед отправкой, миниатюры и расшифрованные файлы.
 
-/// Миниатюры в памяти и открытые файлы на диске. Файлы лежат в папке кеша под защитой iOS и стираются при выходе.
+/// Миниатюры в памяти и расшифрованные вложения на диске. Сервер хранит их недолго, поэтому папка постоянная, а не кеш,
+/// который iOS чистит сама. Она под защитой iOS, не попадает в резервную копию и стирается при выходе.
 @MainActor @Observable
 final class MediaStore {
     static let shared = MediaStore()
     /// Доля скачанного по вложениям, которые сейчас открываются.
     private(set) var downloads: [String: Double] = [:]
+    /// На телефоне нет места, и новые вложения не сохраняются.
+    private(set) var isFull = false
     @ObservationIgnored private let small = NSCache<NSString, UIImage>()
     @ObservationIgnored var session: (() async throws -> MatrixSession)?
+    @ObservationIgnored let keeper: MediaKeeper
+    @ObservationIgnored private let network = NWPathMonitor()
 
-    private init() { small.totalCostLimit = 80 << 20 }
+    private init() {
+        small.totalCostLimit = 80 << 20
+        Self.prepareFolder()
+        let network = network, folder = Self.folder, stickers = StickerBox.shared.catalog
+        network.start(queue: .global(qos: .utility))
+        keeper = MediaKeeper(folder: folder, conditions: .init(
+            isCheap: { let path = network.currentPath; return path.status == .satisfied && !path.isExpensive && !path.isConstrained },
+            freeSpace: { try? URL.applicationSupportDirectory.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage },
+            hasSticker: { stickers?.sticker($0) != nil }))
+    }
 
-    private static let folder: URL = {
-        let folder = URL.cachesDirectory.appendingPathComponent("Attachments", isDirectory: true)
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
-                                                 attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
-        return folder
-    }()
+    private static let folder = URL.applicationSupportDirectory.appendingPathComponent("Attachments", isDirectory: true)
+
+    private static func prepareFolder() {
+        let files = FileManager.default, old = URL.cachesDirectory.appendingPathComponent("Attachments", isDirectory: true)
+        try? files.createDirectory(at: URL.applicationSupportDirectory, withIntermediateDirectories: true)
+        // Раньше вложения лежали в кеше.
+        if !files.fileExists(atPath: folder.path), files.fileExists(atPath: old.path) { try? files.moveItem(at: old, to: folder) }
+        try? files.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
+        var own = folder, values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? own.setResourceValues(values)
+    }
+
+    /// Скачивает новое и сообщает серверу, что оно сохранено.
+    func keep(_ chats: [ChatSummary], session: MatrixSession, gate: GateClient) {
+        Task {
+            await keeper.look(chats, session: session, gate: gate)
+            isFull = await keeper.isFull
+        }
+    }
 
     func ready(_ item: Attachment) -> UIImage? { small.object(forKey: item.id as NSString) }
 
@@ -32,7 +62,7 @@ final class MediaStore {
         #if DEBUG
         if Demo.isOn { return Demo.photo }
         #endif
-        guard let session = try? await session?(), let data = try? await session.preview(of: item) else { return nil }
+        guard let session = try? await session?(), let data = try? await session.preview(of: item, in: Self.folder) else { return nil }
         guard let image = await Task.detached(operation: { UIImage.reduced(data, to: 1000) }).value else { return nil }
         small.setObject(image, forKey: item.id as NSString, cost: Int(image.size.width * image.size.height * 4))
         return image
@@ -50,7 +80,11 @@ final class MediaStore {
 
     func wipe() {
         small.removeAllObjects()
-        for file in (try? FileManager.default.contentsOfDirectory(at: Self.folder, includingPropertiesForKeys: nil)) ?? [] { try? FileManager.default.removeItem(at: file) }
+        isFull = false
+        Task {
+            await keeper.wipe()
+            Self.prepareFolder()
+        }
         VoicePlayer.shared.stop()
         VoiceRecorder.wipe()
         MediaPrep.clean()

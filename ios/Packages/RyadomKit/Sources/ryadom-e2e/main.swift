@@ -201,17 +201,8 @@ func strangers(_ admin: Phone, _ mama: Phone, _ papa: Phone, open: GateClient, r
     let room = try await papa.matrix.directRoom(with: id), chat = try await papa.matrix.chat(room)
     try await chat.send(text)
     try await wait("сообщение незнакомца дошло") { friend.chats.get.contains { $0.peerID == papaID && $0.preview == text } }
-    let sticker = StickerID(pack: "kot", id: "mur"), copy = root.appendingPathComponent(sticker.fileName), seen = Box<[ChatMessage]>([])
-    try? FileManager.default.removeItem(at: copy)
-    try FileManager.default.copyItem(at: URL(fileURLWithPath: #filePath + "/../../../../../../stickers/packs/kot/mur.webp").standardizedFileURL, to: copy)
-    let inbox = try await friend.matrix.chat(friend.chats.get.first { $0.peerID == papaID }!.rooms)
-    await inbox.observe { seen.set($0) }
-    try await chat.send(.sticker(copy))
-    try await wait("стикер узнан, в списке чатов «Стикер»") {
-        seen.get.last?.attachment?.sticker == sticker && seen.get.last?.attachment?.mimeType == "image/webp" && friend.chats.get.contains { $0.peerID == papaID && $0.preview == "Стикер" }
-    }
-    let picture = try await friend.matrix.preview(of: seen.get.last!.attachment!), original = try Data(contentsOf: copy)
-    try check("картинка стикера дошла без пережатия", picture == original)
+    try await stickers(papa, friend, chat: chat, root: root)
+    try await keeping(papa, friend, chat: chat, root: root)
     let card = try await friend.gate.people([papaID, "@net:nowhere"])
     try check("имя незнакомца известно", card.count == 1 && card[0].userId == papaID && !card[0].displayName.isEmpty)
     try await friend.gate.addContact(papaID)
@@ -497,7 +488,7 @@ func run() async throws {
         try await wait("\(name): дошло") { mList.get.contains { $0.attachment?.name == name && $0.attachment?.kind == kind } }
         let got = mList.get.last { $0.attachment?.name == name }!, attachment = got.attachment!
         if kind != .file {
-            let small = try await mama.matrix.preview(of: attachment)
+            let small = try await mama.matrix.preview(of: attachment, in: inbox)
             try check("\(name): размеры и миниатюра", attachment.width == 1600 && attachment.height == 1200 && small?.count == 5000)
         }
         if kind == .photo { try check("подпись под фото", attachment.caption == "Подпись" && got.text == "Подпись") }

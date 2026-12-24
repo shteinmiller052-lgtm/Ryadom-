@@ -230,6 +230,7 @@ struct StickerPanel: View {
         let box = StickerBox.shared
         #if DEBUG
         if Demo.isOn, Demo.screen == "panelemoji" { _tab = State(initialValue: .emoji); return }
+        if Demo.isOn, Demo.screen == "panelovoshi" { _tab = State(initialValue: .pack("ovoshi")); return }
         #endif
         _tab = State(initialValue: box.recentStickers.isEmpty ? box.catalog?.packs.first.map { .pack($0.id) } ?? .emoji : .recent)
     }
@@ -254,12 +255,14 @@ struct StickerPanel: View {
             }
             .padding(.horizontal, 10).padding(.top, 4)
             ScrollView {
-                switch tab {
-                case .recent:
-                    StickerGrid(stickers: box.recentStickers, send: send)
-                    EmojiGrid(emoji: box.recentEmoji, pick: type)
-                case .emoji: EmojiGroups(pick: type)
-                case let .pack(id): StickerGrid(stickers: box.catalog?.packs.first { $0.id == id }?.stickers.map { .init(pack: id, id: $0.id) } ?? [], send: send)
+                VStack(spacing: 0) { // без него части одной вкладки ложатся друг на друга
+                    switch tab {
+                    case .recent:
+                        StickerGrid(stickers: box.recentStickers, send: send)
+                        EmojiGrid(emoji: box.recentEmoji, pick: type)
+                    case .emoji: EmojiGroups(pick: type)
+                    case let .pack(id): StickerGrid(stickers: box.catalog?.packs.first { $0.id == id }?.stickers.map { .init(pack: id, id: $0.id) } ?? [], send: send)
+                    }
                 }
             }
             .id(tab)
@@ -365,7 +368,7 @@ struct AboutScreen: View {
                     Text("Рядом").font(.title.bold())
                     Text("Версия \(AppInfo.version)").font(.subheadline).foregroundStyle(Color.dim)
                 }
-                Text("Стикеры «Ря и Дом» и «Кот Батон» нарисованы специально для «Рядом».").font(.callout)
+                Text("Стикеры «Ря и Дом», «Кот Батон» и «Овощебаза» сделаны специально для «Рядом».").font(.callout)
                 SectionTitle("Чужие работы внутри приложения")
                 ForEach(Self.parts, id: \.name) { part in
                     VStack(alignment: .leading, spacing: 2) {

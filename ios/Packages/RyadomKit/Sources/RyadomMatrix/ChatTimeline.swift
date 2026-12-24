@@ -99,22 +99,24 @@ public final class ChatTimeline: @unchecked Sendable {
     private func apply(_ diffs: [TimelineDiff]) {
         queue.async { [weak self] in
             guard let self else { return }
-            for diff in diffs {
-                switch diff {
-                case let .append(values): items += values
-                case .clear: items = []
-                case let .pushFront(value): items.insert(value, at: 0)
-                case let .pushBack(value): items.append(value)
-                case .popFront: if !items.isEmpty { items.removeFirst() }
-                case .popBack: _ = items.popLast()
-                case let .insert(index, value): items.insert(value, at: Int(index))
-                case let .set(index, value): items[Int(index)] = value
-                case let .remove(index): items.remove(at: Int(index))
-                case let .truncate(length): items = Array(items.prefix(Int(length)))
-                case let .reset(values): items = values
-                }
-            }
+            for diff in diffs { Self.apply(diff, to: &items) }
             observer?(render())
+        }
+    }
+
+    static func apply(_ diff: TimelineDiff, to items: inout [TimelineItem]) {
+        switch diff {
+        case let .append(values): items += values
+        case .clear: items = []
+        case let .pushFront(value): items.insert(value, at: 0)
+        case let .pushBack(value): items.append(value)
+        case .popFront: if !items.isEmpty { items.removeFirst() }
+        case .popBack: _ = items.popLast()
+        case let .insert(index, value): items.insert(value, at: Int(index))
+        case let .set(index, value): items[Int(index)] = value
+        case let .remove(index): items.remove(at: Int(index))
+        case let .truncate(length): items = Array(items.prefix(Int(length)))
+        case let .reset(values): items = values
         }
     }
 

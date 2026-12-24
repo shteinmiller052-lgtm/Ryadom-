@@ -7,6 +7,7 @@ struct ChatsScreen: View {
     @Environment(AppModel.self) private var model
     @Environment(\.isWide) private var isWide
     @State private var search = ""
+    @State private var isFullShown = false
     @State private var isWriting = false
 
     private var chats: [ChatSummary] {
@@ -39,12 +40,18 @@ struct ChatsScreen: View {
             }
             .navigationTitle("Чаты").toolbarTitleDisplayMode(.inlineLarge)
             .toolbar {
+                if MediaStore.shared.isFull {
+                    ToolbarItem(placement: .topBarTrailing) { Button("Мало места") { isFullShown = true }.font(.footnote.weight(.semibold)).tint(Color.danger) }
+                }
                 if model.link == .offline {
                     ToolbarItem(placement: .topBarTrailing) { Label("Нет сети", systemImage: "wifi.slash").labelStyle(.titleAndIcon).font(.footnote).foregroundStyle(Color.dim) }
                 }
             }
             .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: "Поиск")
             .refreshable { await model.refresh() }
+            .alert("На iPhone мало места", isPresented: $isFullShown) { Button("Понятно") {} } message: {
+                Text("Новые фото и файлы не сохраняются, а с сервера они удаляются через неделю. Освободите место, и приложение докачает их само.")
+            }
             .navigationDestination(for: String.self) { ChatScreen(roomID: $0) }
             .sheet(isPresented: $isWriting) { NewChatSheet() }
         }
@@ -346,7 +353,9 @@ struct ChatScreen: View {
         .sheet(isPresented: $showsProfile) { profileSheet }
         .sheet(item: $reacting) { message in ReactionSheet { emoji in if let id = message.eventID { chat.act { try await $0.react(id, emoji: emoji) } } } }
         .confirmationDialog("Удалить сообщение у всех?", isPresented: Binding(get: { toDelete != nil }, set: { if !$0 { toDelete = nil } }), titleVisibility: .visible) {
-            Button("Удалить у всех", role: .destructive) { if let id = toDelete?.eventID { chat.act { try await $0.delete(id) } } }
+            Button("Удалить у всех", role: .destructive) {
+                if let message = toDelete, let id = message.eventID { chat.act { try await $0.delete(id); await model.deleteMedia(of: message) } }
+            }
         }
         .alert("Рядом", isPresented: Binding(get: { chat.error != nil }, set: { if !$0 { chat.error = nil } })) { Button("Понятно") {} } message: { Text(chat.error ?? "") }
     }
@@ -717,8 +726,9 @@ struct Bubble<Menu: View>: View {
                     }
                 if let caption = attachment.caption { words(caption).frame(maxWidth: isPicture ? attachment.shownSize.width - 16 : nil, alignment: .leading) }
             } else { words(message.text) }
-            if !message.reactions.isEmpty { reactions }
+            if !message.reactions.isEmpty { reactions.frame(maxWidth: isPicture ? message.attachment.map { $0.shownSize.width - 16 } : nil, alignment: .leading) }
         }
+        .overlay(alignment: .bottomTrailing) { if hasFooter { meta } }
         .padding(.horizontal, 12).padding(.top, 8).padding(.bottom, isPicture && message.attachment?.caption == nil && message.reactions.isEmpty ? 4 : 7)
         .background(message.isOwn ? Color.bubbleOwn : .bubbleOther, in: shape)
         .shadow(color: .black.opacity(0.06), radius: 0.8, y: 1)
@@ -726,15 +736,18 @@ struct Bubble<Menu: View>: View {
         .contextMenu { menu }
     }
 
+    /// Под текстом есть реакции: тогда время стоит в их строке, а не в строке текста.
+    private var hasFooter: Bool { !message.reactions.isEmpty && (message.attachment == nil || message.attachment?.caption != nil) && sticker == nil && bigEmoji == nil }
+
     /// Время стоит в последней строке справа, а если не помещается, на своей строке.
-    /// Место под него держит невидимый хвост из неразрывных пробелов и тех же знаков.
+    /// Место под него держит невидимый хвост из тех же знаков. Галочки в нём заменяют цифры: пробелы в конце строки система не считает.
     private func words(_ text: String) -> some View {
-        let tail = "\u{2003}" + (message.isEdited ? "изменено " : "") + time + (message.isOwn ? "\u{2003}\u{00A0}" : "")
+        let tail = hasFooter ? "" : "\u{2003}" + (message.isEdited ? "изменено\u{00A0}" : "") + time + (message.isOwn ? "000" : "")
         let font = Font.system(size: textSize * systemScale)
         return (Text(text).font(message.isContent ? font : font.italic()).foregroundStyle(message.isContent ? Color.ink : .dim)
-            + Text(tail.replacingOccurrences(of: " ", with: "\u{00A0}")).font(.caption.monospacedDigit()).foregroundStyle(.clear))
+            + Text(tail).font(.caption.monospacedDigit()).foregroundStyle(.clear))
             .accessibilityLabel(text)
-            .overlay(alignment: .bottomTrailing) { meta }
+            .overlay(alignment: .bottomTrailing) { if !hasFooter { meta } }
     }
 
     private var meta: some View {
@@ -761,19 +774,46 @@ struct Bubble<Menu: View>: View {
     }
 
     private var reactions: some View {
-        HStack(spacing: 4) {
+        ReactionRows(spacing: 4) {
             ForEach(message.reactions) { reaction in
                 Button { react(reaction.emoji) } label: {
                     Text(reaction.count > 1 ? "\(reaction.emoji) \(reaction.count)" : reaction.emoji).font(.footnote.weight(.medium))
                         .foregroundStyle(reaction.isMine ? .white : Color.ink)
-                        .padding(.horizontal, 9).frame(height: 28)
+                        .padding(.horizontal, 9).frame(minHeight: 28)
                         .background(reaction.isMine ? Color.deep : .highlight, in: Capsule())
                 }
                 .buttonStyle(PressButton())
                 .accessibilityLabel("\(reaction.emoji), \(reaction.count)")
             }
+            if hasFooter { meta.hidden().padding(.leading, 8) } // место под время: само оно стоит у правого края пузыря
         }
         .padding(.top, 1)
+    }
+}
+
+/// Реакции идут слева направо и переносятся на новую строку, когда места нет.
+private struct ReactionRows: Layout {
+    let spacing: CGFloat
+
+    private func arrange(_ width: CGFloat, _ views: Subviews) -> (spots: [CGPoint], size: CGSize) {
+        var spots: [CGPoint] = [], x: CGFloat = 0, y: CGFloat = 0, row: CGFloat = 0, widest: CGFloat = 0
+        for view in views {
+            let size = view.sizeThatFits(.unspecified)
+            if x > 0, x + size.width > width { x = 0; y += row + spacing; row = 0 }
+            spots.append(CGPoint(x: x, y: y))
+            widest = max(widest, x + size.width)
+            x += size.width + spacing
+            row = max(row, size.height)
+        }
+        return (spots, CGSize(width: widest, height: y + row))
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache _: inout ()) -> CGSize { arrange(proposal.width ?? .infinity, subviews).size }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache _: inout ()) {
+        for (view, spot) in zip(subviews, arrange(proposal.width ?? bounds.width, subviews).spots) {
+            view.place(at: CGPoint(x: bounds.minX + spot.x, y: bounds.minY + spot.y), proposal: .unspecified)
+        }
     }
 }
 

@@ -23,7 +23,8 @@ enum Demo {
             case "emoji0": EmojiCheck(page: 0)
             case "emoji1": EmojiCheck(page: 1)
             case "stickers", "panel": ChatScreen(roomID: "!stickers")
-            case "panelemoji": ChatScreen(roomID: "!stickers")
+            case "panelemoji", "panelovoshi": ChatScreen(roomID: "!stickers")
+            case "edited", "editedbig": ChatScreen(roomID: "!edited")
             case "reactions": ReactionSheet { _ in }
             case "stranger": ChatScreen(roomID: "!stranger")
             case "crop": CropScreen(image: photo) { _ in }
@@ -36,7 +37,7 @@ enum Demo {
             }
         }
     }
-    static let hasDetail = ["profile", "profile2", "safety", "me", "username", "everyone", "stranger", "about", "emoji0", "emoji1", "stickers", "panel", "panelemoji", "reactions", "crop", "attach", "appearance", "invite", "groupinfo", "newgroup", "notifications"].contains(screen)
+    static let hasDetail = ["profile", "profile2", "safety", "me", "username", "everyone", "stranger", "about", "emoji0", "emoji1", "stickers", "panel", "panelemoji", "panelovoshi", "edited", "editedbig", "reactions", "crop", "attach", "appearance", "invite", "groupinfo", "newgroup", "notifications"].contains(screen)
 
     @MainActor private static let draft: AttachDraft = {
         let draft = AttachDraft()
@@ -72,7 +73,8 @@ enum Demo {
         .init(sample: "!oleg", peer: "@oleg", preview: "Кофе спасает", date: ago(60 * 26), unread: 1),
         .init(sample: "!nina", peer: "@nina", preview: "Спасибо, дорогие мои", date: ago(60 * 24 * 5)),
     ] + (screen == "stranger" ? [.init(sample: "!stranger", peer: "@denis", preview: "Привет! Это Денис с дачи", date: ago(1), unread: 1)] : [])
-        + (["stickers", "panel", "panelemoji"].contains(screen) ? [.init(sample: "!stickers", peer: "@liza", preview: "😻 Стикер", date: ago(1))] : [])
+        + (["stickers", "panel", "panelemoji", "panelovoshi"].contains(screen) ? [.init(sample: "!stickers", peer: "@liza", preview: "😻 Стикер", date: ago(1))] : [])
+        + (screen.hasPrefix("edited") ? [.init(sample: "!edited", peer: "@liza", preview: "Проверка", date: ago(1))] : [])
     static let strangers: [Member] = decode(#"[{"userId":"@denis","displayName":"Денис Громов","username":"denis_gromov"}]"#)
 
     static let group = GroupInfo(id: "!group", name: "Новый год", people: [
@@ -83,7 +85,7 @@ enum Demo {
 
     private static func wave(_ seed: Double) -> [Float] { (0 ..< 100).map { Float(0.12 + 0.88 * abs(sin(Double($0) * seed) * cos(Double($0) * 0.13))) } }
 
-    static func messages(in room: String) -> [ChatMessage] { room == "!group" ? groupMessages : room == "!stickers" ? stickerMessages : messages }
+    static func messages(in room: String) -> [ChatMessage] { room == "!group" ? groupMessages : room == "!stickers" ? stickerMessages : room == "!edited" ? editedMessages : messages }
 
     private static func sticker(_ pack: String, _ id: String) -> Attachment { .init(sample: .photo, "ryadom-sticker.\(pack).\(id).webp", size: 9000, width: 512, height: 512) }
     private static let stickerMessages: [ChatMessage] = [
@@ -92,6 +94,22 @@ enum Demo {
         .init(sample: "s3", from: "@liza", isOwn: false, "🔥😂🫩", date: ago(10)),
         .init(sample: "s4", from: "@misha", isOwn: true, "", date: ago(4), quote: .init(sampleFrom: "@liza", "😻 Стикер"), attachment: sticker("ryadom", "s-novym-godom")),
     ]
+
+    /// Подпись «изменено», время и реакции не должны наезжать на текст ни при какой длине.
+    private static let editedMessages: [ChatMessage] = {
+        let many = ["❤️", "👍", "😂", "😮", "🔥", "🫶", "😭", "👏", "🎉"].map { ChatMessage.Reaction(sample: $0, count: 12, isMine: $0 == "🔥") }
+        let rows: [(text: String, reactions: [ChatMessage.Reaction])] = [
+            ("Да", []), ("У тебя такой же шифр есть", []), ("У тебя такой же шифр есть там", []), ("Вот нашими двумя ключами всё шифруется", []),
+            ("У тебя такой же шифр есть", [.init(sample: "❤️")]), ("Много реакций", many),
+        ]
+        var result: [ChatMessage] = []
+        for own in [false, true] {
+            for (i, row) in rows.enumerated() {
+                result.append(ChatMessage(sample: "e\(own)\(i)", from: own ? "@misha" : "@liza", isOwn: own, row.text, date: ago(20), reactions: row.reactions, isEdited: true))
+            }
+        }
+        return result
+    }()
 
     private static let groupMessages: [ChatMessage] = [
         .init(sample: "g1", from: "@misha", .created, date: ago(200)),
