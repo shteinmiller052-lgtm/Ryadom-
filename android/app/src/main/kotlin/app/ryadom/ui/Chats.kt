@@ -18,6 +18,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -297,6 +298,8 @@ fun ChatScreen(model: AppModel, activity: MainActivity, roomId: String) {
     var editing by remember { mutableStateOf<ChatMessage?>(null) }
     var toDelete by remember { mutableStateOf<ChatMessage?>(null) }
     val list = rememberLazyListState()
+    /** Человек у конца переписки. Когда сообщения идут одно за другим, прокрутка к новому не успевает, и по месту в списке этого не понять. */
+    var follows by remember { mutableStateOf(true) }
     /** Прокручивает к сообщению, а если его ещё нет в ленте, сначала догружает переписку. */
     val seeker = rememberCoroutineScope()
     var seek by remember { mutableStateOf<Job?>(null) }
@@ -336,6 +339,7 @@ fun ChatScreen(model: AppModel, activity: MainActivity, roomId: String) {
                 snapshotFlow { list.layoutInfo.totalItemsCount to latest }.first { (count, all) -> count == all.size && all.any { it.eventId == eventId } }
                 val index = latest.asReversed().indexOfFirst { it.eventId == eventId }
                 fun away() = list.layoutInfo.run { visibleItemsInfo.firstOrNull { it.index == index }?.let { ((viewportEndOffset - viewportStartOffset - it.size) / 2 - beforeContentPadding).coerceAtLeast(0) } }
+                follows = false
                 val near = away()
                 if (near != null && !still) list.animateScrollToItem(index, -near)
                 else { list.scrollToItem(index); away()?.let { list.scrollToItem(index, -it) } }
@@ -454,11 +458,13 @@ fun ChatScreen(model: AppModel, activity: MainActivity, roomId: String) {
             val nearTop by remember { derivedStateOf { list.layoutInfo.run { totalItemsCount > 0 && (visibleItemsInfo.lastOrNull()?.index ?: 0) >= totalItemsCount - 5 } } }
             LaunchedEffect(nearTop, messages.size) { if (nearTop) runCatching { timeline?.loadOlder() } }
             // Кто читает последние сообщения, видит и новые, даже если их пришло несколько сразу. Кто листает старые, остаётся на месте.
+            LaunchedEffect(list) { list.interactionSource.interactions.collect { if (it is DragInteraction.Start) follows = false } }
+            LaunchedEffect(list) { snapshotFlow { list.firstVisibleItemIndex == 0 && !list.isScrollInProgress }.collect { if (it) follows = true } }
             var newest by remember { mutableStateOf<String?>(null) }
             LaunchedEffect(messages.lastOrNull()?.id) {
                 val arrived = lines.indexOfFirst { it.id == newest }.coerceAtLeast(0)
                 newest = lines.firstOrNull()?.id
-                if (lines.firstOrNull()?.isOwn == true || list.firstVisibleItemIndex <= arrived + 1) list.animateScrollToItem(0)
+                if (follows || lines.firstOrNull()?.isOwn == true || list.firstVisibleItemIndex <= arrived + 1) { follows = true; list.animateScrollToItem(0) }
             }
         }
 
