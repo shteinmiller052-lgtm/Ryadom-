@@ -61,7 +61,8 @@ jobs:
   screens:
     if: true
     runs-on: macos-26-intel
-    timeout-minutes: 80
+    timeout-minutes: 60
+    strategy: { fail-fast: false, matrix: { mode: [a, b, e] } }
     defaults: { run: { working-directory: ios } }
     steps:
       - uses: actions/checkout@v5
@@ -79,15 +80,16 @@ jobs:
       - uses: actions/cache/restore@v4
         with:
           path: ios/build/sim
-          key: sim-${{ github.run_id }}
+          key: "sim-${{ github.run_id }}-${{ matrix.mode }}"
           restore-keys: sim-
       - name: Снимки
+        env: { MODE: "${{ matrix.mode }}" }
         run: bash tools/screens.sh
       - uses: actions/cache/save@v4
         if: always()
         with:
           path: ios/build/sim
-          key: sim-${{ github.run_id }}
+          key: "sim-${{ github.run_id }}-${{ matrix.mode }}"
       - uses: actions/upload-artifact@v5
         if: always()
-        with: { name: Screens, path: ios/build/screens, retention-days: 30, if-no-files-found: ignore }
+        with: { name: "Screens-${{ matrix.mode }}", path: ios/build/screens, retention-days: 30, if-no-files-found: ignore }

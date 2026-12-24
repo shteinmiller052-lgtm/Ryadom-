@@ -43,7 +43,7 @@ watch() {
 }
 watch & w=$!
 xctest=$(ls build/sim/Build/Products/*.xctestrun | head -1)
-for m in a d e a d e a; do
+for m in $MODE $MODE $MODE $MODE; do
   TEST_RUNNER_MODE=$m limit 560 xcodebuild test-without-building -xctestrun "$xctest" -destination "id=$phone" -only-testing:LaunchTests/LaunchTests/testManyQuotes > $out/q.log 2>&1
   say "ИТОГ $m: $? $(grep -c ПЕРЕХОД $out/q.log) $(grep -m1 error: $out/q.log | cut -c1-200)"
 done
