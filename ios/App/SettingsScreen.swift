@@ -42,11 +42,12 @@ struct SettingsScreen: View {
                 .padding(.horizontal, 12)
                 Rectangle().fill(Color.wall).frame(height: 8).padding(.vertical, 8)
                 VStack(spacing: 0) {
+                    NavigationLink { AboutScreen() } label: { InfoRow(icon: "info.circle", title: "О приложении") }
                     Button { isLeaving = true } label: { InfoRow(icon: "rectangle.portrait.and.arrow.right", title: "Выйти на этом телефоне", tint: .danger) }
                 }
                 .buttonStyle(RowButton())
                 .padding(.horizontal, 12)
-                Text("Рядом \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "") (\(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? ""))")
+                Text("Рядом \(AppInfo.version)")
                     .font(.footnote).foregroundStyle(Color.dim).padding(16)
             }
             .background(Backdrop())

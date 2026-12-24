@@ -294,6 +294,9 @@ struct ChatScreen: View {
     @State private var preview: URL?
     @State private var sent = 0
     @State private var shift: CGFloat = 0
+    @State private var showsPanel = false
+    @State private var reacting: ChatMessage?
+    @FocusState private var isTyping: Bool
     /// Группа, из которой нас удалили, исчезает из списка, и чат закрывается.
     @State private var wasInGroup = false
     let roomID: String
@@ -319,7 +322,7 @@ struct ChatScreen: View {
         .defaultScrollAnchor(.bottom)
         .scrollDismissesKeyboard(.interactively)
         .background(ChatWall())
-        .safeAreaInset(edge: .bottom) { composer }
+        .safeAreaInset(edge: .bottom, spacing: 0) { bottom }
         .safeAreaInset(edge: .top) { if let peer { StrangerBar(member: peer) } }
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
@@ -341,6 +344,7 @@ struct ChatScreen: View {
         .quickLookPreview($preview)
         .sheet(isPresented: $attach.isShown, onDismiss: attach.cancel) { attachSheet }
         .sheet(isPresented: $showsProfile) { profileSheet }
+        .sheet(item: $reacting) { message in ReactionSheet { emoji in if let id = message.eventID { chat.act { try await $0.react(id, emoji: emoji) } } } }
         .confirmationDialog("Удалить сообщение у всех?", isPresented: Binding(get: { toDelete != nil }, set: { if !$0 { toDelete = nil } }), titleVisibility: .visible) {
             Button("Удалить у всех", role: .destructive) { if let id = toDelete?.eventID { chat.act { try await $0.delete(id) } } }
         }
@@ -426,9 +430,13 @@ struct ChatScreen: View {
     @ViewBuilder
     private func menu(_ message: ChatMessage) -> some View {
         if let id = message.eventID, message.isContent {
-            ControlGroup {
-                ForEach(["❤️", "👍", "😂", "😮"], id: \.self) { emoji in Button(emoji) { chat.act { try await $0.react(id, emoji: emoji) } } }
+            let quick = StickerBox.shared.catalog?.quickReactions ?? ["❤️", "👍", "😂", "😮"]
+            ForEach(Array(stride(from: 0, to: quick.count, by: 4)), id: \.self) { start in
+                ControlGroup {
+                    ForEach(quick[start ..< min(start + 4, quick.count)], id: \.self) { emoji in Button(emoji) { chat.act { try await $0.react(id, emoji: emoji) } } }
+                }
             }
+            Button("Другая реакция", systemImage: "face.smiling") { reacting = message }
             Button("Ответить", systemImage: "arrowshape.turn.up.left") { replyTo = message; editing = nil }
             if message.attachment == nil || message.attachment?.caption != nil {
                 Button("Скопировать", systemImage: "doc.on.doc") { UIPasteboard.general.string = message.text }
@@ -440,6 +448,48 @@ struct ChatScreen: View {
         } else if message.eventID == nil, message.attachment != nil {
             Button("Отменить отправку", systemImage: "xmark.circle", role: .destructive) { chat.act { try await $0.discard(message.id) } }
         }
+    }
+
+    /// Поле ввода, а под ним панель стикеров вместо клавиатуры.
+    private var bottom: some View {
+        VStack(spacing: 0) {
+            composer
+            if showsPanel {
+                StickerPanel(type: { draft += $0; StickerBox.shared.used($0) }, erase: { if !draft.isEmpty { draft.removeLast() } }, send: send)
+                    .frame(height: 300)
+                    .frame(maxWidth: .infinity)
+                    .background(Color.canvas.ignoresSafeArea(edges: .bottom))
+                    .transition(still ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .onChange(of: isTyping) { _, now in if now { showsPanel = false } }
+        .onAppear { if Self.opensPanel { showsPanel = true } }
+    }
+
+    private static var opensPanel: Bool {
+        #if DEBUG
+        Demo.isOn && Demo.screen.hasPrefix("panel")
+        #else
+        false
+        #endif
+    }
+
+    private func send(_ sticker: StickerID) {
+        do { chat.send([try StickerBox.shared.outgoing(sticker)], caption: "", replyTo: replyTo?.eventID) } catch { chat.error = error.userText; return }
+        StickerBox.shared.used(sticker)
+        replyTo = nil
+        sent += 1
+    }
+
+    private var panelButton: some View {
+        Button {
+            isTyping = showsPanel
+            withAnimation(still ? nil : .snappy(duration: 0.25)) { showsPanel.toggle() }
+        } label: {
+            Image(systemName: showsPanel ? "keyboard" : "face.smiling").font(.system(size: 20)).foregroundStyle(Color.dim).frame(width: 40, height: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(PressButton())
+        .accessibilityLabel(showsPanel ? "Клавиатура" : "Стикеры и эмодзи")
     }
 
     private var composer: some View {
@@ -486,9 +536,10 @@ struct ChatScreen: View {
         HStack(alignment: .bottom, spacing: 0) {
             if editing == nil { AttachButton(draft: attach).disabled(!chat.isReady) }
             TextField("Сообщение", text: $draft, axis: .vertical)
-                .lineLimit(1 ... 6).font(.callout).foregroundStyle(Color.ink)
+                .lineLimit(1 ... 6).font(.callout).foregroundStyle(Color.ink).focused($isTyping)
                 .padding(.leading, editing == nil ? 2 : 14).padding(.trailing, 6).padding(.vertical, 11)
                 .frame(minHeight: 44)
+            panelButton
         }
         // Поле остаётся на месте, чтобы клавиатура не прыгала.
         .opacity(recorder.state == .idle ? 1 : 0).allowsHitTesting(recorder.state == .idle).accessibilityHidden(recorder.state != .idle)
@@ -602,38 +653,12 @@ struct Bubble<Menu: View>: View {
                                bottomTrailingRadius: isLast && message.isOwn ? 6 : 18, topTrailingRadius: 18, style: .continuous)
     }
 
+    private var sticker: (id: StickerID, item: Attachment)? { message.attachment.flatMap { item in item.sticker.map { ($0, item) } } }
+    private var bigEmoji: [String]? { message.isContent && message.attachment == nil && message.event == nil ? BigEmoji.parse(message.text) : nil }
+
     var body: some View {
         VStack(alignment: message.isOwn ? .trailing : .leading, spacing: 4) {
-            VStack(alignment: .leading, spacing: 5) {
-                if showsSender, !message.isOwn { Text(model.name(of: message.sender)).font(.footnote.weight(.semibold)).foregroundStyle(Avatar.color(message.sender)) }
-                if let quote = message.quote {
-                    VStack(alignment: .leading, spacing: 0) {
-                        Text(model.name(of: quote.sender)).font(.footnote.weight(.semibold)).foregroundStyle(Color.link)
-                        Text(quote.text).font(.footnote).foregroundStyle(Color.ink).lineLimit(1)
-                    }
-                    .padding(.horizontal, 10).padding(.vertical, 5)
-                    .background(Color.highlight, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                }
-                if let voice = message.attachment, voice.kind == .voice {
-                    VoiceView(message: message, item: voice).overlay(alignment: .bottomTrailing) { meta.offset(y: 2) }
-                } else if let attachment = message.attachment {
-                    AttachmentView(item: attachment, upload: message.progress, isSending: message.status == .sending)
-                        .contentShape(Rectangle())
-                        .onTapGesture { if message.eventID != nil { open(attachment) } }
-                        .accessibilityAddTraits(.isButton)
-                        .padding(.horizontal, isPicture ? -8 : 0).padding(.top, isPicture ? -4 : 0)
-                        .overlay(alignment: .bottomTrailing) {
-                            if attachment.caption == nil { if isPicture { pictureTime } else { meta.offset(y: 4) } }
-                        }
-                    if let caption = attachment.caption { words(caption).frame(maxWidth: isPicture ? attachment.shownSize.width - 16 : nil, alignment: .leading) }
-                } else { words(message.text) }
-                if !message.reactions.isEmpty { reactions }
-            }
-            .padding(.horizontal, 12).padding(.top, 8).padding(.bottom, isPicture && message.attachment?.caption == nil && message.reactions.isEmpty ? 4 : 7)
-            .background(message.isOwn ? Color.bubbleOwn : .bubbleOther, in: shape)
-            .shadow(color: .black.opacity(0.06), radius: 0.8, y: 1)
-            .contentShape(.contextMenuPreview, shape)
-            .contextMenu { menu }
+            if sticker != nil || bigEmoji != nil { bare } else { filled }
             if case let .failed(reason) = message.status {
                 Text(reason).font(.footnote).foregroundStyle(Color.danger).multilineTextAlignment(.trailing)
                 HStack(spacing: 20) {
@@ -647,6 +672,58 @@ struct Bubble<Menu: View>: View {
         .padding(message.isOwn ? .leading : .trailing, 36)
         .frame(maxWidth: .infinity, alignment: message.isOwn ? .trailing : .leading)
         .transition(still ? .opacity : .opacity.combined(with: .offset(y: 14)))
+    }
+
+    /// Стикеры и крупные эмодзи стоят прямо на фоне чата, без пузыря.
+    private var bare: some View {
+        VStack(alignment: message.isOwn ? .trailing : .leading, spacing: 3) {
+            if showsSender && !message.isOwn || message.quote != nil {
+                VStack(alignment: .leading, spacing: 4) { heading }.padding(7).background(Color.panel, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            }
+            if let sticker { StickerMessage(id: sticker.id, item: sticker.item) } else if let bigEmoji { BigEmojiMessage(emoji: bigEmoji) }
+            meta.padding(.horizontal, 8).padding(.vertical, 3).background(Color.panel.opacity(0.85), in: Capsule())
+            if !message.reactions.isEmpty { reactions }
+        }
+        .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .contextMenu { menu }
+    }
+
+    /// Имя отправителя и цитата.
+    @ViewBuilder private var heading: some View {
+        if showsSender, !message.isOwn { Text(model.name(of: message.sender)).font(.footnote.weight(.semibold)).foregroundStyle(Avatar.color(message.sender)) }
+        if let quote = message.quote {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(model.name(of: quote.sender)).font(.footnote.weight(.semibold)).foregroundStyle(Color.link)
+                Text(quote.text).font(.footnote).foregroundStyle(Color.ink).lineLimit(1)
+            }
+            .padding(.horizontal, 10).padding(.vertical, 5)
+            .background(Color.highlight, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        }
+    }
+
+    private var filled: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            heading
+            if let voice = message.attachment, voice.kind == .voice {
+                VoiceView(message: message, item: voice).overlay(alignment: .bottomTrailing) { meta.offset(y: 2) }
+            } else if let attachment = message.attachment {
+                AttachmentView(item: attachment, upload: message.progress, isSending: message.status == .sending)
+                    .contentShape(Rectangle())
+                    .onTapGesture { if message.eventID != nil { open(attachment) } }
+                    .accessibilityAddTraits(.isButton)
+                    .padding(.horizontal, isPicture ? -8 : 0).padding(.top, isPicture ? -4 : 0)
+                    .overlay(alignment: .bottomTrailing) {
+                        if attachment.caption == nil { if isPicture { pictureTime } else { meta.offset(y: 4) } }
+                    }
+                if let caption = attachment.caption { words(caption).frame(maxWidth: isPicture ? attachment.shownSize.width - 16 : nil, alignment: .leading) }
+            } else { words(message.text) }
+            if !message.reactions.isEmpty { reactions }
+        }
+        .padding(.horizontal, 12).padding(.top, 8).padding(.bottom, isPicture && message.attachment?.caption == nil && message.reactions.isEmpty ? 4 : 7)
+        .background(message.isOwn ? Color.bubbleOwn : .bubbleOther, in: shape)
+        .shadow(color: .black.opacity(0.06), radius: 0.8, y: 1)
+        .contentShape(.contextMenuPreview, shape)
+        .contextMenu { menu }
     }
 
     /// Время стоит в последней строке справа, а если не помещается, на своей строке.

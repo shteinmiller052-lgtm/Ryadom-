@@ -35,7 +35,7 @@ public struct ChatMessage: Identifiable, Equatable, Sendable {
         case let .text(content): content.body
         case let .emote(content): content.body
         case let .notice(content): content.body
-        case let .image(content): content.caption ?? "Фотография"
+        case let .image(content): content.caption ?? StickerID(fileName: content.filename).map(name(of:)) ?? "Фотография"
         case let .video(content): content.caption ?? "Видео"
         case let .audio(content): content.voice != nil ? "Голосовое сообщение" : "Аудио: " + content.filename
         case let .file(content): "Файл: " + content.filename
@@ -43,6 +43,10 @@ public struct ChatMessage: Identifiable, Equatable, Sendable {
         case .location: "Местоположение"
         case let .other(_, body): body
         }
+    }
+
+    private static func name(of sticker: StickerID) -> String {
+        (StickerCatalog.shared?.sticker(sticker).map { $0.emoji + " " } ?? "") + "Стикер"
     }
 
     static func preview(_ content: TimelineItemContent) -> String {

@@ -1,5 +1,6 @@
 import Foundation
 import MatrixRustSDK
+import RyadomCore
 
 /// Фото, видео или файл в сообщении. Файл и миниатюра зашифрованы на телефоне отправителя,
 /// ключ лежит внутри зашифрованного сообщения, поэтому сервер хранит только шифротекст.
@@ -55,6 +56,9 @@ public struct Attachment: Equatable, Hashable, Sendable {
         }
     }
 
+    /// Заполнено, если это стикер. Набора может ещё не быть в этой версии приложения, тогда показываем присланную картинку.
+    public var sticker: StickerID? { kind == .photo ? StickerID(fileName: name) : nil }
+
     /// Имя без частей пути: его прислал другой человек.
     public var safeName: String {
         let clean = name.components(separatedBy: CharacterSet(charactersIn: "/\\:").union(.controlCharacters)).joined(separator: "_")
@@ -98,6 +102,9 @@ public struct Outgoing: Sendable {
     public static func voice(_ file: URL, duration: TimeInterval, levels: [Float]) -> Outgoing {
         Outgoing(kind: .voice, file: file, mimeType: "audio/mp4", duration: duration, waveform: squeeze(levels, to: waveformLimit))
     }
+
+    /// Стикер уходит обычной картинкой, поэтому его видят и старые версии. Имя файла говорит, какую анимацию играть.
+    public static func sticker(_ file: URL) -> Outgoing { Outgoing(kind: .photo, file: file, mimeType: "image/webp", width: 512, height: 512) }
 
     public static let waveformLimit = 100
 

@@ -15,16 +15,18 @@ settings:
 packages:
   RyadomKit: { path: Packages/RyadomKit }
   WebRTC: { url: "https://github.com/stasel/WebRTC", exactVersion: 159.0.0 }
+  Lottie: { url: "https://github.com/airbnb/lottie-spm", exactVersion: 4.6.1 }
 
 targetTemplates:
   App:
     type: application
     platform: iOS
-    sources: [App, Shared]
+    sources: [App, Shared, { path: ../stickers, type: folder }]
     dependencies:
       - { package: RyadomKit, product: RyadomCore }
       - { package: RyadomKit, product: RyadomMatrix }
       - { package: WebRTC }
+      - { package: Lottie }
     settings:
       ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
       PRODUCT_NAME: Ryadom

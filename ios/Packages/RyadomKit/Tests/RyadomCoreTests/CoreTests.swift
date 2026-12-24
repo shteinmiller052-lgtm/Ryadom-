@@ -5,6 +5,41 @@ import XCTest
 final class CoreTests: XCTestCase {
     let token = String(repeating: "a2", count: 16)
 
+    func testStickerNames() {
+        XCTAssertEqual(StickerID(fileName: "ryadom-sticker.kot.v-shoke.webp"), StickerID(pack: "kot", id: "v-shoke"))
+        XCTAssertEqual(StickerID(pack: "kot", id: "mur").fileName, "ryadom-sticker.kot.mur.webp")
+        for bad in ["ryadom-sticker.kot.webp", "ryadom-sticker..mur.webp", "ryadom-sticker.kot.../x.webp", "ryadom-sticker.kot.a/b.webp", "ryadom-sticker.Kot.mur.webp",
+                    "ryadom-sticker.kot.mur.png", "x.ryadom-sticker.kot.mur.webp", "ryadom-sticker.кот.mur.webp", "ryadom-sticker.kot.mur.webp\n"] {
+            XCTAssertNil(StickerID(fileName: bad), bad)
+        }
+    }
+
+    func testStickerCatalog() throws {
+        var root = URL(fileURLWithPath: #filePath)
+        for _ in 0 ..< 6 { root.deleteLastPathComponent() }
+        root.appendPathComponent("stickers")
+        let catalog = try XCTUnwrap(StickerCatalog.load(root))
+        for pack in catalog.packs {
+            XCTAssertNotNil(catalog.sticker(StickerID(pack: pack.id, id: pack.cover)))
+            for sticker in pack.stickers {
+                let id = StickerID(pack: pack.id, id: sticker.id)
+                XCTAssertEqual(StickerID(fileName: id.fileName), id)
+                for type in ["json", "webp"] { XCTAssertTrue(FileManager.default.fileExists(atPath: root.appendingPathComponent("packs/\(pack.id)/\(sticker.id).\(type)").path)) }
+            }
+        }
+        for emoji in catalog.emoji.flatMap(\.items) {
+            XCTAssertEqual(BigEmoji.parse(emoji.e), [emoji.e])
+            XCTAssertTrue(FileManager.default.fileExists(atPath: root.appendingPathComponent("emoji/\(emoji.file).json").path))
+        }
+    }
+
+    func testBigEmoji() {
+        XCTAssertEqual(BigEmoji.parse(" 🔥 "), ["🔥"])
+        XCTAssertEqual(BigEmoji.parse("❤🫶👨‍👩‍👧")?.count, 3)
+        XCTAssertEqual(BigEmoji.key("❤️"), BigEmoji.key("❤"))
+        for text in ["", "1", "12", "#", "а🔥", "🔥🔥🔥🔥", "©", "ok"] { XCTAssertNil(BigEmoji.parse(text), text) }
+    }
+
     func testUsernames() {
         XCTAssertEqual(Username.clean(" @Marti_77 "), "marti_77")
         for bad in ["", "abc", "1abcd", "_abcd", "мама", "ma ma", "ma-ma", "@@marti", String(repeating: "a", count: 33)] { XCTAssertNil(Username.clean(bad), bad) }

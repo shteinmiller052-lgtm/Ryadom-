@@ -78,6 +78,31 @@ final class LaunchTests: XCTestCase {
         XCTAssertTrue(end.waitForNonExistence(timeout: 10), "Звонок не завершился")
     }
 
+    /// Панель стикеров открывается вместо клавиатуры, эмодзи попадает в поле, «Стереть» его убирает.
+    func testStickers() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-demo", "YES", "-screen", "chat"]
+        app.launch()
+        let open = app.buttons["Стикеры и эмодзи"], send = app.buttons["Отправить"]
+        XCTAssertTrue(open.waitForExistence(timeout: 60))
+        open.tap()
+        XCTAssertTrue(app.buttons["Стикер: Привет!"].waitForExistence(timeout: 30))
+        app.buttons["Стикеры: Кот Батон"].tap()
+        XCTAssertTrue(app.buttons["Стикер: Мур"].waitForExistence(timeout: 30))
+        shoot(app, "стикеры")
+        app.buttons["Стикер: Мур"].tap()
+        app.buttons["Эмодзи"].tap()
+        let fire = app.buttons["🔥"].firstMatch
+        XCTAssertTrue(fire.waitForExistence(timeout: 30))
+        fire.tap()
+        XCTAssertTrue(send.waitForExistence(timeout: 20), "Эмодзи не попал в поле")
+        app.buttons["Стереть"].tap()
+        XCTAssertTrue(send.waitForNonExistence(timeout: 20), "Эмодзи не стёрся")
+        app.buttons["Клавиатура"].tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 60), "Клавиатура не вернулась")
+        XCTAssertFalse(app.buttons["Стереть"].exists)
+    }
+
     /// Запись голосового: сдвиг влево отменяет, вверх закрепляет, отпускание отправляет.
     func testVoice() {
         let app = XCUIApplication()
