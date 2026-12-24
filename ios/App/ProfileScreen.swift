@@ -162,7 +162,7 @@ struct UsernameScreen: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 if isFirst { Text("Ваше короткое имя").font(.title.bold()) }
-                Text("По нему вас найдут в поиске, напишут и позвонят. Два одинаковых имени не бывает.").font(.body)
+                Text("По нему вас найдут в поиске и смогут написать. Двух одинаковых имён не бывает.").font(.body)
                 HStack(spacing: 2) {
                     Text("@").foregroundStyle(Color.dim)
                     TextField("marti_77", text: $name)
