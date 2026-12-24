@@ -15,6 +15,7 @@ import androidx.compose.runtime.setValue
 import androidx.core.content.IntentCompat
 import app.ryadom.core.*
 import app.ryadom.ui.Viewing
+import app.ryadom.ui.toast
 import app.ryadom.matrix.Groups
 import app.ryadom.matrix.LinkState
 import app.ryadom.matrix.MatrixError
@@ -105,6 +106,11 @@ class AppModel(val app: RyadomApplication, val crashes: Crashes) {
         private set
     /** Имя ещё не выбрано, но человек попросил спросить позже. */
     var isNamedLater by mutableStateOf(false)
+    private var laterSetting by mutableStateOf(app.getSharedPreferences("settings", 0).getBoolean("usernameLater", false))
+    /** Короткое имя предлагаем один раз, потом его можно выбрать в профиле. */
+    var isUsernameLater: Boolean
+        get() = laterSetting
+        set(on) { laterSetting = on; settings.edit().putBoolean("usernameLater", on).apply() }
     var isLocked by mutableStateOf(false)
     /** Меняется после каждого ответа на системный вопрос, чтобы экраны перечитали разрешения. */
     var permissionsChanged by mutableStateOf(0)
@@ -145,21 +151,65 @@ class AppModel(val app: RyadomApplication, val crashes: Crashes) {
     val contacts get() = members.filter { it.userId != me?.userId }
     val unread get() = chats.sumOf { it.unread }
     val isSignedIn get() = stage == Stage.Main || stage == Stage.NeedsRecovery
-    /** Имена тех, кого нет в контактах: их люди выбрали сами, и они лежат в профиле. */
-    private val profiles = mutableStateMapOf<String, String>()
+    /** Люди не из контактов: собеседники, участники групп и найденные в поиске. */
+    private val people = mutableStateMapOf<String, Person>()
     private val naming = mutableSetOf<String>()
+    private val wanted = mutableSetOf<String>()
+    private var looking: Job? = null
+    var ignored by mutableStateOf(setOf<String>())
+        private set
 
-    /** Человека может не быть в контактах: тогда имя берётся из чата с ним или из его профиля. */
-    fun name(user: String) = members.firstOrNull { it.userId == user }?.displayName
+    fun member(user: String) = members.firstOrNull { it.userId == user }
+    fun username(user: String): String = (member(user)?.username ?: people[user]?.username).orEmpty()
+
+    /** Имя из контактов, иначе из карточки человека, иначе из чата с ним: он приходит раньше карточки. */
+    fun name(user: String): String = member(user)?.displayName ?: people[user]?.displayName
         ?: chats.firstOrNull { it.peerId == user }?.title?.takeUnless { it.isBlank() || user.startsWith("@" + it.removePrefix("@")) }
-        ?: profiles[user] ?: "Участник".also { scope.launch { lookUp(user) } }
+        ?: "Участник".also { if (naming.add(user)) scope.launch { lookUp(user); delay(30_000); naming -= user } }
 
-    /** Узнаёт имя того, кого нет в контактах. Неудачную попытку можно повторить через полминуты. */
+    /** Узнаёт, кто это. Запросы, пришедшие вместе, уходят одним: в группе может быть много незнакомых. */
     suspend fun lookUp(user: String) {
-        if (isMember(user) || user in profiles || !naming.add(user)) return
-        try { services?.matrix?.profileName(user)?.let { profiles[user] = it } } catch (e: CancellationException) { throw e } catch (e: Exception) { Log.w(TAG, "имя", e) }
-        scope.launch { delay(30_000); naming -= user }
+        if (isMember(user)) return
+        wanted += user
+        (looking ?: scope.launch {
+            delay(50)
+            looking = null
+            val batch = wanted.toList()
+            wanted.clear()
+            batch.chunked(200).forEach { load(it) }
+        }.also { looking = it }).join()
     }
+
+    private suspend fun load(users: List<String>) {
+        try {
+            val (matrix, gate) = connect().let { it.matrix to it.gate }
+            if (me?.hasDirectory == true) gate.people(users).forEach { people[it.userId] = it }
+            else for (user in users) matrix.profileName(user)?.let { people[user] = Person(user, it) }
+            save("people", PEOPLE, people.values.toList())
+        } catch (e: CancellationException) { throw e } catch (e: Exception) { Log.w(TAG, "люди", e) }
+    }
+
+    /** Поиск по точному короткому имени. */
+    suspend fun find(username: String): Person? = connect().gate.find(username)?.also { people[it.userId] = it }
+
+    fun addContact(user: String) = act { s ->
+        s.gate.addContact(user)
+        refresh()
+        s.matrix.directRoom(user) // без общего чата звонок до человека не дойдёт
+        toast("${name(user)} в контактах")
+    }
+
+    fun removeContact(user: String) = act { s ->
+        member(user)?.let { people[user] = Person(user, it.displayName, it.username.orEmpty()) }
+        s.gate.removeContact(user)
+        refresh()
+    }
+
+    fun setBlocked(user: String, on: Boolean) = act { s ->
+        s.matrix.setBlocked(user, on)
+        if (on) { pages.clear(); if (chats.any { openRoom in it.rooms && it.peerId == user }) openRoom = null }
+    }
+
     fun isMember(user: String) = members.any { it.userId == user }
     fun title(chat: ChatSummary) = chat.peerId?.let(::name) ?: chat.title
 
@@ -194,6 +244,7 @@ class AppModel(val app: RyadomApplication, val crashes: Crashes) {
             session != null -> {
                 me = saved("me", Me.serializer())
                 members = saved("members", MEMBERS).orEmpty().distinctBy { it.userId }
+                saved("people", PEOPLE).orEmpty().forEach { people[it.userId] = it }
                 messages = NewMessages(saved("seen", SEEN)?.toMutableMap() ?: mutableMapOf())
                 calls.show(saved("calls", CallCenter.HISTORY).orEmpty())
                 isLocked = lockEnabled
@@ -282,12 +333,13 @@ class AppModel(val app: RyadomApplication, val crashes: Crashes) {
         watching = scope.launch {
             launch { matrix.link.collect { link = it; if (it == LinkState.Online && isSignedIn) scope.launch { refresh() } } }
             launch { matrix.chats.collect { if (it != null) show(it) } }
+            launch { matrix.blocked.collect { ignored = it; matrix.chats.value?.let(::show) } }
         }
         return Services(matrix, GateClient(server) { checkNotNull(vault.load()).accessToken }).also { services = it }
     }
 
     private fun show(new: List<ChatSummary>) {
-        val list = new.distinctBy { it.id }
+        val list = new.distinctBy { it.id }.filter { it.peerId == null || it.peerId !in ignored }
         // Лишний пустой чат с тем же человеком исчез: остаёмся в главном.
         chats.firstOrNull { openRoom in it.rooms }?.peerId?.let { peer -> if (list.none { openRoom in it.rooms }) list.firstOrNull { it.peerId == peer }?.let { openRoom = it.id } }
         for (old in chats) if (old.isGroup && list.none { it.id == old.id }) scope.launch { left(old) }
@@ -296,7 +348,11 @@ class AppModel(val app: RyadomApplication, val crashes: Crashes) {
         chats = list
         // Написал тот, кого в списке ещё нет: он вошёл недавно.
         val strangers = list.mapNotNull { it.peerId }.filter { !isMember(it) }
-        if (strangers.count(asked::add) > 0) scope.launch { for (pause in listOf(0L, 2000L, 5000L, 15_000L)) { delay(pause); if (strangers.all(::isMember)) break; refresh() } }
+        if (strangers.count(asked::add) > 0) scope.launch {
+            // Мог войти по нашему приглашению, а мог написать незнакомый: тогда хватит карточки.
+            for (pause in if (me?.hasDirectory == true) listOf(0L) else listOf(0L, 2000L, 5000L, 15_000L)) { delay(pause); if (strangers.all(::isMember)) break; refresh() }
+            strangers.forEach { launch { lookUp(it) } }
+        }
         val result = messages.update(list, openRoom.takeIf { isVisible && !isLocked })
         result.clear.forEach(notices::clearRoom)
         // Сначала запоминаем: уведомление, которое не удалось показать, не должно повторяться при каждом запуске.
@@ -433,7 +489,9 @@ class AppModel(val app: RyadomApplication, val crashes: Crashes) {
                 a.await() to b.await().distinctBy { it.userId }
             }
             if (self != me) { me = self; save("me", Me.serializer(), self) }
-            if (me?.isAdmin == true && !isVisible && members.isNotEmpty()) all.filter { new -> members.none { it.userId == new.userId } }.forEach { notices.joined(it) }
+            // Контактом становится и тот, кого добавили с другого своего телефона: о нём сообщать нечего.
+            val lately = System.currentTimeMillis() / 1000 - 3600
+            if (self.mayInvite && !isVisible && members.isNotEmpty()) all.filter { new -> new.createdAt > lately && !isMember(new.userId) }.forEach { notices.joined(it) }
             if (all != members) { members = all; save("members", MEMBERS, all) }
             // Только что вошедшего пропускаем: его телефон может быть ещё не подписан, и запомнился бы таким.
             val settled = System.currentTimeMillis() / 1000 - 60
@@ -465,12 +523,16 @@ class AppModel(val app: RyadomApplication, val crashes: Crashes) {
         me = self; save("me", Me.serializer(), self)
         refresh()
     }
+    suspend fun chooseUsername(username: String) {
+        val self = connect().gate.chooseUsername(username)
+        me = self; save("me", Me.serializer(), self)
+    }
     fun decide(claim: PendingClaim, approve: Boolean) = act { it.gate.decide(claim.id, approve); refresh() }
 
     fun setPinned(chat: ChatSummary, on: Boolean) = act { it.matrix.setPinned(chat, on) }
 
-    fun openChat(member: Member) = act {
-        val room = it.matrix.directRoom(member.userId)
+    fun openChat(user: String) = act {
+        val room = it.matrix.directRoom(user)
         pages.clear()
         tab = Tab.Chats
         openRoom = room
@@ -580,8 +642,9 @@ class AppModel(val app: RyadomApplication, val crashes: Crashes) {
         recorder.clear()
         withContext(Dispatchers.IO) { files.clear() }
         asked.clear()
-        profiles.clear()
-        naming.clear()
+        people.clear()
+        ignored = emptySet()
+        isUsernameLater = false
         isLocked = false
         lockEnabled = false
     }
@@ -591,6 +654,7 @@ class AppModel(val app: RyadomApplication, val crashes: Crashes) {
     companion object {
         const val TAG = "Ryadom"
         private val MEMBERS = ListSerializer(Member.serializer())
+        private val PEOPLE = ListSerializer(Person.serializer())
         private val SEEN = MapSerializer(String.serializer(), Long.serializer())
         val deviceModel = if (Build.MODEL.startsWith(Build.MANUFACTURER, ignoreCase = true)) Build.MODEL
             else Build.MANUFACTURER.replaceFirstChar { it.uppercase() } + " " + Build.MODEL
@@ -605,6 +669,8 @@ sealed interface Page {
     data class Group(val room: String) : Page
     data class AddPeople(val room: String) : Page
     data object NewGroup : Page
+    /** Все люди на сервере: видит только администратор. */
+    data object Everyone : Page
     data object MyProfile : Page
     data object Notifications : Page
     data object Appearance : Page

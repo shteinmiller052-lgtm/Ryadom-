@@ -47,7 +47,7 @@ fun Root(model: AppModel, activity: MainActivity) = RyadomTheme(model) {
         AnimatedContent(model.stage, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "этап") { stage ->
             when (stage) {
                 Stage.Launching -> Backdrop { Wordmark(44, Modifier.align(Alignment.Center)) }
-                Stage.Main -> if (model.me?.needsName == true && !model.isNamedLater) AskName(model) else {
+                Stage.Main -> if (model.me?.needsName == true && !model.isNamedLater) AskName(model) else if (model.me?.username == "" && !model.isUsernameLater) AskUsername(model) else {
                     val missing = run { model.permissionsChanged; model.permissions.next() }
                     AnimatedContent(missing, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "разрешения") { kind ->
                         if (kind == null) Main(model, activity)
@@ -117,6 +117,7 @@ private fun Shown(model: AppModel, activity: MainActivity, layer: Layer) {
         is Page.Group -> key(page) { GroupScreen(model, page.room) }
         is Page.AddPeople -> AddPeopleScreen(model, page.room)
         Page.NewGroup -> NewGroupScreen(model)
+        Page.Everyone -> EveryoneScreen(model)
         is Page.Safety -> SafetyScreen(model, page.user)
         is Page.Devices -> key(page) { DevicesScreen(model, page.member) }
         Page.MyProfile -> MyProfileScreen(model)

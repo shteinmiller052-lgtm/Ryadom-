@@ -244,8 +244,8 @@ fun Avatar(name: String, id: String, size: Dp = 54.dp, modifier: Modifier = Modi
     Text(text, modifier.fillMaxWidth().padding(start = 12.dp, top = 16.dp, bottom = 4.dp).semantics { heading() }, color = Theme.colors.secondary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
 
 @Composable
-fun BigField(value: String, onChange: (String) -> Unit, hint: String, modifier: Modifier = Modifier, keyboard: KeyboardOptions = KeyboardOptions.Default, style: TextStyle = LocalTextStyle.current, singleLine: Boolean = false) =
-    TextField(value, onChange, modifier.fillMaxWidth(), placeholder = { Text(hint, Modifier.fillMaxWidth(), style = style, color = Theme.colors.secondary) }, textStyle = style, singleLine = singleLine, keyboardOptions = keyboard,
+fun BigField(value: String, onChange: (String) -> Unit, hint: String, modifier: Modifier = Modifier, keyboard: KeyboardOptions = KeyboardOptions.Default, style: TextStyle = LocalTextStyle.current, singleLine: Boolean = false, prefix: String? = null) =
+    TextField(value, onChange, modifier.fillMaxWidth(), prefix = prefix?.let { { Text(it, style = style) } }, placeholder = { Text(hint, Modifier.fillMaxWidth(), style = style, color = Theme.colors.secondary) }, textStyle = style, singleLine = singleLine, keyboardOptions = keyboard,
         shape = CardShape, colors = fieldColors())
 
 @Composable

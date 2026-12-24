@@ -35,7 +35,10 @@ import app.ryadom.Page
 import app.ryadom.core.Birthday
 import app.ryadom.core.Member
 import app.ryadom.core.NewInvite
+import app.ryadom.core.OpenInvite
 import app.ryadom.core.PendingClaim
+import app.ryadom.core.Person
+import app.ryadom.core.Username
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.qrcode.QRCodeWriter
 import kotlinx.coroutines.CancellationException
@@ -47,32 +50,56 @@ fun ContactsScreen(model: AppModel, activity: MainActivity, space: PaddingValues
     var isInviting by remember { mutableStateOf(false) }
     var search by remember { mutableStateOf("") }
     val isAdmin = model.me?.isAdmin == true
-    val people = model.contacts.filter { it.displayName.contains(search.trim(), ignoreCase = true) }.sortedWith(ByName)
+    val mayInvite = model.me?.mayInvite == true
+    val hasDirectory = model.me?.hasDirectory == true
+    val people = model.contacts.filter { it.displayName.contains(search.trim(), ignoreCase = true) || search.isNotBlank() && it.username.orEmpty().startsWith(Username.clean(search)) }.sortedWith(ByName)
+    // Себя и свои контакты на сервере искать незачем.
+    val query = if (hasDirectory) Username.query(search)?.takeUnless { name -> model.members.any { it.username == name } } else null
+    val found by produceState<Found?>(null, query) {
+        value = null
+        if (query == null) return@produceState
+        delay(500) // человек ещё печатает, а частота поиска на сервере ограничена
+        value = try { Found(model.find(query), null) } catch (e: CancellationException) { throw e } catch (e: Exception) { Found(null, e.message) }
+    }
     val letters = people.groupBy { m -> m.displayName.firstOrNull()?.takeIf(Char::isLetter)?.uppercase() ?: "#" }
     val soon = model.contacts.mapNotNull { m -> m.birthday?.let { m to it.daysLeft() } }.filter { it.second <= 30 }.sortedBy { it.second }
-    fun open(member: Member) { model.pages.clear(); model.pages += Page.Profile(member.userId) }
+    fun open(user: String) { model.pages.clear(); model.pages += Page.Profile(user) }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = space) {
-        item { Header("Контакты", model) { if (isAdmin) IconAction(Glyphs.Plus, "Пригласить") { isInviting = true } } }
-        if (model.contacts.isNotEmpty()) item { SearchField(search, { search = it }, "Найти контакт", Modifier.padding(horizontal = 8.dp).padding(bottom = 8.dp)) }
+        item { Header("Контакты", model) { if (mayInvite) IconAction(Glyphs.Plus, "Пригласить") { isInviting = true } } }
+        if (model.contacts.isNotEmpty() || hasDirectory) item { SearchField(search, { search = it }, if (hasDirectory) "Имя или @короткое_имя" else "Найти контакт", Modifier.padding(horizontal = 8.dp).padding(bottom = 8.dp)) }
         if (search.isBlank()) {
             item { SetupCard(model) }
             items(model.pendingClaims, { it.id }) { ClaimCard(model, it) }
-            if (isAdmin) item { InfoRow(Glyphs.Qr, "Пригласить человека", "Личная ссылка или QR-код") { isInviting = true } }
+            if (mayInvite) item { InfoRow(Glyphs.Qr, "Пригласить человека", "Личная ссылка или QR-код") { isInviting = true } }
             if (soon.isNotEmpty()) {
                 item { SectionTitle("Скоро день рождения") }
-                items(soon, { "soon " + it.first.userId }) { (member, days) -> ContactRow(member, Birthday.left(days), { open(member) }) }
+                items(soon, { "soon " + it.first.userId }) { (member, days) -> ContactRow(member, Birthday.left(days), { open(member.userId) }) }
             }
         }
         letters.forEach { (letter, group) ->
             item(letter) { SectionTitle(letter) }
-            items(group, { it.userId }) { member -> ContactRow(member, null, { open(member) }) { activity.call(member) } }
+            items(group, { it.userId }) { member -> ContactRow(member, null, { open(member.userId) }) { activity.call(member) } }
         }
-        if (model.contacts.isEmpty() && model.pendingClaims.isEmpty()) item { Empty(Glyphs.People, "Пока здесь только вы", if (isAdmin) "Пригласите первого человека." else "Администратор скоро пригласит остальных.") }
-        else if (people.isEmpty() && search.isNotBlank()) item { Empty(Glyphs.Search, "Ничего не нашлось", null) }
+        if (query != null) {
+            item { SectionTitle("Поиск по короткому имени") }
+            item {
+                val person = found?.person
+                if (person != null) Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.weight(1f).clip(CardShape).clickable { open(person.userId) }.padding(horizontal = 12.dp, vertical = 8.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+                        Avatar(person.displayName, person.userId, 42.dp)
+                        Column(Modifier.weight(1f)) { Name(person.displayName); Small("@${person.username}") }
+                    }
+                    if (!model.isMember(person.userId)) IconAction(Glyphs.PersonAdd, "Добавить в контакты: ${person.displayName}") { model.addContact(person.userId) }
+                } else Secondary(if (found == null) "Ищем @$query…" else found?.error ?: "Имени @$query ни у кого нет. Проверьте, как оно пишется: поиск находит только точное совпадение.", Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
+            }
+        } else if (people.isEmpty() && search.isNotBlank()) item { Empty(Glyphs.Search, "Ничего не нашлось", if (hasDirectory) "Чтобы найти нового человека, введите его короткое имя целиком." else null) }
+        else if (model.contacts.isEmpty() && model.pendingClaims.isEmpty()) item { Empty(Glyphs.People, "Пока здесь только вы", if (hasDirectory) "Пригласите близких или найдите человека по короткому имени." else if (isAdmin) "Пригласите первого человека." else "Администратор скоро пригласит остальных.") }
     }
     if (isInviting) InviteDialog(model, null) { isInviting = false }
     if (isAdmin) LaunchedEffect(Unit) { while (true) { delay(8000); if (model.isOnScreen) model.refresh() } } // новые заявки появляются сами
 }
+
+private class Found(val person: Person?, val error: String?)
 
 @Composable
 private fun ContactRow(member: Member, note: String?, onOpen: () -> Unit, onCall: (() -> Unit)? = null) = Row(verticalAlignment = Alignment.CenterVertically) {
@@ -80,7 +107,7 @@ private fun ContactRow(member: Member, note: String?, onOpen: () -> Unit, onCall
         Avatar(member.displayName, member.userId, 42.dp)
         Column(Modifier.weight(1f)) {
             Name(member.displayName)
-            member.birthday?.let { Small(it.shown) }
+            (member.birthday?.shown ?: member.username?.ifEmpty { null }?.let { "@$it" })?.let { Small(it) }
         }
         if (note != null) Small(note)
     }
@@ -161,12 +188,13 @@ fun InviteDialog(model: AppModel, member: Member?, onClose: () -> Unit) {
                         BigField(note, { note = it.take(NAME_LIMIT) }, "Например, сосед Коля", singleLine = true)
                     }
                     error?.let { Problem(it) }
+                    if (member == null && model.me?.canInvite == true) OpenInvites(model)
                     BigButton(if (isBusy) "Создаём…" else "Создать приглашение", enabled = !isBusy) {
                         isBusy = true
                         scope.launch {
                             try {
                                 val gate = model.connect().gate
-                                invite = if (member != null) gate.createDeviceInvite(member.userId) else gate.createInvite(note)
+                                invite = if (member != null) gate.createDeviceInvite(member.userId) else if (model.me?.canInvite == true) gate.invite(note) else gate.createInvite(note)
                             } catch (e: CancellationException) { throw e } catch (e: Exception) { error = e.message }
                             isBusy = false
                         }
@@ -174,6 +202,24 @@ fun InviteDialog(model: AppModel, member: Member?, onClose: () -> Unit) {
                 }
                 BigButton("Закрыть", quiet = true, onClick = onClose)
             }
+        }
+    }
+}
+
+/** Приглашения, по которым ещё никто не вошёл: лишнее можно отменить. */
+@Composable
+private fun OpenInvites(model: AppModel) {
+    var invites by remember { mutableStateOf(listOf<OpenInvite>()) }
+    LaunchedEffect(Unit) { try { invites = model.connect().gate.invites() } catch (e: CancellationException) { throw e } catch (e: Exception) { android.util.Log.w(AppModel.TAG, "приглашения", e) } }
+    if (invites.isEmpty()) return
+    Column {
+        SectionTitle("Ещё не использованы")
+        for (invite in invites) Row(Modifier.padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Name(invite.displayName.ifEmpty { "Без пометки" })
+                Small("Действует до: ${moment(invite.expiresAt * 1000)}")
+            }
+            IconAction(Glyphs.Trash, "Отменить приглашение: ${invite.displayName}", tint = Danger) { model.act { it.gate.revokeInvite(invite.id); invites = invites - invite } }
         }
     }
 }

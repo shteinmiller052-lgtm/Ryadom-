@@ -13,8 +13,10 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaType
@@ -35,22 +37,35 @@ class GateError(val code: String, @SerialName("message") val text: String) : Exc
 @Serializable data class Member(
     val userId: String, val displayName: String, val role: String,
     @Serializable(with = BirthdaySerializer::class) val birthday: Birthday? = null,
-    /** Для кого было приглашение. Видит только администратор. */
+    /** Для кого было приглашение. Видит только пригласивший. */
     val note: String? = null,
     /** Когда человек вошёл впервые, в секундах. */
     val createdAt: Long = 0,
+    val username: String? = null,
+    /** Кто пригласил. Приходит только в списке для администратора. */
+    val invitedBy: String? = null,
 ) {
     val isAdmin get() = role == "admin"
 }
+/** То, что видно о человеке, которого ещё нет в контактах. */
+@Serializable data class Person(val userId: String, val displayName: String, val username: String = "", val isContact: Boolean = false)
 @Serializable data class Me(val userId: String, val displayName: String, val role: String, val deviceId: String, val familyName: String,
     /** Сервер умеет менять имя. У прежних версий сервера этого поля нет. */
     val canRename: Boolean = false,
+    /** Короткое имя, пустое, пока не выбрано. `null`: прежний сервер, где все видят всех, а приглашает администратор. */
+    val username: String? = null,
+    val canInvite: Boolean = false,
 ) {
+    /** Сервер знает о коротких именах и своих контактах. */
+    val hasDirectory get() = username != null
+    val mayInvite get() = isAdmin || canInvite
     val isAdmin get() = role == "admin"
     /** Так сервер называет того, кто вошёл из старого приложения по приглашению без пометки (server/gate/names.go). */
     val needsName get() = canRename && displayName == "Новый участник"
 }
 @Serializable data class NewInvite(val id: String, val link: String, val code: String, val expiresAt: Long)
+/** Приглашение, по которому ещё никто не вошёл. */
+@Serializable data class OpenInvite(val id: String, val displayName: String = "", val expiresAt: Long)
 @Serializable data class PendingClaim(
     val id: String, val displayName: String, val publicKey: String, val deviceModel: String, val ip: String,
     val createdAt: Long, val newDevice: Boolean,
@@ -101,6 +116,17 @@ class GateClient(private val server: String, private val token: (() -> String)? 
     suspend fun me(): Me = send("GET", "me", Me.serializer())
     suspend fun rename(name: String): Me = send("PUT", "me/name", Me.serializer(), buildJsonObject { put("displayName", name) })
     suspend fun members(): List<Member> = send("GET", "members", ListSerializer(Member.serializer()))
+    /** `username_taken`, если имя занято. */
+    suspend fun chooseUsername(username: String): Me = send("PUT", "me/username", Me.serializer(), buildJsonObject { put("username", username) })
+    /** Поиск только по точному короткому имени. `null`, если такого нет. */
+    suspend fun find(username: String): Person? = try { send("GET", "people?username=${escape(username)}", Person.serializer()) } catch (e: GateError) { if (e.code != "not_found") throw e; null }
+    /** Карточки людей из общих чатов: тех, кого нет в контактах. */
+    suspend fun people(ids: List<String>): List<Person> = send("POST", "people", ListSerializer(Person.serializer()), buildJsonObject { putJsonArray("ids") { ids.forEach { add(it) } } })
+    suspend fun addContact(userId: String) = run("PUT", "contacts/${escape(userId)}")
+    suspend fun removeContact(userId: String) = run("DELETE", "contacts/${escape(userId)}")
+    suspend fun invite(note: String): NewInvite = send("POST", "invites", NewInvite.serializer(), buildJsonObject { put("note", note.trim()) })
+    suspend fun invites(): List<OpenInvite> = send("GET", "invites", ListSerializer(OpenInvite.serializer()))
+    suspend fun revokeInvite(id: String) = run("DELETE", "invites/${escape(id)}")
     suspend fun devices(): List<FamilyDevice> = send("GET", "devices", ListSerializer(FamilyDevice.serializer()))
     suspend fun revokeDevice(id: String) = run("DELETE", "devices/${escape(id)}")
     suspend fun isHealthy(): Boolean = send("GET", "health", Health.serializer()).ok
@@ -124,6 +150,7 @@ class GateClient(private val server: String, private val token: (() -> String)? 
     suspend fun createDeviceInvite(userId: String): NewInvite = send("POST", "admin/invites", NewInvite.serializer(), buildJsonObject { put("userId", userId) })
     suspend fun pendingClaims(): List<PendingClaim> = send("GET", "admin/claims", ListSerializer(PendingClaim.serializer()))
     suspend fun decide(claimId: String, approve: Boolean) = run("POST", "admin/claims/$claimId/${if (approve) "approve" else "reject"}")
+    suspend fun everyone(): List<Member> = send("GET", "admin/members", ListSerializer(Member.serializer()))
     suspend fun devicesOf(userId: String): List<FamilyDevice> = send("GET", "admin/members/${escape(userId)}/devices", ListSerializer(FamilyDevice.serializer()))
     suspend fun revokeDeviceOf(userId: String, id: String) = run("DELETE", "admin/members/${escape(userId)}/devices/${escape(id)}")
     suspend fun removeMember(userId: String) = run("DELETE", "admin/members/${escape(userId)}")

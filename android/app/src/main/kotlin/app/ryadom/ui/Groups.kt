@@ -168,7 +168,7 @@ fun GroupScreen(model: AppModel, room: String) {
                 val isMe = member.userId == me
                 val canAct = !isMe && (group?.canRemove == true || group?.canAppoint == true && !member.isAdmin)
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Row(Modifier.weight(1f).clip(CardShape).clickable(enabled = !isMe && model.isMember(member.userId)) { model.pages += Page.Profile(member.userId) }.padding(horizontal = 12.dp, vertical = 8.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+                    Row(Modifier.weight(1f).clip(CardShape).clickable(enabled = !isMe && (model.isMember(member.userId) || model.me?.hasDirectory == true)) { model.pages += Page.Profile(member.userId) }.padding(horizontal = 12.dp, vertical = 8.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
                         Avatar(model.name(member.userId), member.userId, 42.dp)
                         Column(Modifier.weight(1f)) {
                             Name(if (isMe) "${model.name(member.userId)} (вы)" else model.name(member.userId))

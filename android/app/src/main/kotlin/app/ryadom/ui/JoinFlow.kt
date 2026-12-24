@@ -26,6 +26,7 @@ import app.ryadom.AppModel.Stage
 import app.ryadom.core.Birthday
 import app.ryadom.core.GateError
 import app.ryadom.core.InviteLink
+import app.ryadom.core.Username
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -147,6 +148,36 @@ fun AskName(model: AppModel) = Backdrop {
             }
         }
         BigButton("Не сейчас", quiet = true) { model.isNamedLater = true }
+    }
+}
+
+/** Поле короткого имени с подсказками: общее для входа и профиля. */
+@Composable
+fun UsernameField(name: String, error: String?, modifier: Modifier = Modifier, onChange: (String) -> Unit) = Column(modifier, Arrangement.spacedBy(10.dp)) {
+    BigField(name, { onChange(Username.clean(it).take(Username.LIMIT + 1)) }, "marti", prefix = "@",
+        keyboard = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Ascii), singleLine = true)
+    (error ?: Username.problem(name))?.let { Problem(it) } ?: Small("Латинские буквы, цифры и «_», от 4 до 32 знаков.")
+}
+
+/** По короткому имени человека находят те, кому он его назвал. */
+@Composable
+fun AskUsername(model: AppModel) = Backdrop {
+    var name by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+    var isBusy by remember { mutableStateOf(false) }
+    Column(Modifier.align(Alignment.TopCenter).widthIn(max = 560.dp).verticalScroll(rememberScrollState()).systemBarsPadding().imePadding().padding(20.dp), Arrangement.spacedBy(20.dp)) {
+        Wordmark(32, Modifier.padding(top = 20.dp))
+        Title("Придумайте короткое имя")
+        Text("По нему вас найдут те, кому вы его назовёте. Общего списка людей нет ни у кого из участников.")
+        UsernameField(name, error) { name = it; error = null }
+        BigButton(if (isBusy) "Проверяем…" else "Продолжить", enabled = Username.isValid(name) && !isBusy) {
+            isBusy = true
+            model.scope.launch {
+                try { model.chooseUsername(name) } catch (e: CancellationException) { throw e } catch (e: Exception) { error = e.message }
+                isBusy = false
+            }
+        }
+        BigButton("Не сейчас", quiet = true) { model.isUsernameLater = true }
     }
 }
 

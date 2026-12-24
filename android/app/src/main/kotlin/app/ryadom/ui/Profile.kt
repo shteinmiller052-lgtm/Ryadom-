@@ -47,6 +47,7 @@ import app.ryadom.MainActivity
 import app.ryadom.Page
 import app.ryadom.Photos
 import app.ryadom.core.Birthday
+import app.ryadom.core.Username
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -59,41 +60,70 @@ private fun ScrollPage(model: AppModel, title: String, content: @Composable Colu
     Column(Modifier.column().fillMaxHeight().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = 16.dp), content = content)
 }
 
-/** Профиль контакта. */
+/** Профиль контакта или человека, которого в контактах ещё нет. */
 @Composable
 fun ProfileScreen(model: AppModel, activity: MainActivity, user: String) {
-    val member = model.members.firstOrNull { it.userId == user } ?: return LaunchedEffect(Unit) { model.pages.removeLastOrNull() }
+    val hasDirectory = model.me?.hasDirectory == true
+    val member = model.member(user)
+    if (member == null && !hasDirectory) return LaunchedEffect(Unit) { model.pages.removeLastOrNull() }
+    LaunchedEffect(user, member == null) { if (member == null) model.lookUp(user) }
+    val name = model.name(user)
+    val username = model.username(user)
+    val isBlocked = user in model.ignored
+    var isRemoving by remember { mutableStateOf(false) }
+    var isBlocking by remember { mutableStateOf(false) }
+    val clipboard = LocalContext.current.getSystemService(android.content.ClipboardManager::class.java)
     val pick = photoPicker { photo -> model.act { model.photos.choose(photo, user) } }
     val photo = photoOf(user, large = true)
     val isMine = model.photos.hasChosen(user)
-    ScrollPage(model, "Контакт") {
+    ScrollPage(model, if (member != null) "Контакт" else "Профиль") {
         Box(Modifier.fillMaxWidth().height(320.dp).background(remember(user) { personBrush(user) })) {
-            if (photo != null) Image(photo.asImageBitmap(), "Фото: ${member.displayName}", Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-            else Text(initials(member.displayName), Modifier.align(Alignment.Center), color = Color.White.copy(alpha = .9f), fontSize = 96.sp, lineHeight = 110.sp, fontWeight = FontWeight.SemiBold)
+            if (photo != null) Image(photo.asImageBitmap(), "Фото: $name", Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            else Text(initials(name), Modifier.align(Alignment.Center), color = Color.White.copy(alpha = .9f), fontSize = 96.sp, lineHeight = 110.sp, fontWeight = FontWeight.SemiBold)
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(.5f to Color.Transparent, 1f to Color.Black.copy(alpha = .6f))))
             Row(Modifier.align(Alignment.BottomStart).padding(start = 18.dp, end = 12.dp, bottom = 14.dp), verticalAlignment = Alignment.Bottom) {
                 Column(Modifier.weight(1f)) {
-                    Text(member.displayName, Modifier.semantics { heading() }, color = Color.White, fontSize = 27.sp, lineHeight = 33.sp, fontWeight = FontWeight.Bold)
-                    if (member.isAdmin) Text("Администратор", color = Color.White, fontSize = 15.sp)
+                    Text(name, Modifier.semantics { heading() }, color = Color.White, fontSize = 27.sp, lineHeight = 33.sp, fontWeight = FontWeight.Bold)
+                    if (member?.isAdmin == true) Text("Администратор", color = Color.White, fontSize = 15.sp) else if (member == null) Text(if (isBlocked) "Заблокирован" else "Нет в ваших контактах", color = Color.White, fontSize = 15.sp)
                 }
                 IconAction(Glyphs.Camera, if (photo == null) "Выбрать фото" else "Заменить фото", shape = RoundedCornerShape(14.dp), fill = Color.Black.copy(alpha = .5f), tint = Color.White, onClick = pick)
             }
         }
         Row(Modifier.padding(16.dp, 14.dp), Arrangement.spacedBy(8.dp)) {
-            Action("Написать", Glyphs.Chat, Modifier.weight(1f)) { model.openChat(member) }
-            Action("Звонок", Glyphs.Phone, Modifier.weight(1f)) { activity.call(member) }
-            Action("Видео", Glyphs.Video, Modifier.weight(1f)) { activity.call(member, video = true) }
+            if (isBlocked) Action("Разблокировать", Glyphs.Block, Modifier.weight(1f)) { model.setBlocked(user, false) }
+            else {
+                Action("Написать", Glyphs.Chat, Modifier.weight(1f)) { model.openChat(user) }
+                if (member != null) {
+                    Action("Звонок", Glyphs.Phone, Modifier.weight(1f)) { activity.call(member) }
+                    Action("Видео", Glyphs.Video, Modifier.weight(1f)) { activity.call(member, video = true) }
+                } else Action("Добавить в контакты", Glyphs.PersonAdd, Modifier.weight(1.6f)) { model.addContact(user) }
+            }
         }
         Column(Modifier.padding(horizontal = 8.dp)) {
-            member.birthday?.let { InfoRow(Glyphs.Gift, it.shownWithYear, birthdayNote(it)) }
+            if (username.isNotEmpty()) InfoRow(Glyphs.At, "@$username", "Нажмите, чтобы скопировать короткое имя") {
+                clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Рядом", "@$username"))
+                if (android.os.Build.VERSION.SDK_INT < 33) model.toast("Скопировано") // новее Android показывает это сам
+            }
+            if (member == null && !isBlocked) Small("Позвонить можно будет, когда вы добавите этого человека в контакты.", Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
+            member?.birthday?.let { InfoRow(Glyphs.Gift, it.shownWithYear, birthdayNote(it)) }
             InfoRow(Glyphs.Shield, "Сквозное шифрование", "Сравните код безопасности при встрече") { model.pages += Page.Safety(user) }
-            member.note?.ifEmpty { null }?.let { InfoRow(Glyphs.People, "Приглашение для: $it", "Видите только вы") }
-            if (model.me?.isAdmin == true) InfoRow(Glyphs.Device, "Устройства и доступ") { model.pages += Page.Devices(member) }
+            member?.note?.ifEmpty { null }?.let { InfoRow(Glyphs.People, "Приглашение для: $it", "Видите только вы") }
+            if (member != null && model.me?.isAdmin == true) InfoRow(Glyphs.Device, "Устройства и доступ") { model.pages += Page.Devices(member) }
             InfoRow(Glyphs.Camera, if (photo == null) "Поставить фото" else "Поставить другое фото", if (isMine) "Это фото выбрали вы, его видите только вы." else "Новое фото будете видеть только вы.", onClick = pick)
             if (isMine) InfoRow(Glyphs.Trash, "Убрать моё фото", tint = Danger) { model.act { model.photos.choose(null, user) } }
+            if (hasDirectory) {
+                if (member != null) InfoRow(Glyphs.PersonRemove, "Удалить из контактов", tint = Danger) { isRemoving = true }
+                if (!isBlocked) InfoRow(Glyphs.Block, "Заблокировать", tint = Danger) { isBlocking = true }
+            }
         }
     }
+    if (isRemoving) Confirm("Удалить из контактов: $name?", "Переписка останется. Чтобы снова позвонить этому человеку, его нужно будет добавить ещё раз.", "Удалить", { isRemoving = false }) { model.removeContact(user) }
+    if (isBlocking) Block(model, user) { isBlocking = false }
 }
+
+@Composable
+fun Block(model: AppModel, user: String, onClose: () -> Unit) =
+    Confirm("Заблокировать: ${model.name(user)}?", "Сообщения и звонки от этого человека перестанут приходить, чат скроется. Сам он об этом не узнает. Вернуть всё можно в настройках.", "Заблокировать", onClose) { model.setBlocked(user, true) }
 
 @Composable
 private fun Action(title: String, icon: ImageVector, modifier: Modifier, onClick: () -> Unit) =
@@ -138,7 +168,9 @@ fun MyProfileScreen(model: AppModel) {
     val pick = photoPicker(::save)
     val hasPhoto = photoOf(me.userId) != null
     var isRenaming by remember { mutableStateOf(false) }
+    var isChoosing by remember { mutableStateOf(false) }
     if (isRenaming) Rename(model, me.displayName) { isRenaming = false }
+    if (isChoosing) ChangeUsername(model, me.username.orEmpty()) { isChoosing = false }
     ScrollPage(model, "Мой профиль") {
         Column(Modifier.fillMaxWidth().padding(vertical = 22.dp), Arrangement.spacedBy(6.dp), Alignment.CenterHorizontally) {
             Box(contentAlignment = Alignment.Center) {
@@ -150,6 +182,7 @@ fun MyProfileScreen(model: AppModel) {
         }
         Column(Modifier.padding(horizontal = 8.dp)) {
             if (me.canRename) InfoRow(Glyphs.Edit, "Изменить имя", "Его видят все контакты") { isRenaming = true }
+            if (me.hasDirectory) InfoRow(Glyphs.At, me.username?.ifEmpty { null }?.let { "@$it" } ?: "Выбрать короткое имя", "По нему вас найдут те, кому вы его назовёте") { isChoosing = true }
             InfoRow(Glyphs.Camera, if (hasPhoto) "Заменить фото" else "Выбрать фото", "Его увидят все контакты") { if (!isBusy) pick() }
             if (hasPhoto) InfoRow(Glyphs.Trash, "Убрать фото", tint = Danger) { if (!isBusy) save(null) }
             model.members.firstOrNull { it.userId == me.userId }?.birthday?.let { InfoRow(Glyphs.Gift, it.shownWithYear, birthdayNote(it)) }
@@ -178,6 +211,25 @@ private fun Rename(model: AppModel, current: String, onClose: () -> Unit) {
                     isBusy = false
                 }
             }, enabled = name.isNotBlank() && !isBusy) { Text(if (isBusy) "Сохраняем…" else "Сохранить", color = Theme.colors.link) }
+        },
+        dismissButton = { TextButton(onClose, enabled = !isBusy) { Text("Отмена", color = Theme.colors.link) } })
+}
+
+@Composable
+private fun ChangeUsername(model: AppModel, current: String, onClose: () -> Unit) {
+    var name by remember { mutableStateOf(current) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var isBusy by remember { mutableStateOf(false) }
+    AlertDialog({ if (!isBusy) onClose() }, title = { Text("Короткое имя") }, shape = PanelShape,
+        text = { UsernameField(name, error) { name = it; error = null } },
+        confirmButton = {
+            TextButton({
+                isBusy = true
+                model.scope.launch {
+                    try { model.chooseUsername(name); onClose() } catch (e: CancellationException) { throw e } catch (e: Exception) { error = e.message }
+                    isBusy = false
+                }
+            }, enabled = Username.isValid(name) && name != current && !isBusy) { Text(if (isBusy) "Сохраняем…" else "Сохранить", color = Theme.colors.link) }
         },
         dismissButton = { TextButton(onClose, enabled = !isBusy) { Text("Отмена", color = Theme.colors.link) } })
 }

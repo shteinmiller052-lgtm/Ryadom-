@@ -51,6 +51,7 @@ import androidx.compose.ui.unit.sp
 import app.ryadom.AppModel
 import app.ryadom.CallCenter
 import app.ryadom.MainActivity
+import app.ryadom.Page
 import app.ryadom.core.CallHistoryItem
 import app.ryadom.core.CallMachine
 import com.kyant.backdrop.backdrops.layerBackdrop
@@ -76,8 +77,9 @@ fun CallsScreen(model: AppModel, activity: MainActivity, space: PaddingValues) {
 
 @Composable
 private fun HistoryRow(model: AppModel, activity: MainActivity, item: CallHistoryItem) {
-    val member = model.members.firstOrNull { it.userId == item.peer }
-    Row(Modifier.fillMaxWidth().clip(CardShape).clickable(member != null, "Позвонить") { member?.let { activity.call(it, item.isVideo) } }.padding(horizontal = 8.dp, vertical = 9.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+    val member = model.member(item.peer)
+    val isStranger = member == null && model.me?.hasDirectory == true // ему нельзя позвонить, пока он не в контактах
+    Row(Modifier.fillMaxWidth().clip(CardShape).clickable(member != null || isStranger, if (isStranger) "Открыть профиль" else "Позвонить") { if (member != null) activity.call(member, item.isVideo) else { model.pages.clear(); model.pages += Page.Profile(item.peer) } }.padding(horizontal = 8.dp, vertical = 9.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
         Avatar(model.name(item.peer), item.peer)
         Column(Modifier.weight(1f), Arrangement.spacedBy(3.dp)) {
             Name(model.name(item.peer), color = if (item.isMissed) Danger else Theme.colors.text)
@@ -88,7 +90,7 @@ private fun HistoryRow(model: AppModel, activity: MainActivity, item: CallHistor
             }
         }
         Small(brief(item.startedAt))
-        Icon(if (item.isVideo) Glyphs.Video else Glyphs.Phone, null, Modifier.size(22.dp), tint = Theme.colors.link)
+        Icon(if (isStranger) Glyphs.PersonAdd else if (item.isVideo) Glyphs.Video else Glyphs.Phone, null, Modifier.size(22.dp), tint = Theme.colors.link)
     }
 }
 

@@ -40,6 +40,7 @@ import org.matrix.rustcomponents.sdk.EnableRecoveryProgress
 import org.matrix.rustcomponents.sdk.EnableRecoveryProgressListener
 import org.matrix.rustcomponents.sdk.LatestEventValue
 import org.matrix.rustcomponents.sdk.MediaSource
+import org.matrix.rustcomponents.sdk.IgnoredUsersListener
 import org.matrix.rustcomponents.sdk.Membership
 import org.matrix.rustcomponents.sdk.ProgressWatcher
 import org.matrix.rustcomponents.sdk.RecoveryException
@@ -146,6 +147,9 @@ class MatrixSession private constructor(internal val client: Client, folder: Fil
     /** `null`, пока список ещё не загружен. */
     val chats: StateFlow<List<ChatSummary>?> = _chats
     val link: StateFlow<LinkState> = _link
+    private val _blocked = MutableStateFlow<Set<String>>(emptySet())
+    /** Заблокированные. Список лежит в учётной записи, поэтому он один на всех телефонах человека. */
+    val blocked: StateFlow<Set<String>> = _blocked
     @Volatile var onSignal: ((CallSignal, SignalSender) -> Unit)? = null
     @Volatile var onRevoked: (() -> Unit)? = null
     /** Этот телефон добавили в группу: номер, название и кто добавил. */
@@ -266,6 +270,12 @@ class MatrixSession private constructor(internal val client: Client, folder: Fil
         for (user in users) if (user != userId && user !in met && runCatching { fingerprint(user) != null }.getOrDefault(false)) met += user
     }
 
+    /** Сообщения заблокированного SDK не показывает, а сигналы звонков отбрасывает само приложение. */
+    suspend fun setBlocked(user: String, on: Boolean) {
+        if (on) client.ignoreUser(user) else client.unignoreUser(user)
+        _blocked.value = if (on) _blocked.value + user else _blocked.value - user
+    }
+
     suspend fun acceptIdentity(user: String) = pins.accept(user, fingerprint(user) ?: throw MatrixError.NotReady())
 
     /** Код для сверки при встрече. `null`, пока ключи одного из двоих ещё не готовы. */
@@ -310,6 +320,8 @@ class MatrixSession private constructor(internal val client: Client, folder: Fil
             override fun onError(roomId: String, error: ClientException) = resumeSending(after = 5000)
         })
         client.enableSendQueueUploadProgress(true)
+        handles += client.subscribeToIgnoredUsers(object : IgnoredUsersListener { override fun call(ignoredUserIds: List<String>) { _blocked.value = ignoredUserIds.toSet() } })
+        runCatching { client.ignoredUsers() }.onSuccess { _blocked.value = it.toSet() }.onFailure { problem("заблокированные", it) }
         val service = client.syncService().withOfflineMode().withSharePos(true).finish()
         handles += service.state(object : SyncServiceStateObserver {
             override fun onUpdate(state: SyncServiceState) {

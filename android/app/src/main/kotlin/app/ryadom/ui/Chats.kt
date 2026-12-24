@@ -81,6 +81,8 @@ private fun sameDay(a: Long, b: Long) = format("yyyyMMdd", a) == format("yyyyMMd
 private fun isYesterday(ms: Long) = DateUtils.isToday(ms + DateUtils.DAY_IN_MILLIS)
 /** Время сегодня, «вчера», а раньше число и месяц. */
 fun brief(ms: Long): String = if (DateUtils.isToday(ms)) time(ms) else if (isYesterday(ms)) "вчера" else format("d MMM", ms)
+/** День и время: «26 декабря, 14:05». */
+fun moment(ms: Long): String = format("d MMMM", ms) + ", " + time(ms)
 private fun dayMark(ms: Long) = when {
     DateUtils.isToday(ms) -> "Сегодня"
     isYesterday(ms) -> "Вчера"
@@ -170,8 +172,9 @@ private fun NewChat(model: AppModel, onClose: () -> Unit) = ModalBottomSheet(onC
     LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(start = 8.dp, end = 8.dp, bottom = 24.dp)) {
         item { Title("Кому написать", Modifier.padding(start = 12.dp, bottom = 8.dp)) }
         item { InfoRow(Glyphs.People, "Создать группу", "Общий чат для нескольких человек") { onClose(); model.pages.clear(); model.pages += Page.NewGroup } }
+        if (model.me?.hasDirectory == true) item { InfoRow(Glyphs.At, "Найти по короткому имени", "Если человека ещё нет в контактах") { onClose(); model.pages.clear(); model.tab = AppModel.Tab.Contacts } }
         items(model.contacts.sortedWith(ByName), { it.userId }) { member ->
-            Row(Modifier.fillMaxWidth().clip(CardShape).clickable { onClose(); model.openChat(member) }.padding(horizontal = 12.dp, vertical = 8.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().clip(CardShape).clickable { onClose(); model.openChat(member.userId) }.padding(horizontal = 12.dp, vertical = 8.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
                 Avatar(member.displayName, member.userId, 42.dp)
                 Name(member.displayName)
             }
@@ -200,7 +203,12 @@ fun ChatScreen(model: AppModel, activity: MainActivity, roomId: String) {
     var bottomHeight by remember { mutableStateOf(90.dp) }
     val messages = timeline?.messages?.collectAsState()?.value.orEmpty()
     val summary = model.chats.firstOrNull { roomId in it.rooms }
-    val peer = summary?.peerId?.let { id -> model.members.firstOrNull { it.userId == id } }
+    val peerId = summary?.peerId
+    val peer = peerId?.let(model::member)
+    /** Пишет тот, кого в контактах нет. */
+    val stranger = peerId?.takeIf { peer == null && model.me?.hasDirectory == true }
+    var isBlocking by remember { mutableStateOf(false) }
+    LaunchedEffect(stranger) { stranger?.let { model.lookUp(it) } }
 
     fun act(work: suspend (ChatTimeline) -> Unit) {
         val open = timeline ?: return
@@ -271,7 +279,7 @@ fun ChatScreen(model: AppModel, activity: MainActivity, roomId: String) {
                             return@Column
                         }
                         Spacer(Modifier.height(if (isFirst) 10.dp else 3.dp))
-                        Bubble(model, message, showsSender = peer == null && isFirst, isLast = isLast,
+                        Bubble(model, message, showsSender = peerId == null && isFirst, isLast = isLast,
                             onReact = { emoji -> message.eventId?.let { id -> act { it.react(id, emoji) } } },
                             onReply = { replyTo = message; editing = null },
                             onEdit = { editing = message; replyTo = null; draft = message.text },
@@ -295,8 +303,8 @@ fun ChatScreen(model: AppModel, activity: MainActivity, roomId: String) {
                 val source = remember { MutableInteractionSource() }
                 val depth = pressDepth(source)
                 Box(Modifier.weight(1f), Alignment.Center) {
-                    Row(Modifier.glass(CircleShape, pressed = { depth.value * .5f }).clickable(source, null, peer != null || summary?.isGroup == true, if (summary?.isGroup == true) "О группе" else "Открыть профиль") { if (summary?.isGroup == true) model.pages += Page.Group(summary.id) else peer?.let { model.pages += Page.Profile(it.userId) } }.heightIn(min = 48.dp).padding(start = 5.dp, end = 18.dp, top = 4.dp, bottom = 4.dp), Arrangement.spacedBy(9.dp), Alignment.CenterVertically) {
-                        Avatar(title, peer?.userId ?: roomId, 38.dp)
+                    Row(Modifier.glass(CircleShape, pressed = { depth.value * .5f }).clickable(source, null, peer != null || stranger != null || summary?.isGroup == true, if (summary?.isGroup == true) "О группе" else "Открыть профиль") { if (summary?.isGroup == true) model.pages += Page.Group(summary.id) else peerId?.let { model.pages += Page.Profile(it) } }.heightIn(min = 48.dp).padding(start = 5.dp, end = 18.dp, top = 4.dp, bottom = 4.dp), Arrangement.spacedBy(9.dp), Alignment.CenterVertically) {
+                        Avatar(title, peerId ?: roomId, 38.dp)
                         Column {
                             Name(title)
                             if (model.link != LinkState.Online) Small(if (model.link == LinkState.Offline) "нет сети" else "соединяемся…") else if (summary?.isGroup == true) Small(participants(summary.size))
@@ -306,7 +314,7 @@ fun ChatScreen(model: AppModel, activity: MainActivity, roomId: String) {
                 if (peer != null) Row(Modifier.glass(CircleShape)) {
                     IconAction(Glyphs.Video, "Видеозвонок", shape = CircleShape) { activity.call(peer, video = true) }
                     IconAction(Glyphs.Phone, "Позвонить", shape = CircleShape) { activity.call(peer) }
-                }
+                } else if (stranger != null) Row(Modifier.glass(CircleShape)) { IconAction(Glyphs.PersonAdd, "Добавить в контакты", shape = CircleShape) { model.addContact(stranger) } }
             }
 
             if (recording != null && !recording.isFree) Box(Modifier.align(Alignment.BottomCenter).widthIn(max = 836.dp).fillMaxWidth().padding(end = 15.dp, bottom = bottomHeight + 2.dp), Alignment.BottomEnd) { LockHint(Modifier) }
@@ -314,6 +322,14 @@ fun ChatScreen(model: AppModel, activity: MainActivity, roomId: String) {
                 Modifier.align(Alignment.BottomCenter).widthIn(max = 836.dp).onSizeChanged { bottomHeight = with(density) { it.height.toDp() } }.navigationBarsPadding().imePadding().padding(horizontal = 10.dp, vertical = 8.dp),
                 Arrangement.spacedBy(8.dp),
             ) {
+                // Пока человек не ответил незнакомому, выбор у него перед глазами.
+                if (stranger != null && messages.any { it.event == null } && messages.none { it.isOwn }) Column(Modifier.fillMaxWidth().background(Theme.colors.panel, PanelShape).padding(16.dp), Arrangement.spacedBy(10.dp)) {
+                    Text("${model.name(stranger)} не в ваших контактах", fontWeight = FontWeight.SemiBold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        BigButton("Добавить", Modifier.weight(1f)) { model.addContact(stranger) }
+                        BigButton("Заблокировать", Modifier.weight(1.2f), quiet = true) { isBlocking = true }
+                    }
+                }
                 changed.firstOrNull()?.let { user ->
                     Column(Modifier.fillMaxWidth().background(Theme.colors.panel, PanelShape).padding(16.dp), Arrangement.spacedBy(10.dp)) {
                         Text("Ключ безопасности изменился: ${model.name(user)}", fontWeight = FontWeight.SemiBold)
@@ -356,6 +372,7 @@ fun ChatScreen(model: AppModel, activity: MainActivity, roomId: String) {
             }
         }
     }
+    if (isBlocking && stranger != null) Block(model, stranger) { isBlocking = false }
     if (isAttaching) AttachSheet(activity, roomId) { isAttaching = false }
     toDelete?.let { m -> Confirm("Удалить сообщение у всех?", null, "Удалить у всех", { toDelete = null }) { m.eventId?.let { id -> act { it.delete(id) } } } }
     error?.let { Notice(it) { error = null } }

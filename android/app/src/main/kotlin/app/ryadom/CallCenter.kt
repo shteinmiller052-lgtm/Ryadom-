@@ -165,7 +165,7 @@ class CallCenter(private val model: AppModel) {
 
     fun receive(signal: CallSignal, sender: SignalSender) {
         current?.let { if (it.id == signal.callId) return feed(Input.Signal(signal, sender), it) }
-        if (signal.callId in finished || !sender.isTrusted) return
+        if (signal.callId in finished || !sender.isTrusted || sender.userId in model.ignored) return
         val isFresh = abs(System.currentTimeMillis() - signal.sentAt) < 90_000
         if (isFresh) early.getOrPut(signal.callId) { mutableListOf() } += signal to sender
         val offer = signal.body as? CallSignal.Body.Offer ?: return

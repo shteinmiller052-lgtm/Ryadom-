@@ -49,6 +49,8 @@ import kotlinx.coroutines.launch
 @Composable
 fun SettingsScreen(model: AppModel, activity: MainActivity, space: PaddingValues) {
     var isLeaving by remember { mutableStateOf(false) }
+    var isBlockedOpen by remember { mutableStateOf(false) }
+    if (isBlockedOpen) BlockedPeople(model) { isBlockedOpen = false }
     val context = LocalContext.current
     fun open(page: Page) { model.pages.clear(); model.pages += page }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = space) {
@@ -57,7 +59,7 @@ fun SettingsScreen(model: AppModel, activity: MainActivity, space: PaddingValues
             item {
                 Row(Modifier.fillMaxWidth().clip(CardShape).clickable { open(Page.MyProfile) }.padding(horizontal = 12.dp, vertical = 10.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
                     Avatar(me.displayName, me.userId)
-                    Column { Name(me.displayName); Secondary("Фото и день рождения") }
+                    Column { Name(me.displayName); Secondary(me.username?.ifEmpty { null }?.let { "@$it" } ?: "Фото и день рождения") }
                 }
             }
         }
@@ -65,6 +67,8 @@ fun SettingsScreen(model: AppModel, activity: MainActivity, space: PaddingValues
         item { InfoRow(Glyphs.Brush, "Оформление", value = model.look.theme.title) { open(Page.Appearance) } }
         item { InfoRow(Glyphs.Device, "Мои устройства") { open(Page.Devices(null)) } }
         item { InfoRow(Glyphs.Key, "Ключ восстановления") { open(Page.Recovery) } }
+        if (model.ignored.isNotEmpty()) item { InfoRow(Glyphs.Block, "Заблокированные", value = "${model.ignored.size}") { isBlockedOpen = true } }
+        if (model.me?.isAdmin == true && model.me?.hasDirectory == true) item { InfoRow(Glyphs.People, "Все люди", "Доступ и устройства. Видит только администратор") { open(Page.Everyone) } }
         item {
             fun toggle() = activity.unlock { model.lockEnabled = !model.lockEnabled }
             InfoRow(Glyphs.Lock, "Блокировка приложения", "Лицо, отпечаток или код телефона", trailing = {
@@ -223,6 +227,38 @@ fun RecoveryKeyScreen(model: AppModel) {
     }
 }
 
+// Люди
+
+@Composable
+private fun BlockedPeople(model: AppModel, onClose: () -> Unit) = AlertDialog(onClose, { TextButton(onClose) { Text("Закрыть", color = Theme.colors.link) } }, title = { Text("Заблокированные") }, shape = PanelShape,
+    text = {
+        LazyColumn { items(model.ignored.toList(), { it }) { user ->
+            Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+                Name(model.name(user), Modifier.weight(1f))
+                TextButton({ model.setBlocked(user, false) }) { Text("Вернуть", color = Theme.colors.link) }
+            }
+        } }
+    })
+
+@Composable
+fun EveryoneScreen(model: AppModel) {
+    var all by remember { mutableStateOf<List<Member>?>(null) }
+    LaunchedEffect(Unit) { model.act { all = it.gate.everyone() } }
+    Page(model, "Все люди") {
+        if (all == null) item { CircularProgressIndicator() }
+        items(all.orEmpty().sortedWith(ByName), { it.userId }) { member ->
+            val host = member.invitedBy?.let { id -> all?.firstOrNull { it.userId == id }?.displayName }
+            Row(Modifier.fillMaxWidth().clip(CardShape).clickable(enabled = member.userId != model.me?.userId) { model.pages += Page.Devices(member) }.padding(vertical = 4.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+                Avatar(member.displayName, member.userId, 42.dp)
+                Column(Modifier.weight(1f)) {
+                    Name(member.displayName)
+                    listOfNotNull(member.username?.ifEmpty { null }?.let { "@$it" }, host?.let { "по приглашению: $it" }).joinToString(", ").ifEmpty { null }?.let { Small(it) }
+                }
+            }
+        }
+    }
+}
+
 // Устройства
 
 @Composable
@@ -248,7 +284,7 @@ fun DevicesScreen(model: AppModel, member: Member?) {
             else item { Secondary("Чтобы войти ещё с одного телефона, попросите администратора прислать приглашение для него.") }
         } else {
             item { BigButton("Пригласить новый телефон") { isInviting = true } }
-            item { BigButton("Удалить из контактов", danger = true) { isRemoving = true } }
+            item { BigButton(if (model.me?.hasDirectory == true) "Закрыть доступ в «Рядом»" else "Удалить из контактов", danger = true) { isRemoving = true } }
         }
     }
     if (isInviting) InviteDialog(model, member ?: model.members.firstOrNull { it.userId == model.me?.userId }) { isInviting = false }
@@ -257,7 +293,7 @@ fun DevicesScreen(model: AppModel, member: Member?) {
             model.act { if (member != null) it.gate.revokeDeviceOf(member.userId, device.deviceId) else it.gate.revokeDevice(device.deviceId); load(it) }
         }
     }
-    if (isRemoving && member != null) Confirm("Удалить ${member.displayName}?", "Человек потеряет доступ на всех телефонах. Отменить это нельзя, можно только пригласить заново.", "Удалить из контактов", { isRemoving = false }) {
+    if (isRemoving && member != null) Confirm("Удалить ${member.displayName}?", "Человек потеряет доступ на всех телефонах. Отменить это нельзя, можно только пригласить заново.", if (model.me?.hasDirectory == true) "Закрыть доступ" else "Удалить из контактов", { isRemoving = false }) {
         model.act { it.gate.removeMember(member.userId); model.pages.clear(); model.refresh() }
     }
 }
