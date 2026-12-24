@@ -13,6 +13,7 @@ enum VideoSqueeze {
 
         // Композиция сама поворачивает кадр, прореживает 60 кадров до 30 и переводит HDR в обычный цвет.
         let composition = try await AVMutableVideoComposition.videoComposition(withPropertiesOf: asset)
+        composition.sourceTrackIDForFrameTiming = kCMPersistentTrackID_Invalid // иначе кадры идут в темпе исходника, а не нашем
         composition.frameDuration = CMTime(value: 1, timescale: CMTimeScale(min(frames, max(1, Int32(rate.rounded())))))
         composition.colorPrimaries = AVVideoColorPrimaries_ITU_R_709_2
         composition.colorTransferFunction = AVVideoTransferFunction_ITU_R_709_2
