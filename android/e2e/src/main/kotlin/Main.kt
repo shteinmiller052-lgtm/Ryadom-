@@ -257,6 +257,12 @@ suspend fun chosenNames(admin: Phone, server: String, root: File): Phone {
     refused("после имени просит день рождения", "birthday_required") { ask(chosen, null) }
     entered.signIn(ask(chosen, march8), server)
     check("администратор видит имя и свою пометку", admin.gate.members().first { it.userId == entered.matrix.userId }.run { displayName == chosen && note == "сосед Коля" })
+    val blank = admin.gate.createInvite("")
+    val old = Phone("старая версия", root)
+    refused("без пометки имя тоже спрашивают", "name_required") { open.claim(InviteLink.parse(blank.link)!!, blank.code, old.key, "x", null, march8) }
+    old.signIn(open.claim(InviteLink.parse(blank.link)!!, blank.code, old.key, "x", null, march8, asksName = false), server)
+    check("вошедшему из старой версии предложат имя", old.gate.me().needsName)
+    check("имя выбрано", !old.gate.rename("Ольга " + UUID.randomUUID().toString().take(8)).needsName)
     check("остальные пометку не видят", entered.gate.members().all { it.note == null })
     return entered
 }

@@ -71,7 +71,7 @@ class AppModel(val app: RyadomApplication, val crashes: Crashes) {
     val photos = Photos(vault) { connect().matrix }
     val files = Attachments(app, scope, { connect().matrix }) { alert = it }
     val recorder = VoiceRecorder(app, scope, files) { alert = it }
-    val updates = Updates(app, scope) { alert = it }
+    val updates = Updates(app, scope, { isVisible }) { alert = it }
     /** Снимок или видео поверх всего экрана. */
     var viewing by mutableStateOf<Viewing?>(null)
     /** То, чем поделились из другого приложения и для чего ещё не выбран человек. */
@@ -102,6 +102,8 @@ class AppModel(val app: RyadomApplication, val crashes: Crashes) {
         private set
     var pendingClaims by mutableStateOf(listOf<PendingClaim>())
         private set
+    /** Имя ещё не выбрано, но человек попросил спросить позже. */
+    var isNamedLater by mutableStateOf(false)
     var isLocked by mutableStateOf(false)
     /** Меняется после каждого ответа на системный вопрос, чтобы экраны перечитали разрешения. */
     var permissionsChanged by mutableStateOf(0)
@@ -506,6 +508,7 @@ class AppModel(val app: RyadomApplication, val crashes: Crashes) {
     fun becameVisible() {
         if (lockEnabled && hiddenAt != 0L && System.currentTimeMillis() - hiddenAt > 60_000) isLocked = true
         isVisible = true
+        updates.resume()
         if (isSignedIn) {
             ConnectionService.start(app)
             openRoom?.let(::clearNotices)

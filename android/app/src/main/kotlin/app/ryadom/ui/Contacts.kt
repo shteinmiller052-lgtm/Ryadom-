@@ -105,8 +105,11 @@ fun UpdateCard(model: AppModel, activity: MainActivity) {
     Column(Modifier.padding(horizontal = 8.dp, vertical = 4.dp).fillMaxWidth().card().padding(16.dp), Arrangement.spacedBy(10.dp)) {
         Text("Вышла новая версия", fontSize = 18.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold)
         for (note in release.notes.take(6)) Text("• $note")
-        if (part != null) LinearProgressIndicator({ part }, Modifier.fillMaxWidth(), color = Accent, trackColor = Theme.colors.line)
-        BigButton(if (part == null) "Обновить" else "Загружаем…", enabled = part == null) { activity.update() }
+        if (model.updates.isInstalling) {
+            LinearProgressIndicator(Modifier.fillMaxWidth(), color = Accent, trackColor = Theme.colors.line)
+            Text("Телефон проверяет файл и сейчас спросит об установке. Это может занять минуту. Если приложение закроется, откройте его снова.")
+        } else if (part != null) LinearProgressIndicator({ part }, Modifier.fillMaxWidth(), color = Accent, trackColor = Theme.colors.line)
+        BigButton(if (model.updates.isInstalling) "Устанавливаем…" else if (part == null) "Обновить" else "Загружаем…", enabled = part == null && !model.updates.isInstalling) { activity.update() }
         Small("Загрузка ${fileSize(release.size)}. Переписка останется на месте.")
     }
 }

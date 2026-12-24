@@ -171,7 +171,9 @@ class FamilyTest {
             assertTrue("$site: $reply", "M_" in reply)
         }
         for (site in listOf("self-signed", "wrong.host", "expired", "untrusted-root")) {
-            val fake = login("https://$site.badssl.com")
+            var fake = login("https://$site.badssl.com")
+            // Сайт иногда не отвечает. Обрыв связи ничего не говорит о проверке сертификата, поэтому спрашиваем ещё раз.
+            repeat(8) { if ("Connection reset" in fake || "TimedOut" in fake || "Connect," in fake && "InvalidCertificate" !in fake) { delay(15_000); fake = login("https://$site.badssl.com") } }
             assertTrue("Негодный сертификат $site: $fake", "InvalidCertificate" in fake)
         }
     }
@@ -496,6 +498,13 @@ class FamilyTest {
         tap("Сохранить")
         text("Михаил")
         waitFor("новое имя видит мама") { mama.gate.members().any { it.userId == admin.matrix.userId && it.displayName == "Михаил" } }
+        // Вошедших из старой версии сервер назвал сам: приложение просит выбрать имя
+        runBlocking { admin.gate.rename("Новый участник"); instrumentation.runOnMainSync { model.scope.launch { model.refresh() } } }
+        text("Как вас называть?")
+        type("Михаил")
+        shot("ask-name")
+        tap("Продолжить")
+        text("Его увидят все контакты")
         press { label("Назад") }
         tap("Оформление")
         tap("Тёмная")
@@ -620,7 +629,9 @@ class FamilyTest {
         tap("Обновить")
         press { text("Allow from this source") }
         device.pressBack()
-        find(By.res("android:id/button1"), "вопрос системы об обновлении", 60).click()
+        val question = find(By.res("android:id/button1"), "вопрос системы об обновлении", 60)
+        assertTrue("пока система спрашивает, второй раз загрузку не предлагаем", app.model.updates.isInstalling)
+        question.click()
         Thread.sleep(60_000)
         throw AssertionError("Обновление не установилось. Видно: ${visible()}")
     }

@@ -47,7 +47,7 @@ fun Root(model: AppModel, activity: MainActivity) = RyadomTheme(model) {
         AnimatedContent(model.stage, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "этап") { stage ->
             when (stage) {
                 Stage.Launching -> Backdrop { Wordmark(44, Modifier.align(Alignment.Center)) }
-                Stage.Main -> {
+                Stage.Main -> if (model.me?.needsName == true && !model.isNamedLater) AskName(model) else {
                     val missing = run { model.permissionsChanged; model.permissions.next() }
                     AnimatedContent(missing, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "разрешения") { kind ->
                         if (kind == null) Main(model, activity)

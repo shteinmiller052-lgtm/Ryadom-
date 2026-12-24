@@ -131,6 +131,25 @@ private fun EnterName(name: String, onChange: (String) -> Unit, isBusy: Boolean,
     LaunchedEffect(Unit) { focus.requestFocus() }
 }
 
+/** Старая версия приложения имени не спрашивала, и сервер назвал человека сам: спрашиваем сейчас. */
+@Composable
+fun AskName(model: AppModel) = Backdrop {
+    var name by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+    var isBusy by remember { mutableStateOf(false) }
+    Column(Modifier.align(Alignment.TopCenter).widthIn(max = 560.dp).verticalScroll(rememberScrollState()).systemBarsPadding().imePadding().padding(20.dp), Arrangement.spacedBy(20.dp)) {
+        Wordmark(32, Modifier.padding(top = 20.dp))
+        EnterName(name, { name = it; error = null }, isBusy, error) {
+            isBusy = true
+            model.scope.launch {
+                try { model.rename(name) } catch (e: CancellationException) { throw e } catch (e: Exception) { error = e.message }
+                isBusy = false
+            }
+        }
+        BigButton("Не сейчас", quiet = true) { model.isNamedLater = true }
+    }
+}
+
 /** Столько знаков в имени принимает сервер. */
 const val NAME_LIMIT = 40
 

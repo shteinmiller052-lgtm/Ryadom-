@@ -45,6 +45,8 @@ class GateError(val code: String, @SerialName("message") val text: String) : Exc
     val canRename: Boolean = false,
 ) {
     val isAdmin get() = role == "admin"
+    /** Так сервер называет того, кто вошёл из старого приложения по приглашению без пометки (server/gate/names.go). */
+    val needsName get() = canRename && displayName == "Новый участник"
 }
 @Serializable data class NewInvite(val id: String, val link: String, val code: String, val expiresAt: Long)
 @Serializable data class PendingClaim(
