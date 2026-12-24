@@ -35,6 +35,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -445,6 +446,8 @@ private fun Bubble(model: AppModel, message: ChatMessage, showsSender: Boolean, 
     if (isReacting) ReactionSheet(stickers, { isReacting = false }, onReact)
     val touch = remember { MutableInteractionSource() }
     val isPicture = media?.kind == Media.Kind.Image || media?.kind == Media.Kind.Video
+    /** Реакции и время стоят в одной нижней строке. У снимка без подписи и голосового время на своём месте, внутри. */
+    val hasFoot = message.reactions.isNotEmpty() && (isLoose || message.text.isNotEmpty() || media == null || !isPicture && !media.isVoice)
     fun choose(action: () -> Unit): () -> Unit = { hasMenu = false; action() }
     Column(Modifier.fillMaxWidth().padding(start = if (own) 48.dp else 0.dp, end = if (own) 0.dp else 48.dp), Arrangement.spacedBy(4.dp), if (own) Alignment.End else Alignment.Start) {
         Box {
@@ -469,22 +472,18 @@ private fun Bubble(model: AppModel, message: ChatMessage, showsSender: Boolean, 
                 if (isLoose) {
                     if (bigEmoji != null) Box(Modifier.clearAndSetSemantics { text = AnnotatedString(message.text) }) { BigEmojiRow(stickers, bigEmoji, turn) }
                     else if (sticker != null) StickerPicture(model, sticker, media, turn)
-                    Box(Modifier.background(p.panel.copy(alpha = .85f), CircleShape).padding(horizontal = 8.dp, vertical = 2.dp)) { Mark(message) }
+                    val mark = @Composable { Box(Modifier.background(p.panel.copy(alpha = .85f), CircleShape).padding(horizontal = 8.dp, vertical = 2.dp)) { Mark(message) } }
+                    if (hasFoot) Foot({ Reactions(model, message, true, onReact) }, mark) else mark()
                 } else if (media != null) {
                     if (isPicture) MediaCover(model.files, message, media, if (message.text.isEmpty()) { { Mark(message, onPhoto = true) } } else null) else if (media.isVoice) VoiceLine(model, message, media, { onListen(null) }, onListen) { Mark(message) } else FileLine(model.files, message, media)
                 }
                 if (isLoose) {}
-                else if (message.text.isNotEmpty() || media == null) Box(if (isPicture) Modifier.widthIn(max = 300.dp).padding(start = 9.dp, end = 9.dp, bottom = 3.dp) else Modifier) { Words(message, model.look.textSize) }
-                else if (!isPicture && !media.isVoice) Box(Modifier.align(Alignment.End)) { Mark(message) }
-                if (message.reactions.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    for (r in message.reactions) Row(
-                        Modifier.clip(CircleShape).background(if (r.isMine) Deep else if (isLoose) p.panel else p.highlight).clickable { onReact(r.emoji) }.padding(horizontal = 10.dp, vertical = 4.dp).clearAndSetSemantics { text = AnnotatedString(if (r.count > 1) "${r.emoji} ${r.count}" else r.emoji) },
-                        Arrangement.spacedBy(5.dp), Alignment.CenterVertically,
-                    ) {
-                        EmojiFace(stickers, r.emoji, 20.dp)
-                        if (r.count > 1) Text("${r.count}", color = if (r.isMine) Color.White else p.text, fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium)
-                    }
+                else if (message.text.isNotEmpty() || media == null) Box(if (isPicture) Modifier.widthIn(max = 300.dp).padding(start = 9.dp, end = 9.dp, bottom = 3.dp) else Modifier) {
+                    if (hasFoot) Foot({ Reactions(model, message, false, onReact) }, { Mark(message) }) { Words(message, model.look.textSize, hasMark = false) } else Words(message, model.look.textSize)
                 }
+                else if (hasFoot) Foot({ Reactions(model, message, false, onReact) }, { Mark(message) })
+                else if (!isPicture && !media.isVoice) Box(Modifier.align(Alignment.End)) { Mark(message) }
+                if (message.reactions.isNotEmpty() && !hasFoot) Reactions(model, message, isLoose, onReact)
             }
             DropdownMenu(hasMenu, { hasMenu = false }, shape = RoundedCornerShape(18.dp)) {
                 for (row in stickers.catalog.quickReactions.chunked(4)) Row(Modifier.padding(horizontal = 8.dp)) {
@@ -513,6 +512,35 @@ private fun Bubble(model: AppModel, message: ChatMessage, showsSender: Boolean, 
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun Reactions(model: AppModel, message: ChatMessage, isLoose: Boolean, onReact: (String) -> Unit) {
+    val p = Theme.colors
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        for (r in message.reactions) Row(
+            Modifier.clip(CircleShape).background(if (r.isMine) Deep else if (isLoose) p.panel else p.highlight).clickable { onReact(r.emoji) }.padding(horizontal = 10.dp, vertical = 4.dp).clearAndSetSemantics { text = AnnotatedString(if (r.count > 1) "${r.emoji} ${r.count}" else r.emoji) },
+            Arrangement.spacedBy(5.dp), Alignment.CenterVertically,
+        ) {
+            EmojiFace(model.stickers, r.emoji, 20.dp)
+            if (r.count > 1) Text("${r.count}", color = if (r.isMine) Color.White else p.text, fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium)
+        }
+    }
+}
+
+/** Низ сообщения: слева реакции, справа время. Пузырь расширяется, если под текстом им вдвоём тесно. */
+@Composable
+private fun Foot(left: @Composable () -> Unit, right: @Composable () -> Unit, body: @Composable () -> Unit = {}) = Layout(listOf(body, left, right)) { (bodies, lefts, rights), limits ->
+    val loose = limits.copy(minWidth = 0, minHeight = 0)
+    val gap = 10.dp.roundToPx()
+    val mark = rights.first().measure(loose)
+    val top = bodies.firstOrNull()?.measure(loose)
+    val tags = lefts.first().measure(loose.copy(maxWidth = (loose.maxWidth - gap - mark.width).coerceAtLeast(0)))
+    val width = maxOf(top?.width ?: 0, tags.width + gap + mark.width, limits.minWidth)
+    val start = top?.let { it.height + 5.dp.roundToPx() } ?: 0
+    val height = start + maxOf(tags.height, mark.height)
+    layout(width, height) { top?.placeRelative(0, 0); tags.placeRelative(0, start); mark.placeRelative(width - mark.width, height - mark.height) }
+}
+
 /** Свой стикер играет из приложения, а из набора новее показывается присланная картинка. */
 @Composable
 private fun StickerPicture(model: AppModel, name: StickerName, media: Media?, turn: Int) {
@@ -529,17 +557,17 @@ private fun StickerPicture(model: AppModel, name: StickerName, media: Media?, tu
  * Место под него держит невидимый хвост из тех же знаков и неразрывных пробелов.
  */
 @Composable
-private fun Words(message: ChatMessage, size: Int) {
+private fun Words(message: ChatMessage, size: Int, hasMark: Boolean = true) {
     val p = Theme.colors
     val faint = if (message.isOwn) p.bubbleOwnDim else p.secondary
     val note = note(message)
     Box {
         Text(buildAnnotatedString {
             append(message.text)
-            append("\u2003")
-            withStyle(NoteStyle.toSpanStyle().copy(color = Color.Transparent)) { append(note + if (message.isOwn) "\u00a0".repeat(7) else "") }
+            if (hasMark) append("\u2003")
+            if (hasMark) withStyle(NoteStyle.toSpanStyle().copy(color = Color.Transparent)) { append(note + if (message.isOwn) "\u00a0".repeat(7) else "") }
         }, Modifier.clearAndSetSemantics { text = AnnotatedString(message.text) }, color = if (message.isContent) p.text else faint, fontSize = size.sp, lineHeight = 1.35.em, fontStyle = if (message.isContent) null else FontStyle.Italic)
-        Box(Modifier.align(Alignment.BottomEnd)) { Mark(message) }
+        if (hasMark) Box(Modifier.align(Alignment.BottomEnd)) { Mark(message) }
     }
 }
 

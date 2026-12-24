@@ -418,7 +418,13 @@ class MatrixSession private constructor(internal val client: Client, folder: Fil
         var info = room.roomInfo()
         withTimeoutOrNull(3000) { while (info.inviter == null) { delay(50); info = room.roomInfo() } }
         room.join()
-        if (info.isGroup) { arrivals.put(info.id); onAdded?.invoke(info.id, info.rawName.orEmpty(), info.inviter?.userId) }
+        // Название может отстать и от имени пригласившего: тогда группу выдаёт только состояние комнаты после входа.
+        val by = info.inviter?.userId
+        if (!info.isGroup) withTimeoutOrNull(10_000) { do { delay(100); info = room.roomInfo() } while (isArriving(info)) }
+        if (!info.isGroup) return
+        arrivals.put(info.id)
+        onAdded?.invoke(info.id, info.rawName.orEmpty(), by)
+        snapshots.trySend(rooms) // теперь у группы есть время, и она встанет в списке на своё место
     }
 
     private suspend fun publish(rooms: List<Room>) {

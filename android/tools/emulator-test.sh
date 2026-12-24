@@ -21,8 +21,10 @@ sudo dnsmasq --no-resolv --server=127.0.0.53 --address=/ryadom.test/10.0.2.2 --l
 (yes || true) | "$tools/sdkmanager" --install emulator platform-tools "$image" > "$work/sdk.log" 2>&1 || { tail -20 "$work/sdk.log"; exit 1; }
 echo no | "$tools/avdmanager" create avd --force -n ryadom -k "$image" -d pixel_6 > /dev/null
 sed -i '/^disk.dataPartition.size/d' "$ANDROID_AVD_HOME/ryadom.avd/config.ini"; echo 'disk.dataPartition.size=3G' >> "$ANDROID_AVD_HOME/ryadom.avd/config.ini"
+# На образе Android 16 рисовальщик SwiftShader роняет сам эмулятор, когда под стеклом играют стикеры. Там рисуем через ANGLE.
+gpu=swiftshader_indirect; [[ $api = 36* ]] && gpu=swangle_indirect
 "$ANDROID_HOME/emulator/emulator" -avd ryadom -no-window -no-audio -no-boot-anim -no-snapshot -memory 3072 -cores "$(nproc)" -no-metrics \
-  -gpu swiftshader_indirect -camera-back emulated -camera-front emulated -dns-server "$host" > "$work/emulator.log" 2>&1 &
+  -gpu "$gpu" -camera-back emulated -camera-front emulated -dns-server "$host" > "$work/emulator.log" 2>&1 &
 # Если пропал сам эмулятор, причина видна только в его журнале.
 trap '"$adb" get-state > /dev/null 2>&1 || { echo "Эмулятор пропал:"; tail -30 "$work/emulator.log"; sudo dmesg | tail -5; cp "$work/live.txt" "$shots/logcat.txt"; grep -E "UiDevice|UiObject2| [EF] " "$work/live.txt" | tail -40 | cut -c1-250; }; "$adb" emu kill || true' EXIT
 timeout 480 "$adb" wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 1; done' || { tail -30 "$work/emulator.log"; exit 1; }
