@@ -339,7 +339,7 @@ suspend fun newcomers(args: Array<String>) {
     val root = File(args[2])
     val open = GateClient(invite.server)
     val day = Birthday(8, 3)
-    val admin = Phone("Миша", root)
+    val admin = Phone("Миша " + UUID.randomUUID().toString().take(6), root)
     admin.signIn(open.claim(invite, args[1], admin.key, "iPhone", null, day, asksName = false), invite.server)
     admin.matrix.start()
 
@@ -455,8 +455,8 @@ suspend fun strangers(args: Array<String>) {
     val root = File(args[2])
     val open = GateClient(invite.server)
     val day = Birthday(8, 3)
-    val admin = Phone("Миша", root)
-    admin.signIn(open.claim(invite, args[1], admin.key, "iPhone", "Миша", day), invite.server)
+    val admin = Phone("Миша " + UUID.randomUUID().toString().take(6), root)
+    admin.signIn(open.claim(invite, args[1], admin.key, "iPhone", admin.name, day), invite.server)
     admin.matrix.start()
     suspend fun enter(host: Phone, name: String): Phone {
         val new = host.gate.invite("для: $name")
@@ -490,7 +490,7 @@ suspend fun strangers(args: Array<String>) {
     wait("чат появился у него") { marti.matrix.chats.value.orEmpty().any { it.id == room && it.peerId == admin.matrix.userId } }
     val y = marti.matrix.chat(room).also { it.open() }
     wait("сообщение прочитано") { y.messages.value.any { it.text == "Привет, это Миша" } }
-    check("карточка из общего чата", marti.gate.people(listOf(admin.matrix.userId)).single().displayName == "Миша")
+    check("карточка из общего чата", marti.gate.people(listOf(admin.matrix.userId)).single().displayName == admin.name)
     refused("позвонить нельзя, пока он не в контактах", "not_contact") { admin.gate.startCall(UUID.randomUUID().toString(), marti.matrix.userId, false) }
     admin.gate.addContact(marti.matrix.userId)
     check("добавлен у одного", admin.sees(marti) && !marti.sees(admin))
@@ -522,7 +522,7 @@ suspend fun strangers(args: Array<String>) {
 }
 
 fun main(args: Array<String>) {
-    val scenarios = mapOf<String?, suspend (Array<String>) -> Unit>("newcomers" to ::newcomers, "strangers" to ::strangers, "people" to ::people, "start" to ::start, "links" to ::links)
+    val scenarios = mapOf<String?, suspend (Array<String>) -> Unit>("newcomers" to ::newcomers, "strangers" to ::strangers, "people" to ::people, "start" to ::start, "links" to ::links, "archive" to ::archive)
     val ok = runBlocking { runCatching { val scenario = scenarios[args.getOrNull(3)]; if (scenario != null) scenario(args) else run(args) } }
     ok.exceptionOrNull()?.let { println("СБОЙ: $it"); if (it !is Failure) it.printStackTrace() } ?: println("ВСЁ ПРОШЛО")
     exitProcess(if (ok.isSuccess) 0 else 1)

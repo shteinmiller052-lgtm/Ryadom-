@@ -73,6 +73,7 @@ class GateError(val code: String, @SerialName("message") val text: String) : Exc
     /** Так сервер называет того, кто вошёл из старого приложения по приглашению без пометки (server/gate/names.go). */
     val needsName get() = canRename && displayName == "Новый участник"
 }
+@Serializable internal data class Presence(val people: List<LastSeen>)
 @Serializable data class NewInvite(val id: String, val link: String, val code: String, val expiresAt: Long)
 /** Приглашение, по которому ещё никто не вошёл. */
 @Serializable data class OpenInvite(val id: String, val displayName: String = "", val expiresAt: Long)
@@ -132,6 +133,9 @@ class GateClient(private val server: String, private val token: (() -> String)? 
     suspend fun find(username: String): Person? = try { send("GET", "people?username=${escape(username)}", Person.serializer()) } catch (e: GateError) { if (e.code != "not_found") throw e; null }
     /** Карточки людей из общих чатов: тех, кого нет в контактах. */
     suspend fun people(ids: List<String>): List<Person> = send("POST", "people", ListSerializer(Person.serializer()), buildJsonObject { putJsonArray("ids") { ids.forEach { add(it) } } })
+    /** Говорит, открыто ли приложение на экране, и спрашивает, когда были в сети эти люди. О невзаимных контактах сервер молчит. */
+    suspend fun presence(active: Boolean, ask: Collection<String>): List<LastSeen> =
+        send("POST", "presence", Presence.serializer(), buildJsonObject { put("active", active); putJsonArray("ask") { ask.forEach { add(it) } } }).people
     suspend fun addContact(userId: String) = run("PUT", "contacts/${escape(userId)}")
     suspend fun removeContact(userId: String) = run("DELETE", "contacts/${escape(userId)}")
     // Вложения живут на телефонах, а с сервера исчезают, когда их сохранили все. За один раз до 100 штук.

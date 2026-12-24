@@ -203,6 +203,8 @@ private fun Shown(model: AppModel, activity: MainActivity, layer: Layer) {
         null -> layer.room?.let { room -> key(room) { ChatScreen(model, activity, room) } }
         is Page.Profile -> ProfileScreen(model, activity, page.user)
         is Page.Group -> key(page) { GroupScreen(model, page.room) }
+        is Page.Find -> key(page) { FindScreen(model, page.room) }
+        is Page.Media -> key(page) { MediaScreen(model, page.room) }
         is Page.AddPeople -> AddPeopleScreen(model, page.room)
         Page.NewGroup -> NewGroupScreen(model)
         Page.Everyone -> EveryoneScreen(model)

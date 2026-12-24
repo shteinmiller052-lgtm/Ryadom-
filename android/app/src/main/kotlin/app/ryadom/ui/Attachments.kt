@@ -107,7 +107,7 @@ fun AttachSheet(activity: MainActivity, room: String, onContact: (() -> Unit)?, 
 @Composable
 fun ContactSheet(model: AppModel, onClose: () -> Unit, onPick: (ContactCard) -> Unit) = ModalBottomSheet(onClose, containerColor = Theme.colors.canvas, shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)) {
     var search by remember { mutableStateOf("") }
-    val cards = (model.contacts.sortedWith(ByName).map { it.userId } + listOfNotNull(model.me?.userId)).mapNotNull(model::card)
+    val cards = (model.contacts.sortedWith(ByRank).map { it.userId } + listOfNotNull(model.me?.userId)).mapNotNull(model::card)
     LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(start = 8.dp, end = 8.dp, bottom = 24.dp)) {
         item { Title("Чьим контактом поделиться", Modifier.padding(start = 12.dp, bottom = 8.dp)) }
         if (cards.size > 7) item { SearchField(search, { search = it }, "Имя или @короткое_имя", Modifier.padding(8.dp)) }
@@ -308,7 +308,7 @@ private fun BoxScope.Movie(file: File, hasBars: Boolean, onTap: () -> Unit, onEr
 @Composable
 fun ShareScreen(model: AppModel) = PageFrame(model, "Кому отправить") {
     var search by remember { mutableStateOf("") }
-    val people = model.contacts.sortedWith(ByName).filter { search.isBlank() || it.displayName.contains(search.trim(), ignoreCase = true) }
+    val people = model.contacts.sortedWith(ByRank).filter { search.isBlank() || it.displayName.contains(search.trim(), ignoreCase = true) }
     LazyColumn(Modifier.column().fillMaxHeight(), contentPadding = PaddingValues(8.dp)) {
         item {
             val what = model.shared

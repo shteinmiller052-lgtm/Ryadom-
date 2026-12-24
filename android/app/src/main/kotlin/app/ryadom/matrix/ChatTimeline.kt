@@ -1,6 +1,7 @@
 package app.ryadom.matrix
 
 import java.time.Duration
+import java.util.IdentityHashMap
 import app.ryadom.core.ChatOrder
 import app.ryadom.core.ContactCard
 import app.ryadom.core.StickerName
@@ -217,8 +218,8 @@ internal fun List<TimelineDiff>.applyTo(items: List<TimelineItem>): List<Timelin
 
 /** Лента одной комнаты. */
 internal class RoomTimeline(private val room: Room, private val timeline: Timeline, private val session: MatrixSession,
-    /** Лента закреплённых: в ней нечего догружать. */
-    private val isPins: Boolean = false) {
+    /** Только читает: сама ничего не догружает. Так живут закреплённые, поиск и список вложений. */
+    private val isPassive: Boolean = false) {
     val roomId: String = room.id()
     private var items = listOf<TimelineItem>()
     private var handle: TaskHandle? = null
@@ -243,7 +244,7 @@ internal class RoomTimeline(private val room: Room, private val timeline: Timeli
         handle = timeline.addListener(object : TimelineListener {
             override fun onUpdate(diff: List<TimelineDiff>) = session.guarded("лента") { apply(diff) }
         })
-        if (isPins) return
+        if (isPassive) return
         // Прошлое догружается отдельно: на плохой связи это долго, а писать можно сразу.
         history = session.scope.launch {
             // Первая порция часто состоит из одних служебных событий.
@@ -253,9 +254,9 @@ internal class RoomTimeline(private val room: Room, private val timeline: Timeli
         }
     }
 
-    suspend fun loadOlder() {
+    suspend fun loadOlder(count: Int = 40) {
         val before = isComplete to isStuck
-        try { isComplete = timeline.paginateBackwards(40u); isStuck = false } catch (e: CancellationException) { throw e } catch (e: Exception) { isStuck = true; throw e } finally { if (before != isComplete to isStuck) onChange() }
+        try { isComplete = timeline.paginateBackwards(count.toUShort()); isStuck = false } catch (e: CancellationException) { throw e } catch (e: Exception) { isStuck = true; throw e } finally { if (before != isComplete to isStuck) onChange() }
     }
 
     fun close() { history?.cancel(); restoring?.cancel(); handle?.cancel() }
@@ -266,7 +267,7 @@ internal class RoomTimeline(private val room: Room, private val timeline: Timeli
         items = diffs.applyTo(items)
         messages = render(items)
         onChange()
-        if (!isPins && items.size + 1 < before) restore(before)
+        if (!isPassive && items.size + 1 < before) restore(before)
     }
 
     /** После обрыва связи сервер присылает только последнее, и SDK начинает ленту заново. Возвращаем то, что было на экране. */
@@ -284,20 +285,33 @@ internal class RoomTimeline(private val room: Room, private val timeline: Timeli
         val result = mutableListOf<ChatMessage>()
         var readUpTo = -1
         val isGroup = !room.rawName().isNullOrEmpty()
+        val known = rows
+        rows = IdentityHashMap(items.size)
         for (item in items) {
-            val event = item.asEvent() ?: continue
+            val row = (known[item] ?: read(item, me, isGroup)).also { rows[item] = it }
+            if (row.event != null) {
+                val last = result.lastOrNull()
+                val merged = GroupEvent.merge(last?.event, row.event, last?.sender == row.message?.sender)
+                if (last != null && merged != null) result[result.lastIndex] = last.copy(event = merged) else row.message?.let(result::add)
+            } else row.message?.let(result::add)
+            if (row.isRead) readUpTo = result.lastIndex // прочитано всё, что выше
+        }
+        return result.distinctBy { it.id }.mapIndexed { i, m -> if (i <= readUpTo && m.isOwn && m.status == ChatMessage.Status.Sent) m.copy(status = ChatMessage.Status.Read) else m }
+    }
+
+    /** Разобранная строка ленты. Сами строки SDK не меняются, а заменяются, поэтому разбирать их снова при каждой перемене незачем. */
+    private class Row(val message: ChatMessage?, val event: GroupEvent?, val isRead: Boolean)
+    private var rows = IdentityHashMap<TimelineItem, Row>()
+
+    private fun read(item: TimelineItem, me: String, isGroup: Boolean): Row {
+            val event = item.asEvent() ?: return Row(null, null, false)
             val isRead = event.readReceipts.keys.any { it != me }
             val like = (event.content as? TimelineItemContent.MsgLike)?.content
             if (like == null) {
                 val change = if (isGroup) GroupEvent.from(event.content, event.sender) else null
-                if (change != null) {
-                    val last = result.lastOrNull()
-                    val merged = GroupEvent.merge(last?.event, change, last?.sender == event.sender)
-                    if (last != null && merged != null) result[result.lastIndex] = last.copy(event = merged)
-                    else result += ChatMessage(roomId + item.uniqueId().id, null, event.sender, event.isOwn, "", event.timestamp.toLong(), isEdited = false, isContent = false, quote = null, reactions = emptyList(), status = ChatMessage.Status.Sent, event = change)
-                }
-                if (isRead) readUpTo = result.lastIndex // прочитано всё, что выше
-                continue
+                return Row(change?.let {
+                    ChatMessage(roomId + item.uniqueId().id, null, event.sender, event.isOwn, "", event.timestamp.toLong(), isEdited = false, isContent = false, quote = null, reactions = emptyList(), status = ChatMessage.Status.Sent, event = change)
+                }, change, isRead)
             }
             val kind = like.kind
             val media = (kind as? MsgLikeKind.Message)?.let { Media.from(it.content.msgType) }
@@ -310,7 +324,7 @@ internal class RoomTimeline(private val room: Room, private val timeline: Timeli
             val quote = like.inReplyTo?.let { reply ->
                 val source = reply.event()
                 if (source is EmbeddedEventDetails.Ready) ChatMessage.Quote(source.sender, ChatMessage.preview(source.content), reply.eventId())
-                else ChatMessage.Quote(null, "Сообщение", reply.eventId()).also { if (source is EmbeddedEventDetails.Unavailable) (event.eventOrTransactionId as? EventOrTransactionId.EventId)?.let { fetchQuote(it.eventId) } }
+                else ChatMessage.Quote(null, "Сообщение", reply.eventId()).also { if (source is EmbeddedEventDetails.Unavailable && !isPassive) (event.eventOrTransactionId as? EventOrTransactionId.EventId)?.let { fetchQuote(it.eventId) } }
             }
             val plain = ((kind as? MsgLikeKind.Message)?.content?.msgType as? MessageType.Text)?.content
             val status = when (val s = event.localSendState) {
@@ -319,16 +333,13 @@ internal class RoomTimeline(private val room: Room, private val timeline: Timeli
                 is EventSendState.SendingFailed -> if (s.isRecoverable) ChatMessage.Status.Sending else ChatMessage.Status.Failed(explain(s.error))
                 is EventSendState.Sent, null -> ChatMessage.Status.Sent
             }
-            result += ChatMessage(
+            return Row(ChatMessage(
                 id = roomId + item.uniqueId().id, eventId = (event.eventOrTransactionId as? EventOrTransactionId.EventId)?.eventId,
                 sender = event.sender, isOwn = event.isOwn, text = text, date = event.timestamp.toLong(),
                 isEdited = (kind as? MsgLikeKind.Message)?.content?.isEdited == true, isContent = kind is MsgLikeKind.Message, quote = quote,
                 reactions = event.reactions.map { r -> ChatMessage.Reaction(r.key, r.senders.size, r.senders.any { it.senderId == me }) },
                 status = status, media = media, card = plain?.let { ContactCard.parse(it.body, it.formatted?.body) },
-            )
-            if (isRead) readUpTo = result.lastIndex
-        }
-        return result.distinctBy { it.id }.mapIndexed { i, m -> if (i <= readUpTo && m.isOwn && m.status == ChatMessage.Status.Sent) m.copy(status = ChatMessage.Status.Read) else m }
+            ), null, isRead)
     }
 
     /** Ответили на то, что в ленту ещё не загружено. */

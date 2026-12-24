@@ -53,10 +53,12 @@ fun ContactsScreen(model: AppModel, activity: MainActivity, space: PaddingValues
     val mayInvite = model.me?.mayInvite == true
     val hasDirectory = model.me?.hasDirectory == true
     val people = model.contacts.filter { Username.matches(search, it.displayName, it.username.orEmpty()) }.sortedWith(ByName)
+    /** Администратор доступен всем и всегда, поэтому стоит первым, а не по алфавиту. */
+    val (admins, others) = people.partition { it.isAdmin }
     // Себя и свои контакты на сервере искать незачем.
     val query = if (hasDirectory) Username.query(search)?.takeUnless { name -> model.members.any { it.username == name } } else null
     val found by foundBy(model, query)
-    val letters = people.groupBy { m -> m.displayName.firstOrNull()?.takeIf(Char::isLetter)?.uppercase() ?: "#" }
+    val letters = others.groupBy { m -> m.displayName.firstOrNull()?.takeIf(Char::isLetter)?.uppercase() ?: "#" }
     val soon = model.contacts.mapNotNull { m -> m.birthday?.let { m to it.daysLeft() } }.filter { it.second <= 30 }.sortedBy { it.second }
     fun open(user: String) { model.pages.clear(); model.pages += Page.Profile(user) }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = space) {
@@ -66,10 +68,14 @@ fun ContactsScreen(model: AppModel, activity: MainActivity, space: PaddingValues
             item { SetupCard(model) }
             items(model.pendingClaims, { it.id }) { ClaimCard(model, it) }
             if (mayInvite) item { InfoRow(Glyphs.Qr, "Пригласить человека", "Личная ссылка или QR-код") { isInviting = true } }
-            if (soon.isNotEmpty()) {
-                item { SectionTitle("Скоро день рождения") }
-                items(soon, { "soon " + it.first.userId }) { (member, days) -> ContactRow(member, Birthday.left(days), { open(member.userId) }) }
-            }
+        }
+        if (admins.isNotEmpty()) {
+            item { SectionTitle("Администратор") }
+            items(admins, { it.userId }) { member -> ContactRow(member, null, { open(member.userId) }) { activity.call(member) } }
+        }
+        if (soon.isNotEmpty() && search.isBlank()) {
+            item { SectionTitle("Скоро день рождения") }
+            items(soon, { "soon " + it.first.userId }) { (member, days) -> ContactRow(member, Birthday.left(days), { open(member.userId) }) }
         }
         letters.forEach { (letter, group) ->
             item(letter) { SectionTitle(letter) }

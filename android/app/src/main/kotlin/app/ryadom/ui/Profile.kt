@@ -70,6 +70,8 @@ fun ProfileScreen(model: AppModel, activity: MainActivity, user: String) {
     val name = model.name(user)
     val username = model.username(user)
     val isBlocked = user in model.ignored
+    val chat = model.chats.firstOrNull { it.peerId == user }
+    val seen = seenText(model, user)
     var isRemoving by remember { mutableStateOf(false) }
     var isBlocking by remember { mutableStateOf(false) }
     val clipboard = LocalContext.current.getSystemService(android.content.ClipboardManager::class.java)
@@ -84,6 +86,7 @@ fun ProfileScreen(model: AppModel, activity: MainActivity, user: String) {
             Column(Modifier.align(Alignment.BottomStart).padding(start = 18.dp, end = 18.dp, bottom = 14.dp)) {
                 Text(name, Modifier.semantics { heading() }, color = Color.White, fontSize = 27.sp, lineHeight = 33.sp, fontWeight = FontWeight.Bold)
                 if (member?.isAdmin == true) Text("Администратор", color = Color.White, fontSize = 15.sp) else if (member == null) Text(if (isBlocked) "Заблокирован" else "Нет в ваших контактах", color = Color.White, fontSize = 15.sp)
+                if (seen != null) Text(seen, color = Color.White, fontSize = 15.sp)
             }
         }
         Row(Modifier.padding(16.dp, 14.dp), Arrangement.spacedBy(8.dp)) {
@@ -102,6 +105,10 @@ fun ProfileScreen(model: AppModel, activity: MainActivity, user: String) {
                 if (android.os.Build.VERSION.SDK_INT < 33) model.toast("Скопировано") // новее Android показывает это сам
             }
             if (hasDirectory) InfoRow(Glyphs.Share, "Поделиться контактом", "Карточкой в чат или группу") { model.shareContact(user) }
+            chat?.let { chat ->
+                InfoRow(Glyphs.Image, "Фото, видео и файлы", "Всё, что присылали в этот чат") { model.pages += Page.Media(chat.id) }
+                InfoRow(Glyphs.Search, "Поиск по переписке", "Ищет на этом телефоне, сервер запроса не видит") { model.pages += Page.Find(chat.id) }
+            }
             if (member == null && !isBlocked) Small("Позвонить можно будет, когда вы добавите этого человека в контакты.", Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
             member?.birthday?.let { InfoRow(Glyphs.Gift, it.shownWithYear, birthdayNote(it)) }
             InfoRow(Glyphs.Shield, "Сквозное шифрование", "Сравните код безопасности при встрече") { model.pages += Page.Safety(user) }
@@ -109,7 +116,7 @@ fun ProfileScreen(model: AppModel, activity: MainActivity, user: String) {
             if (member != null && model.me?.isAdmin == true) InfoRow(Glyphs.Device, "Устройства и доступ") { model.pages += Page.Devices(member) }
             InfoRow(Glyphs.Camera, if (isMine) "Заменить фото для себя" else "Поставить фото для себя", "Увидите только вы, у других ничего не изменится", onClick = pick)
             if (isMine) InfoRow(Glyphs.Trash, "Убрать фото для себя", tint = Danger) { model.act { model.photos.choose(null, user) } }
-            if (hasDirectory) {
+            if (hasDirectory && member?.isAdmin != true) { // администратор есть в контактах у всех и всегда
                 if (member != null) InfoRow(Glyphs.PersonRemove, "Удалить из контактов", tint = Danger) { isRemoving = true }
                 if (!isBlocked) InfoRow(Glyphs.Block, "Заблокировать", tint = Danger) { isBlocking = true }
             }

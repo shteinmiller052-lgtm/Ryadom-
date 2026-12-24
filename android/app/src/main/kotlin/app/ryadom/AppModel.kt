@@ -150,6 +150,41 @@ class AppModel(val app: RyadomApplication, val crashes: Crashes) {
     private val asked = mutableSetOf<String>()
     private var messages = NewMessages()
     private var isVisible = false
+
+    /** Кто когда был в сети. */
+    val seen = mutableStateMapOf<String, LastSeen>()
+    /** Чьё время сейчас на экране. */
+    private val watched = mutableListOf<String>()
+    private var attending: Job? = null
+    private var presenceIsQuietUntil = 0L
+
+    /** Пока человек на экране, его время обновляется. Вызвавший снимает наблюдение через `unwatch`. */
+    fun watch(user: String) { watched += user; if (isVisible) attend() }
+    fun unwatch(user: String) { watched -= user }
+
+    /** «В сети» только пока приложение открыто на экране: служба соединения не считается. */
+    private fun attend() {
+        attending?.cancel()
+        attending = scope.launch { while (true) { report(active = true); delay(20_000) } }
+    }
+    private suspend fun report(active: Boolean) {
+        if (!isSignedIn || me?.hasDirectory != true || System.currentTimeMillis() < presenceIsQuietUntil) return
+        val ask = if (active) watched.toSet() else emptySet()
+        try {
+            val people = connect().gate.presence(active, ask)
+            for (user in ask) people.firstOrNull { it.userId == user }?.let { seen[user] = it } ?: seen.remove(user)
+        } catch (e: CancellationException) { throw e } catch (e: GateError) {
+            if (e.code == "http_404") presenceIsQuietUntil = System.currentTimeMillis() + 86_400_000 // прежний сервер этого не умеет
+        } catch (_: Exception) {}
+    }
+
+    /** Сообщение, которое нужно показать в открывшемся чате: чат и номер. */
+    var target by mutableStateOf<Pair<String, String>?>(null)
+    fun openAt(chat: ChatSummary, eventId: String) {
+        target = chat.id to eventId
+        pages.clear()
+        if (openRoom !in chat.rooms) openRoom = chat.id
+    }
     private var hiddenAt = 0L
 
     val contacts get() = members.filter { it.userId != me?.userId }
@@ -635,6 +670,7 @@ class AppModel(val app: RyadomApplication, val crashes: Crashes) {
         if (lockEnabled && hiddenAt != 0L && System.currentTimeMillis() - hiddenAt > 60_000) isLocked = true
         isVisible = true
         updates.resume()
+        attend()
         if (isSignedIn) {
             ConnectionService.start(app)
             openRoom?.let(::clearNotices)
@@ -646,6 +682,8 @@ class AppModel(val app: RyadomApplication, val crashes: Crashes) {
 
     fun becameHidden() {
         isVisible = false
+        attending?.cancel()
+        scope.launch { report(active = false) }
         recorder.keep() // в фоне Android всё равно отдаёт тишину
         freshening?.cancel()
         hiddenAt = System.currentTimeMillis()
@@ -669,6 +707,7 @@ class AppModel(val app: RyadomApplication, val crashes: Crashes) {
         watching?.cancel()
         val old = services
         services = null
+        seen.clear()
         runCatching { old?.matrix?.close() }
         withContext(Dispatchers.IO) { vault.wipe() }
         messages = NewMessages()
@@ -709,6 +748,10 @@ class AppModel(val app: RyadomApplication, val crashes: Crashes) {
 
 sealed interface Page {
     data class Profile(val user: String) : Page
+    /** Поиск по переписке одного чата. */
+    data class Find(val room: String) : Page
+    /** Фото, видео, файлы и голосовые чата. */
+    data class Media(val room: String) : Page
     data class Safety(val user: String) : Page
     /** `null`: свои устройства. */
     data class Devices(val member: Member?) : Page

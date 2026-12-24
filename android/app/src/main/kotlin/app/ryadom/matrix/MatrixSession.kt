@@ -601,11 +601,18 @@ class MatrixSession private constructor(internal val client: Client, folder: Fil
         return RoomTimeline(room, room.timeline(), this)
     }
 
+    /** Старая переписка этих чатов для поиска и списка вложений. После работы её надо закрыть. */
+    fun archive(chats: List<ChatSummary>) = Archive(chats, this)
+
+    /** Лента только для чтения: ничего не отмечает прочитанным. */
+    internal suspend fun reading(roomId: String): RoomTimeline? =
+        client.getRoom(roomId)?.takeIf { it.membership() == Membership.JOINED && it.latestEncryptionState() == EncryptionState.ENCRYPTED }?.let { RoomTimeline(it, it.timeline(), this, isPassive = true) }
+
     internal suspend fun subscribe(rooms: List<String>) { sync?.roomListService()?.setRoomSubscriptions(rooms) }
 
     internal suspend fun pins(roomId: String): RoomTimeline {
         val room = client.getRoom(roomId) ?: throw MatrixError.NotReady()
-        return RoomTimeline(room, room.timelineWithConfiguration(TimelineConfiguration(TimelineFocus.PinnedEvents, TimelineFilter.All, "pin", DateDividerMode.DAILY, TimelineReadReceiptTracking.DISABLED, reportUtds = false)), this, isPins = true)
+        return RoomTimeline(room, room.timelineWithConfiguration(TimelineConfiguration(TimelineFocus.PinnedEvents, TimelineFilter.All, "pin", DateDividerMode.DAILY, TimelineReadReceiptTracking.DISABLED, reportUtds = false)), this, isPassive = true)
     }
 
     // Сигналы звонка

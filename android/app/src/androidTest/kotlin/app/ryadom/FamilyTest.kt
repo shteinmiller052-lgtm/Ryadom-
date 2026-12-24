@@ -511,6 +511,7 @@ class FamilyTest {
         waitFor("ответ у Кати") { hers.messages.value.any { it.text == "Добро пожаловать" && it.isContent } }
         links(mama, hers)
         press { label("Назад") }
+        search(katya, hers)
         groupAndVoice(mama, katya, admin.matrix.userId)
         stranger(mama, admin.matrix.userId, server)
         runBlocking { katya.matrix.close() }
@@ -625,6 +626,52 @@ class FamilyTest {
         waitFor("откреплено у обоих") { hers.pins.value.isEmpty() && device.findObject(By.textContains("Закреплённое сообщение")) == null }
         press { label("Вниз") }
         text("Это про пирог")
+    }
+
+    /** Поиск по сообщениям, вложения чата и «в сети». Начинается и заканчивается в списке чатов. */
+    private fun search(katya: Phone, hers: ChatTimeline) {
+        val model = app.model
+        type("покупок ТРОКА 7") // часть слова и другой регистр
+        text("Сообщения")
+        text("Список покупок, строка 7")
+        waitFor("одна находка, поле не чат") { device.findObjects(By.textContains("Список покупок")).size == 1 }
+        shot("search")
+        press { text("Список покупок, строка 7") }
+        label("Вниз")
+        text("Список покупок, строка 6")
+        shot("search-jump")
+
+        runBlocking { katya.gate.presence(true, emptyList()) }
+        text("в сети")
+        runBlocking { katya.gate.presence(false, emptyList()) }
+        text("был(а)")
+        val photo = File(app.cacheDir, "двор.jpg").apply { writeBytes(portrait()) }
+        val paper = File(app.cacheDir, "Смета.pdf").apply { writeBytes(ByteArray(3000)) }
+        runBlocking {
+            hers.send(Outgoing(Media.Kind.Image, photo, "image/jpeg", 1200, 900, cover = Outgoing.Cover(portrait(), 1200, 900)), null)
+            hers.send(Outgoing(Media.Kind.File, paper, "application/pdf"), null)
+            waitFor("вложения ушли") { hers.messages.value.count { it.media != null && it.eventId != null } == 2 }
+        }
+        press { text("был(а)") }
+        text("Сквозное шифрование")
+        shot("seen")
+        tap("Фото, видео и файлы")
+        val tile = By.descStartsWith("Фотография, ")
+        find(tile, "снимок в списке вложений")
+        shot("chat-media")
+        press { find(tile, "снимок") }
+        label("Поделиться")
+        press { label("Закрыть") }
+        tap("Файлы")
+        text("Смета.pdf")
+        tap("Фото и видео")
+        steady { find(tile, "снимок").longClick() }
+        tap("Показать в чате")
+        waitFor("чат открыт на снимке") { model.pages.isEmpty() && model.target == null && model.openRoom != null }
+        find(By.desc("Фотография"), "снимок в чате")
+        press { label("Назад") }
+        press { label("Очистить") }
+        text("Сообщение во сне")
     }
 
     /** Чат закрывается пальцем слева направо. Начинается в чате, заканчивается в списке. */

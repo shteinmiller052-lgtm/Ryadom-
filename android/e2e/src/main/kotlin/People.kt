@@ -13,8 +13,8 @@ suspend fun people(args: Array<String>) {
     val root = File(args[2])
     val open = GateClient(invite.server)
     val day = Birthday(8, 3)
-    val one = Phone("Миша", root)
-    one.signIn(open.claim(invite, args[1], one.key, "iPhone", "Миша", day), invite.server)
+    val one = Phone("Миша " + java.util.UUID.randomUUID().toString().take(6), root)
+    one.signIn(open.claim(invite, args[1], one.key, "iPhone", one.name, day), invite.server)
     one.matrix.start()
     suspend fun enter(name: String): Phone {
         val new = one.gate.invite("для: $name")

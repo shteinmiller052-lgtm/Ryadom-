@@ -107,6 +107,8 @@ import kotlinx.coroutines.sync.withLock
 private val Russian = Locale.forLanguageTag("ru-RU")
 /** Порядок букв русского алфавита. */
 val ByName: Comparator<Member> = Collator.getInstance(Russian).let { order -> Comparator { a, b -> order.compare(a.displayName, b.displayName) } }
+/** Администратор первый, остальные по алфавиту. */
+val ByRank: Comparator<Member> = compareByDescending<Member> { it.isAdmin }.then(ByName)
 fun time(ms: Long): String = DateFormat.getTimeInstance(DateFormat.SHORT, Russian).format(Date(ms))
 private fun format(pattern: String, ms: Long) = SimpleDateFormat(pattern, Russian).format(Date(ms))
 private fun sameDay(a: Long, b: Long) = format("yyyyMMdd", a) == format("yyyyMMdd", b)
@@ -121,6 +123,8 @@ private fun dayMark(ms: Long) = when {
     format("yyyy", ms) == format("yyyy", System.currentTimeMillis()) -> format("d MMMM", ms)
     else -> format("d MMMM yyyy 'г.'", ms)
 }
+/** Месяц для списка вложений: «Декабрь», а для прошлых лет «Декабрь 2025». */
+fun month(ms: Long): String = format(if (format("yyyy", ms) == format("yyyy", System.currentTimeMillis())) "LLLL" else "LLLL yyyy", ms).replaceFirstChar { it.titlecase(Russian) }
 private val Tabular = TextStyle(fontFeatureSettings = "tnum")
 
 /** Новые вложения не сохраняются, и человек должен узнать об этом раньше, чем их сотрёт сервер. */
@@ -142,12 +146,14 @@ fun ChatsScreen(model: AppModel, activity: MainActivity, space: PaddingValues) {
     // Себя и тех, кто уже на экране, на сервере искать незачем.
     val query = if (hasDirectory) Username.query(search)?.takeUnless { name -> model.members.any { it.username == name } || chats.any { it.peerId?.let(model::username) == name } } else null
     val found by foundBy(model, query)
+    // Поиск по переписке. Когда ищут по короткому имени, он ни к чему.
+    val hits = findIn(model, search.takeUnless { it.trimStart().startsWith("@") }.orEmpty(), null)
     val glass = rememberLayerBackdrop()
     val canvas = Theme.colors.canvas
     Box(Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize().layerBackdrop(glass).background(canvas), contentPadding = PaddingValues(space.start(), space.calculateTopPadding(), space.start(), space.calculateBottomPadding() + 72.dp)) {
             item { Header("Чаты", model) }
-            if (model.chats.isNotEmpty() || hasDirectory) item { SearchField(search, { search = it }, if (hasDirectory) "Имя или @короткое_имя" else "Поиск", Modifier.padding(horizontal = 8.dp).padding(bottom = 8.dp)) }
+            if (model.chats.isNotEmpty() || hasDirectory) item { SearchField(search, { search = it }, if (hasDirectory) "Имя, @имя или сообщение" else "Имя или сообщение", Modifier.padding(horizontal = 8.dp).padding(bottom = 8.dp)) }
             if (search.isBlank()) {
                 item { UpdateCard(model, activity) }
                 item { SetupCard(model) }
@@ -161,12 +167,17 @@ fun ChatsScreen(model: AppModel, activity: MainActivity, space: PaddingValues) {
             if (query != null) {
                 item { SectionTitle(if (found?.person == null) "Поиск по короткому имени" else "Найден по короткому имени") }
                 item { FoundRow(model, query, found, model::openChat) }
-            } else if (search.isNotBlank() && chats.isEmpty() && others.isEmpty()) item { Empty(Glyphs.Search, "Никого не нашли", if (hasDirectory) "Чтобы найти нового человека, введите его короткое имя целиком, например @marti_77." else null) }
+            } else if (search.isNotBlank() && chats.isEmpty() && others.isEmpty() && hits == null) item { Empty(Glyphs.Search, "Никого не нашли", if (hasDirectory) "Чтобы найти нового человека, введите его короткое имя целиком, например @marti_77." else null) }
+            else if (hits?.isEmpty == true && chats.isEmpty() && others.isEmpty()) item { Empty(Glyphs.Search, "Ничего не нашли", if (hasDirectory) "Чтобы найти нового человека, введите его короткое имя целиком, например @marti_77." else null) }
             else if (model.chats.isEmpty() && search.isBlank()) item {
                 val hasContacts = model.contacts.isNotEmpty()
                 Empty(Glyphs.Chat, "Здесь будут чаты", if (hasContacts) "Выберите, кому написать первым." else "Сначала откройте вкладку «Контакты».", if (hasContacts) "Написать" else "Открыть контакты") {
                     if (hasContacts) isWriting = true else model.tab = AppModel.Tab.Contacts
                 }
+            }
+            if (hits != null && !hits.isEmpty) {
+                item { SectionTitle("Сообщения") }
+                hitRows(model, hits, hasChat = true)
             }
         }
         if (model.contacts.isNotEmpty() && model.chats.isNotEmpty() && search.isEmpty()) CompositionLocalProvider(LocalGlass provides glass) {
@@ -229,7 +240,7 @@ private fun NewChat(model: AppModel, onClose: () -> Unit) = ModalBottomSheet(onC
         item { Title("Кому написать", Modifier.padding(start = 12.dp, bottom = 8.dp)) }
         item { InfoRow(Glyphs.People, "Создать группу", "Общий чат для нескольких человек") { onClose(); model.pages.clear(); model.pages += Page.NewGroup } }
         if (model.me?.hasDirectory == true) item { InfoRow(Glyphs.At, "Найти по короткому имени", "Если человека ещё нет в контактах") { onClose(); model.pages.clear(); model.tab = AppModel.Tab.Contacts } }
-        items(model.contacts.sortedWith(ByName), { it.userId }) { member ->
+        items(model.contacts.sortedWith(ByRank), { it.userId }) { member ->
             Row(Modifier.fillMaxWidth().clip(CardShape).clickable { onClose(); model.openChat(member.userId) }.padding(horizontal = 12.dp, vertical = 8.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
                 Avatar(member.displayName, member.userId, 42.dp)
                 Name(member.displayName)
@@ -417,6 +428,12 @@ fun ChatScreen(model: AppModel, activity: MainActivity, roomId: String) {
         model.handing = null
         act { it.send(card) }
     }
+    LaunchedEffect(timeline, model.target) {
+        val (room, eventId) = model.target ?: return@LaunchedEffect
+        if (timeline == null || room != roomId && room !in summary?.rooms.orEmpty()) return@LaunchedEffect
+        model.target = null
+        jump(eventId)
+    }
     DisposableEffect(roomId) { onDispose { model.recorder.keep(); model.player.stop(); timeline?.close(); if (editing == null) model.drafts[roomId] = field.text } }
     LaunchedEffect(messages.lastOrNull()?.id, model.permissionsChanged) { if (messages.isNotEmpty() && model.isOnScreen) timeline?.markRead() }
 
@@ -481,7 +498,8 @@ fun ChatScreen(model: AppModel, activity: MainActivity, roomId: String) {
                         Avatar(title, peerId ?: roomId, 38.dp)
                         Column {
                             Name(title)
-                            if (model.link != LinkState.Online) Small(if (model.link == LinkState.Offline) "нет сети" else "соединяемся…") else if (summary?.isGroup == true) Small(participants(summary.size))
+                            val seen = peer?.let { seenText(model, it.userId, isBrief = true) }
+                            if (model.link != LinkState.Online) Small(if (model.link == LinkState.Offline) "нет сети" else "соединяемся…") else if (summary?.isGroup == true) Small(participants(summary.size)) else if (seen != null) Small(seen)
                         }
                     }
                 }

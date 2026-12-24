@@ -11,7 +11,7 @@ suspend fun links(args: Array<String>) {
     val root = File(args[2])
     val open = GateClient(invite.server)
     val day = Birthday(8, 3)
-    val one = Phone("Миша Связной", root)
+    val one = Phone("Миша " + java.util.UUID.randomUUID().toString().take(6), root)
     one.signIn(open.claim(invite, args[1], one.key, "iPhone", one.name, day), invite.server)
     one.matrix.start()
     val new = one.gate.invite("Нина")
