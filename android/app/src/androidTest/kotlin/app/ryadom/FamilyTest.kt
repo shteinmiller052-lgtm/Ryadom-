@@ -742,7 +742,7 @@ class FamilyTest {
             val file = File(app.cacheDir, "test/in/voice.m4a").also { mama.matrix.open(first, it) {} }
             hers.send(Outgoing(Media.Kind.Audio, file, "audio/mp4", duration = first.duration, wave = first.wave), null)
         }
-        waitFor("голосовое от мамы на экране") { instrumentation.uiAutomation.clearCache(); device.findObjects(By.descStartsWith("Слушать голосовое")).size >= 2 }
+        waitFor("голосовое от мамы на экране") { instrumentation.uiAutomation.clearCache(); device.findObjects(By.descStartsWith("Слушать голосовое")).size >= 3 }
         press { device.findObjects(By.descStartsWith("Слушать голосовое")).maxBy { it.visibleBounds.bottom } }
         waitFor("голосовое звучит") { model.player.isPlaying && model.player.position > 300 }
         shot("voice-playing")
