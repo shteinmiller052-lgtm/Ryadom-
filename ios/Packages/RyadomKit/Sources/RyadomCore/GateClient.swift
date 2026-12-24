@@ -75,6 +75,8 @@ public struct Me: Codable, Sendable {
     public let canInvite: Bool?
     /// Сервер хранит общий каталог стикеров.
     public let canStickers: Bool?
+    /// Администратор вписал ключ базы гифок.
+    public let canGifs: Bool?
     public let username: String?
     public var isAdmin: Bool { role == "admin" }
 }

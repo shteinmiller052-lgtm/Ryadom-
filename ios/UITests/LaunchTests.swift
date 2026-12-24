@@ -142,6 +142,34 @@ final class LaunchTests: XCTestCase {
         shoot(app, "выбор контакта")
     }
 
+    /// Гифки: движутся в чате, находятся в панели и уходят нажатием.
+    func testGifs() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-demo", "YES", "-screen", "gifs"]
+        app.launch()
+        let gif = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Гифка'")).firstMatch
+        XCTAssertTrue(gif.waitForExistence(timeout: 60))
+        sleep(2)
+        shoot(app, "гифка в чате")
+        let first = gif.screenshot().pngRepresentation
+        XCTAssertTrue((0 ..< 12).contains { _ in usleep(170_000); return gif.screenshot().pngRepresentation != first }, "Гифка стоит на месте")
+        app.buttons["Стикеры и эмодзи"].tap()
+        let tab = app.buttons["Гифки"]
+        XCTAssertTrue(tab.waitForExistence(timeout: 30))
+        tab.tap()
+        let ball = app.buttons["Гифка: мяч 1"]
+        XCTAssertTrue(ball.waitForExistence(timeout: 30), "Популярное не показалось")
+        sleep(1)
+        shoot(app, "вкладка гифок")
+        let field = app.searchFields.firstMatch
+        field.tap()
+        field.typeText("нет")
+        XCTAssertTrue(app.staticTexts["Ничего не нашлось"].waitForExistence(timeout: 30))
+        shoot(app, "поиск гифок")
+        app.buttons["Очистить"].tap()
+        XCTAssertTrue(ball.waitForExistence(timeout: 30), "Популярное не вернулось")
+    }
+
     /// Поиск в «Чатах»: свой чат по части короткого имени и незнакомый человек по точному.
     func testSearch() {
         let app = XCUIApplication()

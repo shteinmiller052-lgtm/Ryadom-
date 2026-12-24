@@ -232,23 +232,26 @@ struct EmojiArt: View {
 
 /// Панель вместо клавиатуры: недавние, эмодзи и наборы стикеров.
 struct StickerPanel: View {
-    private enum Tab: Hashable { case recent, emoji, pack(String), shared(String) }
+    private enum Tab: Hashable { case recent, emoji, gif, pack(String), shared(String) }
 
     @Environment(AppModel.self) private var model
 
     let type: (String) -> Void
     let erase: () -> Void
     let send: (StickerID) -> Void
+    let sendGif: (GifLink) -> Void
     @State private var tab: Tab
     @State private var showsCatalog = false
 
-    init(type: @escaping (String) -> Void, erase: @escaping () -> Void, send: @escaping (StickerID) -> Void) {
+    init(type: @escaping (String) -> Void, erase: @escaping () -> Void, send: @escaping (StickerID) -> Void, sendGif: @escaping (GifLink) -> Void) {
         self.type = type
         self.erase = erase
         self.send = send
+        self.sendGif = sendGif
         let box = StickerBox.shared
         #if DEBUG
         if Demo.isOn, Demo.screen == "panelemoji" { _tab = State(initialValue: .emoji); return }
+        if Demo.isOn, Demo.screen == "panelgif" { _tab = State(initialValue: .gif); return }
         if Demo.isOn, Demo.screen == "panelovoshi" { _tab = State(initialValue: .pack("ovoshi")); return }
         #endif
         _tab = State(initialValue: box.recentStickers.isEmpty ? box.catalog?.packs.first.map { .pack($0.id) } ?? .emoji : .recent)
@@ -262,6 +265,7 @@ struct StickerPanel: View {
                 ScrollView(.horizontal, showsIndicators: false) { HStack(spacing: 4) {
                 if !box.recentStickers.isEmpty || !box.recentEmoji.isEmpty { button(.recent, "Недавние") { Image(systemName: "clock").font(.system(size: 19)) } }
                 button(.emoji, "Эмодзи") { Image(systemName: "face.smiling").font(.system(size: 20)) }
+                if model.me?.canGifs == true { button(.gif, "Гифки") { Text("GIF").font(.system(size: 13, weight: .bold, design: .rounded)).padding(.horizontal, 5).padding(.vertical, 3).overlay { RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(lineWidth: 1.6) } } }
                 ForEach(box.catalog?.packs ?? []) { pack in
                     button(.pack(pack.id), "Стикеры: \(pack.title)") {
                         if let cover = box.still(.init(pack: pack.id, id: pack.cover)) { Image(uiImage: cover).resizable().scaledToFit().padding(4) }
@@ -281,19 +285,20 @@ struct StickerPanel: View {
                 }
             }
             .padding(.horizontal, 10).padding(.top, 4)
-            ScrollView {
+            if tab == .gif { GifTab(send: sendGif) } else { ScrollView {
                 VStack(spacing: 0) { // без него части одной вкладки ложатся друг на друга
                     switch tab {
                     case .recent:
                         StickerGrid(stickers: box.recentStickers, send: send)
                         EmojiGrid(emoji: box.recentEmoji, pick: type)
                     case .emoji: EmojiGroups(pick: type)
+                    case .gif: EmptyView() // у гифок своя прокрутка под строкой поиска
                     case let .shared(id): StickerGrid(stickers: PackShelf.shared.mine.added.first { $0.id == id }?.items.map { .init(pack: id, id: $0.id) } ?? [], send: send)
                     case let .pack(id): StickerGrid(stickers: box.catalog?.packs.first { $0.id == id }?.stickers.map { .init(pack: id, id: $0.id) } ?? [], send: send)
                     }
                 }
             }
-            .id(tab)
+            .id(tab) }
         }
         .frame(maxWidth: 836)
         .sheet(isPresented: $showsCatalog) { CatalogSheet() }
@@ -392,6 +397,7 @@ struct AboutScreen: View {
         ("Noto Emoji", "Анимированные эмодзи. © Google, лицензия CC BY 4.0, файлы не изменены.", "https://creativecommons.org/licenses/by/4.0/"),
         ("Lottie", "Проигрывает анимации. © Airbnb, лицензия Apache 2.0.", "https://github.com/airbnb/lottie-ios"),
         ("Matrix Rust SDK", "Переписка и сквозное шифрование. Лицензия Apache 2.0.", "https://github.com/matrix-org/matrix-rust-sdk"),
+        ("KLIPY", "База гифок. Поиск и картинки телефон берёт прямо оттуда, поэтому KLIPY видит слова поиска, адрес в интернете и какие гифки открыты. Переписку и имена не видит.", "https://klipy.com"),
         ("libwebp", "Сохраняет стикеры. © Google, лицензия BSD.", "https://chromium.googlesource.com/webm/libwebp"),
         ("WebRTC", "Звонки. © Авторы WebRTC, лицензия BSD.", "https://webrtc.org"),
     ]

@@ -27,8 +27,9 @@ enum Demo {
             case "emoji0": EmojiCheck(page: 0)
             case "emoji1": EmojiCheck(page: 1)
             case "stickers", "panel": ChatScreen(roomID: "!stickers")
-            case "panelemoji", "panelovoshi": ChatScreen(roomID: "!stickers")
+            case "panelemoji", "panelovoshi", "panelgif": ChatScreen(roomID: "!stickers")
             case "edited", "editedbig": ChatScreen(roomID: "!edited")
+            case "gifs": ChatScreen(roomID: "!gifs")
             case "media": MediaScreen(rooms: ["!anna"])
             case "contact": ChatScreen(roomID: "!contact")
             case "reactions": ReactionSheet { _ in }
@@ -47,7 +48,7 @@ enum Demo {
             }
         }
     }
-    static let hasDetail = ["profile", "maker", "catalog", "pack", "packeditor", "admin", "profile2", "safety", "me", "username", "everyone", "stranger", "about", "remove", "newcomers", "intruder", "emoji0", "emoji1", "stickers", "panel", "panelemoji", "panelovoshi", "edited", "editedbig", "media", "contact", "reactions", "crop", "attach", "appearance", "invite", "groupinfo", "newgroup", "notifications"].contains(screen)
+    static let hasDetail = ["profile", "maker", "catalog", "pack", "packeditor", "admin", "profile2", "safety", "me", "username", "everyone", "stranger", "about", "remove", "newcomers", "intruder", "emoji0", "emoji1", "stickers", "panel", "panelemoji", "panelovoshi", "panelgif", "gifs", "edited", "editedbig", "media", "contact", "reactions", "crop", "attach", "appearance", "invite", "groupinfo", "newgroup", "notifications"].contains(screen)
 
     @MainActor private static let draft: AttachDraft = {
         let draft = AttachDraft()
@@ -62,7 +63,7 @@ enum Demo {
         return String(format: "%02d-%02d", date.month ?? 1, date.day ?? 1)
     }
 
-    static let me: Me = decode(#"{"userId":"@misha","displayName":"Миша","role":"admin","deviceId":"D","familyName":"рядом","canRename":true,"canInvite":true,"canStickers":true,"username":"misha"}"#)
+    static let me: Me = decode(#"{"userId":"@misha","displayName":"Миша","role":"admin","deviceId":"D","familyName":"рядом","canRename":true,"canInvite":true,"canStickers":true,"canGifs":true,"username":"misha"}"#)
     static let members: [Member] = decode("""
     [{"userId":"@misha","displayName":"Миша","role":"admin","birthday":"1990-05-02"},
      {"userId":"@anna","displayName":"Анна Соколова","role":"member","username":"anna_sokolova","birthday":"1988-03-14"},
@@ -83,7 +84,8 @@ enum Demo {
         .init(sample: "!oleg", peer: "@oleg", preview: "Кофе спасает", date: ago(60 * 26), unread: 1),
         .init(sample: "!nina", peer: "@nina", preview: "Спасибо, дорогие мои", date: ago(60 * 24 * 5)),
     ] + (screen == "stranger" ? [.init(sample: "!stranger", peer: "@denis", preview: "Привет! Это Денис с дачи", date: ago(1), unread: 1)] : [])
-        + (["stickers", "panel", "panelemoji", "panelovoshi"].contains(screen) ? [.init(sample: "!stickers", peer: "@liza", preview: "😻 Стикер", date: ago(1))] : [])
+        + (["stickers", "panel", "panelemoji", "panelovoshi", "panelgif"].contains(screen) ? [.init(sample: "!stickers", peer: "@liza", preview: "😻 Стикер", date: ago(1))] : [])
+        + (screen == "gifs" ? [.init(sample: "!gifs", peer: "@liza", preview: "GIF", date: ago(1))] : [])
         + (screen.hasPrefix("edited") ? [.init(sample: "!edited", peer: "@liza", preview: "Проверка", date: ago(1))] : [])
     static let seen: [String: Seen] = ["@anna": .init(userId: "@anna", online: true, lastSeen: 1), "@liza": .init(userId: "@liza", online: false, lastSeen: Int64(Date.now.timeIntervalSince1970) - 320)]
     /// Кого «находит» поиск по короткому имени.
@@ -98,7 +100,7 @@ enum Demo {
 
     private static func wave(_ seed: Double) -> [Float] { (0 ..< 100).map { Float(0.12 + 0.88 * abs(sin(Double($0) * seed) * cos(Double($0) * 0.13))) } }
 
-    static func messages(in room: String) -> [ChatMessage] { room == "!group" ? groupMessages : room == "!stickers" ? stickerMessages : room == "!edited" ? editedMessages : room == "!contact" ? contactMessages : messages }
+    static func messages(in room: String) -> [ChatMessage] { room == "!group" ? groupMessages : room == "!stickers" ? stickerMessages : room == "!gifs" ? gifMessages : room == "!edited" ? editedMessages : room == "!contact" ? contactMessages : messages }
 
     /// Карточки, @имена и ответ на далёкое сообщение.
     private static let contactMessages: [ChatMessage] = {
@@ -119,6 +121,16 @@ enum Demo {
         .init(sample: "s3", from: "@liza", isOwn: false, "🔥😂🫩", date: ago(10)),
         .init(sample: "s4", from: "@misha", isOwn: true, "", date: ago(4), quote: .init(sampleFrom: "@liza", "😻 Стикер"), attachment: sticker("ryadom", "s-novym-godom")),
     ]
+
+    private static func gif(_ name: String, _ width: Int = 200, _ height: Int = 140) -> GifLink { GifLink(width: width, height: height, address: "https://static.klipy.com/\(name).webp")! }
+    static let gifs: [Gif] = (1 ... 9).map { Gif(id: "g\($0)", title: "мяч \($0)", small: gif("a\($0)"), large: gif("b\($0)")) }
+    private static let gifMessages: [ChatMessage] = [
+        .init(sample: "g1", from: "@liza", isOwn: false, "GIF", date: ago(9), reactions: [.init(sample: "😂", isMine: true)], gif: gif("a")),
+        .init(sample: "g2", from: "@misha", isOwn: true, "GIF", date: ago(6), quote: .init(sampleFrom: "@liza", "GIF"), gif: gif("none")),
+        .init(sample: "g3", from: "@liza", isOwn: false, "Мяч укатился!", date: ago(4)),
+    ]
+    /// Восемь кадров с номерами, чтобы на снимке было видно и движение, и чистые края.
+    static let gifData = Data(base64Encoded: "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")!
 
     /// Подпись «изменено», время и реакции не должны наезжать на текст ни при какой длине.
     private static let editedMessages: [ChatMessage] = {

@@ -4,7 +4,7 @@ import RyadomCore
 extension ChatMessage {
     /// Что в сообщении писал человек: текст, подпись или имя файла. Служебные слова вроде «Фотография» не ищем.
     public var searchable: String? {
-        guard isContent, eventID != nil else { return nil }
+        guard isContent, eventID != nil, gif == nil else { return nil }
         guard let attachment else { return text }
         return attachment.caption ?? (attachment.kind == .file || attachment.kind == .audio ? attachment.name : nil)
     }

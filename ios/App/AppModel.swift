@@ -152,6 +152,10 @@ final class AppModel {
             guard let self else { throw MatrixError.notReady }
             return try await self.connect().1
         }
+        GifShelf.shared.gate = { [weak self] in
+            guard let self else { throw MatrixError.notReady }
+            return try await self.connect().1
+        }
         MediaStore.shared.session = { [weak self] in
             guard let self else { throw MatrixError.notReady }
             return try await self.connect().0
@@ -633,6 +637,7 @@ final class AppModel {
         MediaStore.shared.wipe()
         StickerBox.shared.forget()
         PackShelf.shared.forget()
+        GifShelf.shared.forget()
         chats = []
         members = []
         askedAbout = []

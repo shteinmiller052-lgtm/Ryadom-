@@ -26,6 +26,8 @@ public struct ChatMessage: Identifiable, Equatable, Sendable {
     public let attachment: Attachment?
     /// Карточка человека вместо текста.
     public let contact: ContactCard?
+    /// Гифка из общей базы вместо текста.
+    public let gif: GifLink?
     /// Служебная строка группы вместо сообщения.
     public let event: GroupEvent?
     /// Доля отправленного файла, пока он уходит.
@@ -34,7 +36,7 @@ public struct ChatMessage: Identifiable, Equatable, Sendable {
 
     static func text(of type: MessageType) -> String {
         switch type {
-        case let .text(content): content.body
+        case let .text(content): GifLink(body: content.body) == nil ? content.body : "GIF"
         case let .emote(content): content.body
         case let .notice(content): content.body
         case let .image(content): content.caption ?? StickerID(fileName: content.filename).map(name(of:)) ?? "Фотография"
@@ -186,11 +188,11 @@ public final class ChatTimeline: @unchecked Sendable {
                 if case .renamed = change, isBeginning { isBeginning = false; continue }
                 isBeginning = change == .created
                 messages.append(ChatMessage(id: roomID + item.uniqueId().id, eventID: nil, sender: event.sender, isOwn: event.isOwn, text: "", date: event.timestamp.date,
-                                            isEdited: false, isContent: false, quote: nil, reactions: [], attachment: nil, contact: nil, event: change, progress: nil, status: .sent))
+                                            isEdited: false, isContent: false, quote: nil, reactions: [], attachment: nil, contact: nil, gif: nil, event: change, progress: nil, status: .sent))
                 continue
             }
             isBeginning = false
-            var edited = false, isContent = false, attachment: Attachment?, contact: ContactCard?
+            var edited = false, isContent = false, attachment: Attachment?, contact: ContactCard?, gif: GifLink?
             let text: String
             switch like.kind {
             case let .message(message):
@@ -198,7 +200,10 @@ public final class ChatTimeline: @unchecked Sendable {
                 edited = message.isEdited
                 isContent = true
                 attachment = Attachment(message.msgType)
-                if case let .text(content) = message.msgType { contact = ContactCard(body: content.body, html: content.formatted?.body) }
+                if case let .text(content) = message.msgType {
+                    contact = ContactCard(body: content.body, html: content.formatted?.body)
+                    gif = GifLink(body: content.body)
+                }
             case .redacted: text = "Сообщение удалено"
             case .unableToDecrypt: text = "Сообщение пока не расшифровано"
             default: text = "Это сообщение не поддерживается"
@@ -227,7 +232,7 @@ public final class ChatTimeline: @unchecked Sendable {
                 id: roomID + item.uniqueId().id, eventID: eventID, sender: event.sender, isOwn: event.isOwn, text: text, date: event.timestamp.date,
                 isEdited: edited, isContent: isContent, quote: quote,
                 reactions: event.reactions.map { r in .init(emoji: r.key, count: r.senders.count, isMine: r.senders.contains { $0.senderId == me }) },
-                attachment: attachment, contact: contact, event: nil, progress: progress, status: status))
+                attachment: attachment, contact: contact, gif: gif, event: nil, progress: progress, status: status))
         }
         if let readUpTo {
             for i in messages.indices where i <= readUpTo && messages[i].isOwn && messages[i].status == .sent { messages[i].status = .read }
