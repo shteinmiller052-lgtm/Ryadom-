@@ -368,7 +368,10 @@ class FamilyTest {
         }
         waitFor("телефон зазвонил") { notifications().any { "Мама" in it } && model.calls.current?.isIncomingRinging == true }
         shot("incoming-banner")
-        openShade("Мама").click()
+        for (attempt in 1..3) { // шторка ещё едет, и первое касание иногда приходится мимо
+            openShade("Мама").click()
+            if (device.wait(Until.hasObject(By.desc("Ответить")), 8000)) break
+        }
         label("Ответить")
         shot("incoming")
         press { label("Ответить") }
