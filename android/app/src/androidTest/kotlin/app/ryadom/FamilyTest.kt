@@ -8,6 +8,7 @@ import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Shader
 import android.os.ParcelFileDescriptor
+import android.os.SystemClock
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
@@ -555,10 +556,13 @@ class FamilyTest {
 
         // Удержание: отпустили, и голосовое ушло
         fun ChatTimeline.voices() = messages.value.mapNotNull { m -> m.media?.takeIf { it.isVoice && m.eventId != null } }
-        steady { label("Записать голосовое").click(3000) }
+        // На медленном эмуляторе палец поднимается позже заданного, поэтому сравниваем с настоящим временем удержания
+        var held = 0L
+        steady { val mic = label("Записать голосовое"); val from = SystemClock.elapsedRealtime(); mic.click(3000); held = SystemClock.elapsedRealtime() - from }
         waitFor("голосовое у мамы") { hers.voices().size == 1 }
         val first = hers.voices().single()
-        assertTrue("длительность ${first.duration}", first.duration in 2000..4500)
+        println("Голосовое: ${first.duration} мс, держали $held")
+        assertTrue("длительность ${first.duration}, держали $held", first.duration in 2000..held + 1000)
         assertEquals("audio/mp4", first.mime)
         assertTrue("волна ${first.wave.size}", first.wave.size == 100)
         // Касание: запись идёт сама, её можно прослушать до отправки
