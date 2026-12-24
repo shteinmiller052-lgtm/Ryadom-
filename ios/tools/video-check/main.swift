@@ -21,7 +21,8 @@ var format: CMAudioFormatDescription?
 CMAudioFormatDescriptionCreate(allocator: nil, asbd: &asbd, layoutSize: 0, layout: nil, magicCookieSize: 0, magicCookie: nil, extensions: nil, formatDescriptionOut: &format)
 func tone(_ second: Int) -> CMSampleBuffer {
     var block: CMBlockBuffer?, sample: CMSampleBuffer?
-    let data = (0 ..< 44100).map { Int16(8000 * sin(Double($0) * 440 * 2 * .pi / 44100)) }
+    let step: Double = 440 * 2 * Double.pi / 44100
+    let data: [Int16] = (0 ..< 44100).map { (index: Int) -> Int16 in Int16(8000 * sin(Double(index) * step)) }
     CMBlockBufferCreateWithMemoryBlock(allocator: nil, memoryBlock: nil, blockLength: 88200, blockAllocator: nil, customBlockSource: nil, offsetToData: 0, dataLength: 88200, flags: kCMBlockBufferAssureMemoryNowFlag, blockBufferOut: &block)
     data.withUnsafeBytes { _ = CMBlockBufferReplaceDataBytes(with: $0.baseAddress!, blockBuffer: block!, offsetIntoDestination: 0, dataLength: 88200) }
     CMAudioSampleBufferCreateReadyWithPacketDescriptions(allocator: nil, dataBuffer: block!, formatDescription: format!, sampleCount: 44100, presentationTimeStamp: CMTime(value: CMTimeValue(second), timescale: 1), packetDescriptions: nil, sampleBufferOut: &sample)
@@ -35,7 +36,11 @@ for frame in 0 ..< 600 {
     let base = CVPixelBufferGetBaseAddress(buffer!)!.assumingMemoryBound(to: UInt32.self), row = CVPixelBufferGetBytesPerRow(buffer!) / 4
     for y in 0 ..< 1080 {
         let line = base + y * row, noise = UInt32.random(in: 0 ..< 60)
-        for x in 0 ..< 1920 { line[x] = 0xFF00_0000 | UInt32((x + frame * 7) & 255) << 16 | UInt32((y + frame * 3) & 255) << 8 | ((UInt32(x ^ y) & 127) + noise) }
+        let green = UInt32((y + frame * 3) & 255) << 8
+        for x in 0 ..< 1920 {
+            let red = UInt32((x + frame * 7) & 255) << 16, blue = (UInt32(x ^ y) & 127) + noise
+            line[x] = 0xFF00_0000 | red | green | blue
+        }
     }
     CVPixelBufferUnlockBaseAddress(buffer!, [])
     adaptor.append(buffer!, withPresentationTime: CMTime(value: CMTimeValue(frame), timescale: 60))

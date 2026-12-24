@@ -42,7 +42,7 @@ func nameKey(s string) string { return lookalikes.Replace(strings.ToLower(s)) }
 // Тёзки в разных кругах не мешают друг другу, а посторонний не узнаёт, кто здесь есть.
 func (a *App) nameFree(name, around, exceptUser string) error {
 	rows, err := a.store.db.Query(`SELECT display_name FROM members WHERE removed_at IS NULL AND user_id<>?1 AND user_id IN
-			(SELECT ?2 UNION SELECT user FROM contacts WHERE owner=?2 UNION SELECT owner FROM contacts WHERE user=?2)
+			(SELECT ?2 UNION SELECT user FROM contacts WHERE owner=?2 UNION SELECT owner FROM contacts WHERE user=?2 UNION SELECT user_id FROM members WHERE role='admin')
 		UNION ALL SELECT c.display_name FROM claims c JOIN invites i ON i.id=c.invite_id WHERE i.created_by=?2 AND c.display_name<>''
 			AND (c.status='pending' OR c.status='approved' AND c.decided_at>?3) AND (c.user_id IS NULL OR c.user_id<>?1)`,
 		exceptUser, around, a.now().Add(-a.cfg.ApprovalTTL).Unix())

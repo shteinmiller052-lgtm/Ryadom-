@@ -71,8 +71,8 @@ public final class Dialog: @unchecked Sendable {
 
     /// `true`, если загружено начало переписки.
     @discardableResult
-    public func loadOlder() async throws -> Bool {
-        guard parts.count > 1 else { return try await parts[0].loadOlder() }
+    public func loadOlder(count: Int = 40) async throws -> Bool {
+        guard parts.count > 1 else { return try await parts[0].loadOlder(count: count) }
         let before = shownCount
         for _ in 0 ..< 5 {
             let waiting = queue.sync { parts.filter { !complete.contains($0.roomID) } }
@@ -81,7 +81,7 @@ public final class Dialog: @unchecked Sendable {
                 for part in waiting {
                     group.addTask {
                         // Без связи показываем всё, что уже есть на телефоне.
-                        guard (try? await part.loadOlder()) ?? true else { return }
+                        guard (try? await part.loadOlder(count: count)) ?? true else { return }
                         self.queue.sync { _ = self.complete.insert(part.roomID) }
                     }
                 }

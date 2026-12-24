@@ -485,6 +485,17 @@ final class AppModel {
         } catch { alert = error.userText }
     }
 
+    /// Сообщение, к которому чат прокрутит себя, когда откроется.
+    struct Jump: Equatable { let rooms: [String], eventID: String }
+    var jump: Jump?
+
+    func show(_ eventID: String, in rooms: [String]) {
+        guard let chat = chats.first(where: { !Set($0.rooms).isDisjoint(with: rooms) }) else { return }
+        jump = Jump(rooms: chat.rooms, eventID: eventID)
+        tab = .chats
+        if !chat.rooms.contains(chatPath.last ?? "") { chatPath = [chat.id] }
+    }
+
     func setPinned(_ chat: ChatSummary) async {
         do { for room in chat.rooms { try await connect().0.setFavourite(room, !chat.isFavourite) } } catch { alert = error.userText }
     }

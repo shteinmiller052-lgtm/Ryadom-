@@ -95,7 +95,7 @@ func (a *App) startCall(ctx context.Context, from, id, to string, video bool) (C
 	}
 	if card, err := a.find(from, "user_id", to); err != nil {
 		return Call{}, 0, err
-	} else if !card.IsContact {
+	} else if !card.IsContact && !a.isAdmin(from) { // администратору звонят все, и он может перезвонить
 		return Call{}, 0, errNotContact
 	}
 	x := &Call{ID: id, From: from, To: to, Video: video, State: "ringing"}

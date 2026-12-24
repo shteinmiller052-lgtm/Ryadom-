@@ -10,6 +10,12 @@ struct ChatsScreen: View {
     @State private var isFullShown = false
     @State private var isWriting = false
     @State private var finder = PeopleFinder()
+    @State private var history = HistoryFinder()
+
+    /// С «@» ищут только людей.
+    private var words: String { search.hasPrefix("@") ? "" : search }
+    /// Где искать сообщения: все чаты, первыми свежие.
+    private var allRooms: [[String]] { model.visibleChats.sorted { ($0.date ?? .distantPast) > ($1.date ?? .distantPast) }.map(\.rooms) }
 
     private var chats: [ChatSummary] {
         let sorted = model.visibleChats.sorted {
@@ -60,13 +66,19 @@ struct ChatsScreen: View {
                     }
                     .plainRow()
                 }
+                if !history.hits.isEmpty || history.isLooking || history.hasMore {
+                    header("Сообщения")
+                    HistoryRows(finder: history, chats: allRooms, showsChat: true)
+                }
             }
             .listStyle(.plain)
+            .task(id: words) { await history.look(words, chats: allRooms, model) }
+            .onChange(of: search.isEmpty) { _, isEmpty in if isEmpty { history.close() } }
             .environment(\.defaultMinListRowHeight, 0)
             .contentMargins(.bottom, 80, for: .scrollContent) // последний чат не прячется под кнопкой
             .clearList()
             .overlay {
-                if search.isEmpty { if model.visibleChats.isEmpty { empty } } else if chats.isEmpty, people.isEmpty, stranger == nil {
+                if search.isEmpty { if model.visibleChats.isEmpty { empty } } else if chats.isEmpty, people.isEmpty, stranger == nil, history.hits.isEmpty, !history.isLooking, !history.hasMore {
                     NobodyFound(isLooking: finder.isLooking(for: handle))
                 }
             }
@@ -82,7 +94,7 @@ struct ChatsScreen: View {
                     ToolbarItem(placement: .topBarTrailing) { Label("Нет сети", systemImage: "wifi.slash").labelStyle(.titleAndIcon).font(.footnote).foregroundStyle(Color.dim) }
                 }
             }
-            .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: model.me?.canInvite == true ? "Имя или @короткое_имя" : "Поиск")
+            .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: model.me?.canInvite == true ? "Имя, @имя или сообщение" : "Поиск")
             .textInputAutocapitalization(.never).autocorrectionDisabled()
             .task(id: handle) { await finder.look(for: handle, model) }
             .refreshable { await model.refresh() }
@@ -530,6 +542,13 @@ struct ChatScreen: View {
         .sheet(item: $person) { PersonSheet(member: $0) }
         .sheet(isPresented: $showsContacts) { ContactPicker { send($0) } }
         .onDisappear { jump?.cancel() }
+        .onChange(of: chat.isReady ? model.jump : nil, initial: true) { _, target in
+            guard let target, target.rooms.contains(roomID) else { return }
+            model.jump = nil
+            showsProfile = false
+            person = nil
+            seek(target.eventID, proxy)
+        }
         .sheet(item: $reacting) { message in ReactionSheet { emoji in if let id = message.eventID { chat.act { try await $0.react(id, emoji: emoji) } } } }
         .confirmationDialog("Удалить сообщение у всех?", isPresented: Binding(get: { toDelete != nil }, set: { if !$0 { toDelete = nil } }), titleVisibility: .visible) {
             Button("Удалить у всех", role: .destructive) {
@@ -978,8 +997,7 @@ struct Bubble<Menu: View>: View {
                     }
                 if let caption = attachment.caption { words(caption).frame(maxWidth: isPicture ? attachment.shownSize.width - 16 : nil, alignment: .leading) }
             } else if let contact = message.contact {
-                ContactCardView(card: contact)
-                if !hasFooter { meta.frame(maxWidth: .infinity, alignment: .trailing) }
+                ContactCardView(card: contact).overlay(alignment: .bottomTrailing) { if !hasFooter { meta } }
             } else { words(message.text) }
             if !message.reactions.isEmpty { reactions.frame(maxWidth: isPicture ? message.attachment.map { $0.shownSize.width - 16 } : nil, alignment: .leading) }
         }

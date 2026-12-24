@@ -15,6 +15,7 @@ enum Demo {
             switch screen {
             case "profile": ProfileScreen(member: members[1])
             case "profile2": ProfileScreen(member: members[4])
+            case "admin": ProfileScreen(member: members[3])
             case "safety": SafetyScreen(member: members[1])
             case "me": MyProfileScreen()
             case "username": UsernameScreen(isFirst: true)
@@ -28,6 +29,7 @@ enum Demo {
             case "stickers", "panel": ChatScreen(roomID: "!stickers")
             case "panelemoji", "panelovoshi": ChatScreen(roomID: "!stickers")
             case "edited", "editedbig": ChatScreen(roomID: "!edited")
+            case "media": MediaScreen(rooms: ["!anna"])
             case "contact": ChatScreen(roomID: "!contact")
             case "reactions": ReactionSheet { _ in }
             case "stranger": ChatScreen(roomID: "!stranger")
@@ -41,7 +43,7 @@ enum Demo {
             }
         }
     }
-    static let hasDetail = ["profile", "profile2", "safety", "me", "username", "everyone", "stranger", "about", "remove", "newcomers", "intruder", "emoji0", "emoji1", "stickers", "panel", "panelemoji", "panelovoshi", "edited", "editedbig", "contact", "reactions", "crop", "attach", "appearance", "invite", "groupinfo", "newgroup", "notifications"].contains(screen)
+    static let hasDetail = ["profile", "profile2", "safety", "me", "username", "everyone", "stranger", "about", "remove", "newcomers", "intruder", "emoji0", "emoji1", "stickers", "panel", "panelemoji", "panelovoshi", "edited", "editedbig", "media", "contact", "reactions", "crop", "attach", "appearance", "invite", "groupinfo", "newgroup", "notifications"].contains(screen)
 
     @MainActor private static let draft: AttachDraft = {
         let draft = AttachDraft()
@@ -61,7 +63,7 @@ enum Demo {
     [{"userId":"@misha","displayName":"Миша","role":"admin","birthday":"1990-05-02"},
      {"userId":"@anna","displayName":"Анна Соколова","role":"member","username":"anna_sokolova","birthday":"1988-03-14"},
      {"userId":"@liza","displayName":"Лиза Орлова","role":"member","birthday":"\(birthday(in: 12))"},
-     {"userId":"@viktor","displayName":"Виктор Ильич","role":"member","birthday":"08-19"},
+     {"userId":"@viktor","displayName":"Виктор Ильич","role":"admin","birthday":"08-19"},
      {"userId":"@nina","displayName":"Нина Белова","role":"member","birthday":"1951-\(birthday(in: 7))"},
      {"userId":"@oleg","displayName":"Олег Крылов","role":"member","birthday":"11-03"}]
     """)

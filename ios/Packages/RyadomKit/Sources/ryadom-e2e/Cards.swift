@@ -27,6 +27,12 @@ func cards(_ from: Phone, _ to: Phone, about person: Member) async throws {
     try await wait("цитата знает исходное сообщение") { mine.get.last?.quote?.eventID == source && mine.get.last?.quote?.text == card.body }
 
     let canPin = [await chat.canPin(), await inbox.canPin()]
+    // Лента вложений: стикер отправлен раньше, а тексты и карточки в неё не попадают.
+    let shelf: Dialog = try await to.matrix.media(rooms), found = Box<[ChatMessage]>([])
+    await shelf.observe { found.set($0) }
+    for _ in 0 ..< 5 { if try await shelf.loadOlder() { break } }
+    try await wait("лента вложений собрана") { !found.get.isEmpty && found.get.allSatisfy { $0.attachment != nil } }
+
     try check("в личном чате закрепляют оба", canPin == [true, true])
     try await chat.pin(source, true)
     try await wait("закреплённое видно собеседнику") { pinned.get.map(\.eventID) == [source] && pinned.get.first?.contact == card }
