@@ -126,6 +126,49 @@ func twoChats(_ papa: Phone, _ mama: Phone, first: String, rooms: [String]) asyn
     try await wait("прочитано во всех комнатах") { rows(mama, papa).first?.unread == 0 && rows(papa, mama).first?.unread == 0 }
 }
 
+/// Новому человеку звонят сразу после входа, когда общего чата ещё нет.
+func firstCall(_ callers: [Phone], learns: Bool, admin: Phone, open: GateClient, root: URL, server: URL) async throws {
+    print("— Звонок новому человеку сразу после входа, " + (learns ? "он узнал ключи сам" : "через общий чат"))
+    let fresh = Phone("Новичок", root), invite = try await admin.gate.createInvite(note: "Новичок"), name = "Новичок \(UUID().uuidString.prefix(8))"
+    let claim = try await open.claim(InviteLink(invite.link)!, code: invite.code, key: fresh.key, deviceModel: "iPhone", name: name, birthday: Birthday(day: 3, month: 3))
+    async let signing: Void = fresh.signIn(claim: claim, server: server)
+    // Контакт появляется у остальных раньше, чем телефон новичка настроит ключи.
+    try await wait("новичок виден в контактах") { try await admin.gate.members().contains { $0.displayName == name } }
+    let user = try await admin.gate.members().first { $0.displayName == name }!.userId, start = Date()
+    var sent: [String: (String, Date)] = [:]
+    func dial() async {
+        for caller in callers {
+            let call = UUID().uuidString.lowercased()
+            sent[call] = (caller.name, Date())
+            do {
+                let changed = try await caller.matrix.hasChangedIdentity(user)
+                if !learns { try await caller.matrix.prepareCall(with: user) }
+                try await caller.matrix.send(.init(callID: call, device: caller.matrix.deviceID, body: .offer(sdp: "OFFER", video: false, restart: false)), to: user, device: nil)
+                print(String(format: "  %.1f с: %@ отправил, ключ сменился: %@", Date().timeIntervalSince(start), caller.name, "\(changed)"))
+            } catch { print(String(format: "  %.1f с: %@ не отправил: ", Date().timeIntervalSince(start), caller.name) + String(String(describing: error).prefix(160))) }
+        }
+    }
+    if learns { await dial() }
+    try await signing
+    print(String(format: "  %.1f с: вход завершён", Date().timeIntervalSince(start)))
+    var arrived = 0
+    async let trust: Bool = fresh.matrix.isDeviceTrusted()
+    try await fresh.matrix.start()
+    if learns { await fresh.matrix.learnKeys(of: callers.map(\.matrix.userID)) }
+    for _ in 0 ..< 3 {
+        await dial()
+        try await Task.sleep(for: .seconds(2))
+        for (signal, sender) in fresh.signals.get where sent[signal.callID] != nil {
+            let (who, at) = sent.removeValue(forKey: signal.callID)!
+            if sender.isTrusted { arrived += 1 }
+            print(String(format: "  новичок получил от %@ (набор на %.1f с), доверяет: %@", who, at.timeIntervalSince(start), "\(sender.isTrusted)"))
+        }
+    }
+    let ready = await trust
+    print("  телефон новичка подписан: \(ready), не дошло: \(sent.values.map { String(format: "%@ %.1f", $0.0, $0.1.timeIntervalSince(start)) }.sorted())")
+    try check("все звонки после входа дошли и вызывают доверие", arrived >= callers.count * 3)
+}
+
 func groups(_ admin: Phone, _ mama: Phone, _ papa: Phone) async throws {
     print("— Группа")
     let ids = [mama.matrix.userID, papa.matrix.userID], me: String = admin.matrix.userID
@@ -305,6 +348,10 @@ func run() async throws {
         try await at.send("Связь вернулась")
         try await wait("после обрыва сообщения ушли сами", seconds: 90) { pt1.get.contains { $0.text == "Без связи" } && pt1.get.contains { $0.text == "Связь вернулась" } }
     }
+
+    try await firstCall([admin, mama], learns: true, admin: admin, open: open, root: root, server: server)
+    try await firstCall([admin, mama], learns: false, admin: admin, open: open, root: root, server: server)
+    if ProcessInfo.processInfo.environment["ONLY_CALL"] != nil { return }
 
     print("— Человек ещё входит")
     let ni = try await admin.gate.createInvite(note: "Новый")

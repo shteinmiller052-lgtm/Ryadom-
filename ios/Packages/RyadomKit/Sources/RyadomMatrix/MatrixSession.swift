@@ -271,6 +271,17 @@ public final class MatrixSession: @unchecked Sendable {
         return SafetyCode.make((userID, mine), (user, theirs))
     }
 
+    /// Заранее узнаёт ключи тех, чьих ещё нет. Без них телефон молча отбросил бы первый звонок от этого человека:
+    /// вызову от неизвестного устройства доверять нельзя.
+    public func learnKeys(of people: [String]) async {
+        await encryptionReady.value
+        for user in people where user != userID {
+            if Task.isCancelled { return }
+            if let known = try? await client.encryption().userIdentity(userId: user, fallbackToServer: false), known.masterKey() != nil { continue }
+            _ = try? await client.encryption().userIdentity(userId: user, fallbackToServer: true)
+        }
+    }
+
     // MARK: Фото профиля
 
     /// Фото профиля не переписка: оно лежит на сервере без сквозного шифрования, и его видят все контакты.
@@ -482,6 +493,20 @@ public final class MatrixSession: @unchecked Sendable {
         if let id = await existingRoom(with: user) { return id }
         if let room = try client.getDmRoom(userId: user), room.membership() != .left { return room.id() }
         return try await newRoom(with: user)
+    }
+
+    /// Перед звонком нужен общий чат: только через него телефоны узнают ключи друг друга и новые устройства.
+    /// Если собеседник ещё не вошёл в чат, ждём недолго: его телефон мог только что проснуться.
+    public func prepareCall(with user: String) async throws {
+        let id = try await directRoom(with: user)
+        guard let room = try client.getRoom(roomId: id) else { return }
+        for step in 0 ..< 50 {
+            if let info = try? await room.roomInfo(), info.joinedMembersCount >= 2 {
+                if step > 0 { try await Task.sleep(for: .seconds(1)) } // собеседник вошёл только что и запрашивает ключи
+                return
+            }
+            try await Task.sleep(for: .milliseconds(200))
+        }
     }
 
     private func newRoom(with user: String) async throws -> String {

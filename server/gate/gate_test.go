@@ -570,3 +570,33 @@ func TestWhoWaitsForApproval(t *testing.T) {
 		}
 	}
 }
+
+// Кнопка на странице приглашения ведёт на последнюю версию и переживает недоступность GitHub.
+func TestAndroidDownload(t *testing.T) {
+	answer, status := `{"build":12,"apk":"Ryadom-12.apk"}`, 200
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(status)
+		io.WriteString(w, answer)
+	}))
+	defer hub.Close()
+	r := newRelease(hub.URL + "/")
+	get := func() (int, string) {
+		w := httptest.NewRecorder()
+		r.download(w, httptest.NewRequest("GET", "/gate/v1/android", nil))
+		return w.Code, w.Header().Get("Location")
+	}
+	status = 500
+	if code, _ := get(); code != 502 {
+		t.Fatal(code)
+	}
+	status = 200
+	if code, to := get(); code != 302 || to != hub.URL+"/Ryadom-12.apk" {
+		t.Fatal(code, to)
+	}
+	for _, bad := range []string{`{"apk":"../../evil.apk"}`, `{"apk":"https://evil/x.apk"}`, `{`} { // остаётся прошлый ответ
+		answer, r.next = bad, time.Time{}
+		if code, to := get(); code != 302 || to != hub.URL+"/Ryadom-12.apk" {
+			t.Fatal(bad, code, to)
+		}
+	}
+}

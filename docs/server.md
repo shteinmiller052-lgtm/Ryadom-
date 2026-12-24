@@ -73,6 +73,7 @@ docker compose exec gate gate bootstrap "Ваше имя"
 | Резервная копия | `./backup.sh`, затем скачайте папку `backups` на компьютер |
 | Копия каждую ночь | `echo '0 4 * * * root cd /opt/ryadom && ./backup.sh' > /etc/cron.d/ryadom` |
 | Обновить настройки Synapse | `./backup.sh`, затем та же команда `curl` с `--wildcards '*/server/synapse/*'`, затем `./setup.sh` и `docker compose restart synapse`. Секреты берутся из прежнего `.env` |
+| Обновить страницу приглашения | та же команда `curl` с `--wildcards '*/server/caddy/site/*'`, перезапуск не нужен |
 | Обновить программу | загрузить новую папку `server` поверх, затем `docker compose up -d --build` |
 | Посмотреть ошибки | `docker compose logs --tail 100 gate synapse coturn` |
 

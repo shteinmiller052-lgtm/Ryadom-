@@ -77,6 +77,7 @@ final class AppModel {
     @ObservationIgnored private var backgroundedAt: Date?
     /// О ком уже спрашивали сервер. Удалённых людей в контактах не будет, и спрашивать о них снова незачем.
     @ObservationIgnored private var askedAbout: Set<String> = []
+    @ObservationIgnored private var hasLearned = false
 
     var contacts: [Member] { members.filter { $0.userId != me?.userId } }
     var unread: Int { chats.reduce(0) { $0 + $1.unread } }
@@ -350,6 +351,7 @@ final class AppModel {
         let (newMe, newMembers) = try await (me, members)
         let claims = newMe.isAdmin ? try await gate.pendingClaims() : []
         guard stage != .revoked, stage != .welcome else { return gate } // пока шёл запрос, из приложения вышли
+        learnKeys(before: members, now: newMembers)
         self.me = newMe
         self.members = newMembers
         pendingClaims = claims
@@ -357,6 +359,21 @@ final class AppModel {
         SharedStore.write(newMembers, "members.json")
         SharedStore.names = Dictionary(uniqueKeysWithValues: newMembers.map { ($0.userId, $0.displayName) })
         return gate
+    }
+
+    /// Ключи нужны до первого звонка. Кто вошёл только что, тот ещё подписывает свой телефон: спросив сразу, мы запомнили бы неподписанный.
+    private func learnKeys(before: [Member], now: [Member]) {
+        let old = Set(before.map(\.userId)), all = now.map(\.userId)
+        let known = old.isEmpty ? all : all.filter(old.contains), fresh = all.filter { !known.contains($0) }
+        if !hasLearned {
+            hasLearned = true
+            Task { await matrix?.learnKeys(of: known) }
+        }
+        guard !fresh.isEmpty else { return }
+        Task {
+            try? await Task.sleep(for: .seconds(60))
+            await matrix?.learnKeys(of: fresh)
+        }
     }
 
     private func failed(_ error: Error) {
@@ -481,6 +498,7 @@ final class AppModel {
         chats = []
         members = []
         askedAbout = []
+        hasLearned = false
         pendingClaims = []
         me = nil
         recoveryKey = nil

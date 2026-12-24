@@ -167,6 +167,9 @@ final class CallCenter: NSObject {
                 if video { await setCamera(true, call) }
                 let sdp = try await media.makeOffer(restart: false)
                 _ = try await gate.startCall(id: call.id, to: member.userId, video: video)
+                // Сервер уже будит телефон собеседника, а мы тем временем готовим общий чат. Без него вызов новому человеку не дошёл бы.
+                try await matrix.prepareCall(with: member.userId)
+                guard !call.machine.isEnded else { return }
                 try await send(.offer(sdp: sdp, video: call.isCameraOn, restart: false), call)
                 provider.reportOutgoingCall(with: uuid, startedConnectingAt: nil)
                 monitor(call)

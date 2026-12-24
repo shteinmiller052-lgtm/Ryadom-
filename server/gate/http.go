@@ -242,6 +242,7 @@ func (a *App) routes() http.Handler {
 		}
 		return a.me(s), nil
 	}))
+	m.HandleFunc("GET /gate/v1/android", newRelease(a.cfg.AndroidURL).download)
 	m.HandleFunc("GET /gate/v1/members", a.authed(false, func(s session, _ http.ResponseWriter, _ *http.Request) (any, error) {
 		ms, err := a.store.members()
 		if err != nil || s.Role != "admin" {

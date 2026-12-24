@@ -57,8 +57,10 @@ final class LaunchTests: XCTestCase {
         app.launch()
         let field = app.descendants(matching: .any).matching(NSPredicate(format: "placeholderValue == %@", "Сообщение")).firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 60))
-        field.tap()
-        _ = app.keyboards.firstMatch.waitForExistence(timeout: 60) // на медленной машине клавиатура выезжает не сразу
+        for _ in 0 ..< 3 { // на медленной машине клавиатура выезжает не сразу, а первое касание может пропасть
+            field.tap()
+            if app.keyboards.firstMatch.waitForExistence(timeout: 30) { break }
+        }
         field.typeText("proverka")
         let send = app.buttons["Отправить"]
         XCTAssertTrue(send.isEnabled)

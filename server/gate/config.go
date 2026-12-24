@@ -33,6 +33,7 @@ type Config struct {
 	InviteTTL    time.Duration
 	ApprovalTTL  time.Duration
 	RingDuration time.Duration
+	AndroidURL   string // папка релиза с android.json и APK
 }
 
 func env(key, def string) string {
@@ -52,6 +53,7 @@ func loadConfig() (Config, error) {
 		PublicURL:      strings.TrimRight(env("PUBLIC_URL", ""), "/"),
 		SynapseURL:     strings.TrimRight(env("SYNAPSE_URL", "http://synapse:8008"), "/"),
 		SharedSecret:   env("SYNAPSE_SHARED_SECRET", ""),
+		AndroidURL:     strings.TrimRight(env("ANDROID_RELEASE_URL", "https://github.com/shteinmiller052-lgtm/Ryadom-/releases/download/android"), "/") + "/",
 		TURNHost:       env("TURN_HOST", ""),
 		TURNSecret:     env("TURN_SECRET", ""),
 		TURNTTL:        12 * time.Hour,
