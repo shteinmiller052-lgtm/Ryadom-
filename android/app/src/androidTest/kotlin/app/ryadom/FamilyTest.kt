@@ -789,7 +789,7 @@ class FamilyTest {
         tap("Написать")
         stickers(pavel, me)
         // Посторонний в личном чате: отправка стоит, пока его не убрали
-        tap("Стикер")
+        press { text("Вы: Стикер") }
         label("Записать голосовое")
         val direct = runBlocking { pavel.matrix.directRoom(me) }
         runBlocking { pavel.matrix.client.getRoom(direct)!!.inviteUserById(host.matrix.userId) }
@@ -886,6 +886,7 @@ class FamilyTest {
             val opened = File(app.cacheDir, "test/dacha.webp").also { friend.matrix.open(media, it) {} }
             assertEquals("картинка та же, что в каталоге", media.sticker!!.id, PackShelf.idOf(opened.readBytes()))
         }
+        waitFor("подпись своего стикера") { model.chats.any { it.peerId == friend.matrix.userId && it.preview == "Вы: Стикер" } }
         shot("pack-panel")
         device.pressBack()
         label("Записать голосовое")

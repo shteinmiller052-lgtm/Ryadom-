@@ -734,8 +734,10 @@ private fun StickerPicture(model: AppModel, name: StickerName, media: Media?, tu
     val known = model.stickers.catalog.find(name)
     val modifier = Modifier.size(176.dp).semantics { contentDescription = listOf("Стикер", model.stickers.title(name)).filter { it.isNotEmpty() }.joinToString(": ") }
     if (known != null) return StickerView(model.stickers, name, turn, modifier)
-    var image by remember { mutableStateOf(media?.let(model.files::readyCover)) }
-    LaunchedEffect(media) { media?.let { model.files.cover(it) }?.let { image = it }
+    var image by remember { mutableStateOf(media?.let(model.files::readyCover) ?: if (name.isShared) model.stickers.ready(name) else null) }
+    LaunchedEffect(media) {
+        if (image == null && name.isShared && model.stickers.packs.has(name)) image = model.stickers.picture(name) // набор уже на телефоне, ждать вложение незачем
+        media?.let { model.files.cover(it) }?.let { image = it }
         // С сервера вложение уже стёрто, а в каталоге та же картинка ещё есть: номер в имени это её отпечаток.
         if (image == null && name.isShared && media != null && model.files.isGone(media)) image = model.stickers.picture(name)
     }
