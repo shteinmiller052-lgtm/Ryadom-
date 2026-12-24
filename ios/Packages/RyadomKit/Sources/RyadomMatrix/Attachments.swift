@@ -4,7 +4,7 @@ import MatrixRustSDK
 /// Фото, видео или файл в сообщении. Файл и миниатюра зашифрованы на телефоне отправителя,
 /// ключ лежит внутри зашифрованного сообщения, поэтому сервер хранит только шифротекст.
 public struct Attachment: Equatable, Hashable, Sendable {
-    public enum Kind: String, Sendable { case photo, video, audio, file }
+    public enum Kind: String, Sendable { case photo, video, voice, audio, file }
 
     public let kind: Kind
     public let name: String
@@ -13,6 +13,8 @@ public struct Attachment: Equatable, Hashable, Sendable {
     public let width, height: Int?
     public let duration: TimeInterval?
     public let caption: String?
+    /// Громкость голосового по порядку, от 0 до 1. Прислал другой человек, поэтому длина и значения ограничены.
+    public let waveform: [Float]
     /// Адрес вместе с ключом расшифровки. Не показывать и не писать в журналы.
     let source: String
     let thumbnail: String?
@@ -21,7 +23,7 @@ public struct Attachment: Equatable, Hashable, Sendable {
     public let id: String
 
     init(_ kind: Kind, name: String, mime: String?, size: UInt64?, width: UInt64? = nil, height: UInt64? = nil, duration: TimeInterval? = nil,
-         caption: String?, source: MediaSource, thumbnail: MediaSource?) {
+         caption: String?, waveform: [UInt16] = [], source: MediaSource, thumbnail: MediaSource?) {
         self.kind = kind
         self.name = name
         mimeType = mime ?? "application/octet-stream"
@@ -29,6 +31,7 @@ public struct Attachment: Equatable, Hashable, Sendable {
         self.width = width.map { Int(clamping: $0) }
         self.height = height.map { Int(clamping: $0) }
         self.duration = duration
+        self.waveform = waveform.prefix(Outgoing.waveformLimit).map { min(Float($0) / 1024, 1) }
         self.caption = caption?.isEmpty == false ? caption : nil
         self.source = source.toJson()
         self.thumbnail = thumbnail?.toJson()
@@ -44,7 +47,8 @@ public struct Attachment: Equatable, Hashable, Sendable {
             self.init(.video, name: c.filename, mime: c.info?.mimetype ?? "video/mp4", size: c.info?.size, width: c.info?.width, height: c.info?.height,
                       duration: c.info?.duration, caption: c.caption, source: c.source, thumbnail: c.info?.thumbnailSource)
         case let .audio(c):
-            self.init(.audio, name: c.filename, mime: c.info?.mimetype, size: c.info?.size, duration: c.info?.duration, caption: c.caption, source: c.source, thumbnail: nil)
+            self.init(c.voice != nil ? .voice : .audio, name: c.filename, mime: c.info?.mimetype, size: c.info?.size, duration: c.audio?.duration ?? c.info?.duration,
+                      caption: c.caption, waveform: c.audio?.waveform ?? [], source: c.source, thumbnail: nil)
         case let .file(c):
             self.init(.file, name: c.filename, mime: c.info?.mimetype, size: c.info?.size, caption: c.caption, source: c.source, thumbnail: c.info?.thumbnailSource)
         default: return nil
@@ -77,8 +81,9 @@ public struct Outgoing: Sendable {
     public let width, height: Int?
     public let duration: TimeInterval?
     public let thumbnail: Thumbnail?
+    public let waveform: [Float]
 
-    public init(kind: Attachment.Kind, file: URL, mimeType: String, width: Int? = nil, height: Int? = nil, duration: TimeInterval? = nil, thumbnail: Thumbnail? = nil) {
+    public init(kind: Attachment.Kind, file: URL, mimeType: String, width: Int? = nil, height: Int? = nil, duration: TimeInterval? = nil, thumbnail: Thumbnail? = nil, waveform: [Float] = []) {
         self.kind = kind
         self.file = file
         self.mimeType = mimeType
@@ -86,6 +91,20 @@ public struct Outgoing: Sendable {
         self.height = height
         self.duration = duration
         self.thumbnail = thumbnail
+        self.waveform = waveform
+    }
+
+    /// Голосовое: AAC в m4a. Такой файл без помощи других библиотек играют и iPhone, и Android.
+    public static func voice(_ file: URL, duration: TimeInterval, levels: [Float]) -> Outgoing {
+        Outgoing(kind: .voice, file: file, mimeType: "audio/mp4", duration: duration, waveform: squeeze(levels, to: waveformLimit))
+    }
+
+    public static let waveformLimit = 100
+
+    /// Сжимает волну до нужного числа столбиков. Берётся самый громкий миг, иначе короткие слова пропали бы.
+    public static func squeeze(_ levels: [Float], to count: Int) -> [Float] {
+        guard levels.count > count, count > 0 else { return levels }
+        return (0 ..< count).map { i in levels[i * levels.count / count ..< (i + 1) * levels.count / count].max() ?? 0 }
     }
 
     public static let limit: Int64 = 200 << 20
@@ -110,6 +129,8 @@ extension ChatTimeline {
         case .video:
             try timeline.sendVideo(params: params, thumbnailSource: picture, videoInfo: .init(
                 duration: item.duration, height: height, width: width, mimetype: item.mimeType, size: size, thumbnailInfo: info, thumbnailSource: nil, blurhash: nil))
+        case .voice:
+            try timeline.sendAttachment(params: params, attachment: .voice(audioInfo: .init(duration: item.duration, size: size, mimetype: item.mimeType), waveform: item.waveform))
         case .audio, .file:
             try timeline.sendFile(params: params, fileInfo: .init(mimetype: item.mimeType, size: size, thumbnailInfo: nil, thumbnailSource: nil))
         }

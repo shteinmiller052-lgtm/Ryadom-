@@ -126,6 +126,134 @@ func twoChats(_ papa: Phone, _ mama: Phone, first: String, rooms: [String]) asyn
     try await wait("прочитано во всех комнатах") { rows(mama, papa).first?.unread == 0 && rows(papa, mama).first?.unread == 0 }
 }
 
+/// Новому человеку звонят сразу после входа, когда общего чата ещё нет.
+func firstCall(_ callers: [Phone], learns: Bool, admin: Phone, open: GateClient, root: URL, server: URL) async throws {
+    print("— Звонок новому человеку сразу после входа, " + (learns ? "он узнал ключи сам" : "через общий чат"))
+    let fresh = Phone("Новичок", root), invite = try await admin.gate.createInvite(note: "Новичок"), name = "Новичок \(UUID().uuidString.prefix(8))"
+    let claim = try await open.claim(InviteLink(invite.link)!, code: invite.code, key: fresh.key, deviceModel: "iPhone", name: name, birthday: Birthday(day: 3, month: 3))
+    async let signing: Void = fresh.signIn(claim: claim, server: server)
+    // Контакт появляется у остальных раньше, чем телефон новичка настроит ключи.
+    try await wait("новичок виден в контактах") { try await admin.gate.members().contains { $0.displayName == name } }
+    let user = try await admin.gate.members().first { $0.displayName == name }!.userId, start = Date()
+    var sent: [String: (String, Date)] = [:]
+    func dial() async {
+        for caller in callers {
+            let call = UUID().uuidString.lowercased()
+            sent[call] = (caller.name, Date())
+            do {
+                let changed = try await caller.matrix.hasChangedIdentity(user)
+                if !learns { try await caller.matrix.prepareCall(with: user) }
+                try await caller.matrix.send(.init(callID: call, device: caller.matrix.deviceID, body: .offer(sdp: "OFFER", video: false, restart: false)), to: user, device: nil)
+                print(String(format: "  %.1f с: %@ отправил, ключ сменился: %@", Date().timeIntervalSince(start), caller.name, "\(changed)"))
+            } catch { print(String(format: "  %.1f с: %@ не отправил: ", Date().timeIntervalSince(start), caller.name) + String(String(describing: error).prefix(160))) }
+        }
+    }
+    if learns { await dial() }
+    try await signing
+    print(String(format: "  %.1f с: вход завершён", Date().timeIntervalSince(start)))
+    var arrived = 0
+    async let trust: Bool = fresh.matrix.isDeviceTrusted()
+    try await fresh.matrix.start()
+    if learns { await fresh.matrix.learnKeys(of: callers.map(\.matrix.userID)) }
+    for _ in 0 ..< 3 {
+        await dial()
+        try await Task.sleep(for: .seconds(2))
+        for (signal, sender) in fresh.signals.get where sent[signal.callID] != nil {
+            let (who, at) = sent.removeValue(forKey: signal.callID)!
+            if sender.isTrusted { arrived += 1 }
+            print(String(format: "  новичок получил от %@ (набор на %.1f с), доверяет: %@", who, at.timeIntervalSince(start), "\(sender.isTrusted)"))
+        }
+    }
+    let ready = await trust
+    print("  телефон новичка подписан: \(ready), не дошло: \(sent.values.map { String(format: "%@ %.1f", $0.0, $0.1.timeIntervalSince(start)) }.sorted())")
+    try check("все звонки после входа дошли и вызывают доверие", arrived >= callers.count * 3)
+}
+
+func groups(_ admin: Phone, _ mama: Phone, _ papa: Phone) async throws {
+    print("— Группа")
+    let ids = [mama.matrix.userID, papa.matrix.userID], me: String = admin.matrix.userID
+    let made = try await admin.matrix.createGroup(name: " Семья ", people: ids, photo: Data([0xFF, 0xD8, 0xFF, 0xE0])), room = made.id
+    try check("приглашены все", made.missing.isEmpty)
+    for phone in [admin, mama, papa] {
+        try await wait("группа видна сама: \(phone.name)") {
+            phone.chats.get.contains { $0.id == room && $0.isGroup && $0.title == "Семья" && $0.groupSize == 3 && $0.peerID == nil && $0.date != nil }
+        }
+    }
+    let a = try await admin.matrix.chat(room), m = try await mama.matrix.chat(room), p = try await papa.matrix.chat(room)
+    let aList = Box<[ChatMessage]>([]), mList = Box<[ChatMessage]>([]), pList = Box<[ChatMessage]>([])
+    await a.observe { aList.set($0) }; await m.observe { mList.set($0) }; await p.observe { pList.set($0) }
+    _ = try await a.loadOlder()
+    try await wait("служебные строки группы") {
+        let events = aList.get.compactMap(\.event)
+        return events.first == .created && ids.allSatisfy { events.contains(.added($0)) } && !events.contains(.renamed("Семья"))
+    }
+    try await a.send("Всем привет")
+    try await wait("сообщение прочитали оба") { mList.get.contains { $0.text == "Всем привет" && $0.isContent } && pList.get.contains { $0.text == "Всем привет" && $0.isContent } }
+    try await wait("в списке видно, кто написал") { mama.chats.get.contains { $0.id == room && $0.previewSender == me && $0.preview == "Всем привет" } }
+    try await wait("фото группы у участника") { try await mama.matrix.groupPhotoAddress(room) != nil }
+
+    print("— Голосовое")
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent("Голосовое сообщение.m4a")
+    try Data((0 ..< 9000).map { _ in UInt8.random(in: 0 ... 255) }).write(to: file)
+    let levels = (0 ..< 640).map { Float($0 % 64) / 63 }
+    try await m.send(.voice(file, duration: 12.4, levels: levels))
+    try await wait("голосовое пришло в группу") { pList.get.contains { $0.attachment?.kind == .voice && $0.eventID != nil } }
+    let voice = pList.get.last { $0.attachment?.kind == .voice }!.attachment!
+    try check("длительность и волна целы", abs((voice.duration ?? 0) - 12.4) < 0.01 && voice.waveform.count == 100 && (voice.waveform.max() ?? 0) > 0.98 && voice.waveform.min()! >= 0)
+    let saved = try await papa.matrix.download(voice, to: papa.root), sent = try Data(contentsOf: file), got = try Data(contentsOf: saved)
+    try check("голосовое расшифровано без изменений", sent == got && voice.mimeType == "audio/mp4")
+    try await wait("в списке написано про голосовое") { papa.chats.get.contains { $0.id == room && $0.preview == "Голосовое сообщение" } }
+
+    print("— Права в группе")
+    let forMama = try await mama.matrix.groupInfo(room), forAdmin = try await admin.matrix.groupInfo(room)
+    try check("управляет только создатель", !forMama.canManage && forAdmin.canManage && forAdmin.people.filter(\.isAdmin).map(\.id) == [me] && forAdmin.people.filter(\.isBelowMe).count == 2)
+    func isRefused(_ work: () async throws -> Void) async -> Bool { do { try await work(); return false } catch { return true } }
+    let refused1 = await isRefused { try await mama.matrix.remove(papa.matrix.userID, from: room) }
+    let refused2 = await isRefused { try await mama.matrix.renameGroup(room, to: "Чужое") }
+    let refused3 = await isRefused { try await mama.matrix.add(["@nobody:" + me.split(separator: ":")[1]], to: room) }
+    try check("участник не удаляет, не переименовывает и не добавляет", refused1 && refused2 && refused3)
+    var isLast = false
+    do { try await admin.matrix.leaveGroup(room) } catch MatrixError.lastAdmin { isLast = true }
+    try check("единственный администратор не бросает группу", isLast)
+
+    try await admin.matrix.remove(papa.matrix.userID, from: room)
+    try await wait("у удалённого группа исчезла") { !papa.chats.get.contains { $0.id == room } }
+    try await a.send("Без папы СЕКРЕТ-7319")
+    try await wait("оставшийся читает дальше") { mList.get.contains { $0.text.hasPrefix("Без папы") && $0.isContent } }
+    try await wait("удаление видно в ленте") { mList.get.contains { $0.event == .removed(papa.matrix.userID) && $0.sender == me } }
+    try await admin.matrix.add([papa.matrix.userID], to: room)
+    try await wait("вернули: группа снова видна сама") { papa.chats.get.contains { $0.id == room } }
+    try await a.send("Папа вернулся")
+    let p2 = try await papa.matrix.chat(room), p2List = Box<[ChatMessage]>([])
+    await p2.observe { p2List.set($0) }
+    _ = try await p2.loadOlder()
+    try await wait("вернувшийся читает новое") { p2List.get.contains { $0.text == "Папа вернулся" && $0.isContent } }
+    try check("написанное без него ему не видно", !p2List.get.contains { $0.text.contains("СЕКРЕТ") })
+
+    try await admin.matrix.setAdmin(mama.matrix.userID, true, in: room)
+    try await wait("новый администратор управляет") { try await mama.matrix.groupInfo(room).canManage }
+    try await mama.matrix.renameGroup(room, to: "Наши")
+    try await wait("новое имя у всех и в ленте") { papa.chats.get.contains { $0.id == room && $0.title == "Наши" } && aList.get.contains { $0.event == .renamed("Наши") } && aList.get.contains { $0.event == .admin(mama.matrix.userID, isOn: true) } }
+    try await admin.matrix.leaveGroup(room)
+    try await wait("вышедший не видит группу, остальные видят") { !admin.chats.get.contains { $0.id == room } && mama.chats.get.contains { $0.id == room && $0.groupSize == 2 } }
+}
+
+/// Группа из двоих не должна слиться с личным чатом тех же людей.
+func smallGroup(_ papa: Phone, _ mama: Phone, direct: String, notReady: String) async throws {
+    print("— Группа из двоих и личный чат")
+    let user: String = mama.matrix.userID
+    let room = try await papa.matrix.createGroup(name: "Двое", people: [user], photo: nil).id
+    try await wait("маленькая группа видна обоим") { [papa, mama].allSatisfy { $0.chats.get.contains { $0.id == room && $0.isGroup && $0.rooms == [room] } } }
+    let chat = try await papa.matrix.chat(room)
+    try await chat.send("Мы вдвоём")
+    try await wait("сообщение дошло") { mama.chats.get.contains { $0.id == room && $0.preview == "Мы вдвоём" } }
+    let one = try await papa.matrix.directRoom(with: user), two = try await mama.matrix.directRoom(with: papa.matrix.userID)
+    try check("личный чат остался отдельным", one != room && two != room && one == two)
+    var isEarly = false
+    do { try await papa.matrix.add([notReady], to: room) } catch MatrixError.memberNotReady { isEarly = true }
+    try check("человека без ключей в группу не добавить", isEarly)
+}
+
 func run() async throws {
     let args = CommandLine.arguments
     let invite = InviteLink(args[1])!, code = args[2], root = URL(fileURLWithPath: args[3]), pushLog = args[4]
@@ -221,6 +349,10 @@ func run() async throws {
         try await wait("после обрыва сообщения ушли сами", seconds: 90) { pt1.get.contains { $0.text == "Без связи" } && pt1.get.contains { $0.text == "Связь вернулась" } }
     }
 
+    try await firstCall([admin, mama], learns: true, admin: admin, open: open, root: root, server: server)
+    try await firstCall([admin, mama], learns: false, admin: admin, open: open, root: root, server: server)
+    if ProcessInfo.processInfo.environment["ONLY_CALL"] != nil { return }
+
     print("— Человек ещё входит")
     let ni = try await admin.gate.createInvite(note: "Новый")
     let newKey = DeviceKey()
@@ -241,6 +373,8 @@ func run() async throws {
     try await wait("пустой дубль не показан") { papa.chats.get.filter { $0.peerID == mama.matrix.userID }.count == 1 && mama.chats.get.filter { $0.peerID == papa.matrix.userID }.count == 1 }
 
     try await twoChats(papa, mama, first: again1, rooms: rooms)
+    try await groups(admin, mama, papa)
+    try await smallGroup(papa, mama, direct: again1, notReady: newID)
     await papa.matrix.stop()
 
     print("— Сообщения")

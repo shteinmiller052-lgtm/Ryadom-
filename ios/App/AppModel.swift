@@ -62,6 +62,8 @@ final class AppModel {
     var alert: String?
     var tab = Tab.chats
     let permissions = Permissions()
+    /// «Не сейчас» действует до следующего запуска.
+    var isNameLater = false
     var chatPath: [String] = []
 
     enum Tab: Hashable { case chats, contacts, calls, settings }
@@ -75,6 +77,7 @@ final class AppModel {
     @ObservationIgnored private var backgroundedAt: Date?
     /// О ком уже спрашивали сервер. Удалённых людей в контактах не будет, и спрашивать о них снова незачем.
     @ObservationIgnored private var askedAbout: Set<String> = []
+    @ObservationIgnored private var hasLearned = false
 
     var contacts: [Member] { members.filter { $0.userId != me?.userId } }
     var unread: Int { chats.reduce(0) { $0 + $1.unread } }
@@ -88,7 +91,8 @@ final class AppModel {
         }
         PhotoStore.shared.address = { [weak self] user in
             guard let self else { throw MatrixError.notReady }
-            return try await self.connect().0.photoAddress(of: user)
+            let session = try await self.connect().0
+            return try await user.hasPrefix("!") ? session.groupPhotoAddress(user) : session.photoAddress(of: user)
         }
         PhotoStore.shared.download = { [weak self] address in
             guard let self else { throw MatrixError.notReady }
@@ -98,6 +102,7 @@ final class AppModel {
             guard let self else { throw MatrixError.notReady }
             return try await self.connect()
         }
+        VoiceAudio.isCalling = { [weak self] in self?.calls.current != nil }
         calls.onIdle = { [weak self] in
             if self?.backgroundedAt != nil { Task { await self?.matrix?.stop() } }
         }
@@ -346,6 +351,7 @@ final class AppModel {
         let (newMe, newMembers) = try await (me, members)
         let claims = newMe.isAdmin ? try await gate.pendingClaims() : []
         guard stage != .revoked, stage != .welcome else { return gate } // пока шёл запрос, из приложения вышли
+        learnKeys(before: self.members, now: newMembers)
         self.me = newMe
         self.members = newMembers
         pendingClaims = claims
@@ -353,6 +359,21 @@ final class AppModel {
         SharedStore.write(newMembers, "members.json")
         SharedStore.names = Dictionary(uniqueKeysWithValues: newMembers.map { ($0.userId, $0.displayName) })
         return gate
+    }
+
+    /// Ключи нужны до первого звонка. Кто вошёл только что, тот ещё подписывает свой телефон: спросив сразу, мы запомнили бы неподписанный.
+    private func learnKeys(before: [Member], now: [Member]) {
+        let old = Set(before.map(\.userId)), all = now.map(\.userId)
+        let known = old.isEmpty ? all : all.filter(old.contains), fresh = all.filter { !known.contains($0) }
+        if !hasLearned {
+            hasLearned = true
+            Task { await matrix?.learnKeys(of: known) }
+        }
+        guard !fresh.isEmpty else { return }
+        Task {
+            try? await Task.sleep(for: .seconds(60))
+            await matrix?.learnKeys(of: fresh)
+        }
     }
 
     private func failed(_ error: Error) {
@@ -381,6 +402,19 @@ final class AppModel {
 
     func setPinned(_ chat: ChatSummary) async {
         do { for room in chat.rooms { try await connect().0.setFavourite(room, !chat.isFavourite) } } catch { alert = error.userText }
+    }
+
+    /// Старое приложение не спрашивало имя, и сервер назвал человека сам. Слова должны совпадать с `unnamed` в gate.
+    var needsName: Bool { stage == .main && !isNameLater && me?.canRename == true && me?.displayName == "Новый участник" }
+
+    /// - Returns: `nil`, если имя принято.
+    func takeName(_ name: String) async -> String? {
+        do {
+            me = try await connect().1.rename(name)
+            SharedStore.write(me, "me.json")
+        } catch { return error.userText }
+        Task { await refresh() }
+        return nil
     }
 
     /// Новое имя сразу видно здесь, а у остальных после следующего обновления контактов.
@@ -464,6 +498,7 @@ final class AppModel {
         chats = []
         members = []
         askedAbout = []
+        hasLearned = false
         pendingClaims = []
         me = nil
         recoveryKey = nil
@@ -488,6 +523,7 @@ final class AppModel {
         PhotoStore.shared.choose(Demo.photo, for: Demo.members[1].userId)
         switch Demo.screen {
         case "chat": chatPath = ["!anna"]
+        case "group": chatPath = ["!group"]
         case "contacts", "claim": tab = .contacts
         case "calls": tab = .calls
         case "settings": tab = .settings

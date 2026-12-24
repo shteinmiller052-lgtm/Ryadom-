@@ -21,11 +21,13 @@ enum Demo {
             case "attach": AttachSheet(draft: draft) { _, _ in }
             case "appearance": AppearanceScreen()
             case "invite": InviteSheet()
+            case "groupinfo": GroupScreen(roomID: "!group")
+            case "newgroup": NewGroupScreen {}
             default: NotificationCheckScreen()
             }
         }
     }
-    static let hasDetail = ["profile", "profile2", "safety", "me", "crop", "attach", "appearance", "invite", "notifications"].contains(screen)
+    static let hasDetail = ["profile", "profile2", "safety", "me", "crop", "attach", "appearance", "invite", "groupinfo", "newgroup", "notifications"].contains(screen)
 
     @MainActor private static let draft: AttachDraft = {
         let draft = AttachDraft()
@@ -56,9 +58,33 @@ enum Demo {
     static let chats: [ChatSummary] = [
         .init(sample: "!anna", peer: "@anna", preview: "Вы: Конечно! Уже считаем дни", date: ago(4), isFavourite: true),
         .init(sample: "!liza", peer: "@liza", preview: "Ключи у соседки, если что", date: ago(31), unread: 3),
+        .init(sample: "!group", peer: nil, preview: "Голосовое сообщение", date: ago(52), group: "Новый год", size: 5, sender: "@nina"),
         .init(sample: "!viktor", peer: "@viktor", preview: "Вы: Завтра наберу после обеда, расскажу всё по порядку", date: ago(96)),
         .init(sample: "!oleg", peer: "@oleg", preview: "Кофе спасает", date: ago(60 * 26), unread: 1),
         .init(sample: "!nina", peer: "@nina", preview: "Спасибо, дорогие мои", date: ago(60 * 24 * 5)),
+    ]
+
+    static let group = GroupInfo(id: "!group", name: "Новый год", people: [
+        .init(id: "@misha", isAdmin: true, isWaiting: false, isBelowMe: false), .init(id: "@anna", isAdmin: true, isWaiting: false, isBelowMe: true),
+        .init(id: "@liza", isAdmin: false, isWaiting: false, isBelowMe: true), .init(id: "@nina", isAdmin: false, isWaiting: false, isBelowMe: true),
+        .init(id: "@oleg", isAdmin: false, isWaiting: true, isBelowMe: true),
+    ], canManage: true)
+
+    private static func wave(_ seed: Double) -> [Float] { (0 ..< 100).map { Float(0.12 + 0.88 * abs(sin(Double($0) * seed) * cos(Double($0) * 0.13))) } }
+
+    static func messages(in room: String) -> [ChatMessage] { room == "!group" ? groupMessages : messages }
+
+    private static let groupMessages: [ChatMessage] = [
+        .init(sample: "g1", from: "@misha", .created, date: ago(200)),
+        .init(sample: "g2", from: "@misha", .added("@anna"), date: ago(199)),
+        .init(sample: "g3", from: "@misha", .added("@liza"), date: ago(199)),
+        .init(sample: "g4", from: "@misha", isOwn: true, "Собираемся тридцать первого у нас. Кто что готовит?", date: ago(190)),
+        .init(sample: "g5", from: "@anna", isOwn: false, "С меня пироги", date: ago(120), reactions: [.init(sample: "❤️", count: 3, isMine: true)]),
+        .init(sample: "g6", from: "@liza", isOwn: false, "А я привезу мандарины", date: ago(118)),
+        .init(sample: "g7", from: "@liza", isOwn: false, "И гирлянду!", date: ago(117)),
+        .init(sample: "g8", from: "@misha", .admin("@anna", isOn: true), date: ago(100)),
+        .init(sample: "g9", from: "@misha", isOwn: true, "Голосовое сообщение", date: ago(60), attachment: .init(sample: .voice, "own.m4a", size: 50000, duration: 7, waveform: wave(0.7))),
+        .init(sample: "g10", from: "@nina", isOwn: false, "Голосовое сообщение", date: ago(52), attachment: .init(sample: .voice, "nina.m4a", size: 90000, duration: 34, waveform: wave(0.45))),
     ]
 
     static let messages: [ChatMessage] = [

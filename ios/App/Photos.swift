@@ -66,6 +66,9 @@ final class PhotoStore {
         } catch { nextCheck[user] = .now + 30 }
     }
 
+    /// Проверить фото при следующем показе, не дожидаясь десяти минут.
+    func recheck(_ id: String) { nextCheck[id] = nil }
+
     // MARK: Изменения
 
     func choose(_ photo: UIImage?, for user: String) { save(photo, user, .chosen) }

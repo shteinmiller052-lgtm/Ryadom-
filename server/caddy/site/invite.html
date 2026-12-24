@@ -5,27 +5,50 @@
 <meta name="robots" content="noindex">
 <title>Приглашение в «Рядом»</title>
 <style>
-  :root { color-scheme: light dark }
-  body { font: 20px/1.45 -apple-system, system-ui, sans-serif; margin: 0; min-height: 100vh; display: grid; place-items: center }
-  main { max-width: 26rem; padding: 2rem 1.5rem }
-  h1 { font-size: 2rem; line-height: 1.15; margin: 0 0 1rem }
-  a { display: block; text-align: center; padding: 1.1rem; border-radius: 1.2rem; background: #0a6cff; color: #fff; text-decoration: none; font-weight: 600; margin: 1.5rem 0 }
-  p { margin: 0 0 1rem }
+  :root { color-scheme: light dark; --ink: #111827; --dim: #5b6b7a; --page: #fff; --soft: #e8f2fd; --link: #2481cc }
+  @media (prefers-color-scheme: dark) { :root { --ink: #f4f7fa; --dim: #a9b7c4; --page: #17212b; --soft: #243f59; --link: #8cc6f9 } }
+  body { font: 18px/1.45 -apple-system, system-ui, Roboto, sans-serif; margin: 0; min-height: 100vh; min-height: 100dvh; display: grid; place-items: center; background: var(--page); color: var(--ink) }
+  main { box-sizing: border-box; width: 100%; max-width: 27rem; padding: 2rem 1.5rem }
+  h1 { font-size: 2rem; line-height: 1.15; margin: 0 0 1.5rem }
+  ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 1.6rem }
+  a { display: block; text-align: center; padding: 1rem; border-radius: 1rem; background: #2481cc; color: #fff; text-decoration: none; font-weight: 600; margin-top: .7rem }
+  a.quiet { background: var(--soft); color: var(--link) }
+  a:focus-visible { outline: 3px solid var(--ink); outline-offset: 3px }
+  p { margin: 0 }
+  small { display: block; font-size: .85rem; color: var(--dim); margin-top: .6rem }
+  [hidden] { display: none !important }
 </style>
 <main>
-  <h1>Вас ждут в «Рядом»</h1>
-  <p id="ok">Сначала установите приложение «Рядом», затем вернитесь сюда и нажмите кнопку. Понадобится код из шести цифр: его скажет тот, кто вас пригласил.</p>
-  <a id="open" href="#">Открыть «Рядом»</a>
+  <h1>Вас ждут в чате</h1>
+  <ol id="ok">
+    <li>
+      <p>Установите приложение «Рядом», если его ещё нет.</p>
+      <div id="android">
+        <a href="/gate/v1/android">Скачать для Android</a>
+        <small>Когда файл скачается, откройте его. Если телефон спросит, разрешите браузеру устанавливать приложения.</small>
+      </div>
+      <small id="iphone" hidden>На iPhone приложение поможет поставить тот, кто вас пригласил.</small>
+    </li>
+    <li>
+      <p>Вернитесь сюда и откройте приглашение. Понадобится код из шести цифр: его скажет тот, кто вас пригласил.</p>
+      <a id="open" class="quiet" href="#">Открыть «Рядом»</a>
+    </li>
+  </ol>
   <p id="bad" hidden>В этой ссылке нет приглашения. Попросите прислать её ещё раз.</p>
 </main>
 <script>
-  const t = new URLSearchParams(location.hash.slice(1)).get('t');
+  const $ = id => document.getElementById(id), t = new URLSearchParams(location.hash.slice(1)).get('t');
   if (t && /^[a-z0-9]{32}$/.test(t)) {
-    document.getElementById('open').href = 'ryadom://invite?s=' + encodeURIComponent(location.host) + '&t=' + t;
+    $('open').href = 'ryadom://invite?s=' + encodeURIComponent(location.host) + '&t=' + t;
+    // iPad представляется компьютером Mac, но с сенсорным экраном.
+    if (/iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1)) {
+      $('android').hidden = true;
+      $('iphone').hidden = false;
+      $('open').className = '';
+    }
   } else {
-    document.getElementById('open').hidden = document.getElementById('ok').hidden = true;
-    document.getElementById('open').style.display = 'none';
-    document.getElementById('bad').hidden = false;
+    $('ok').hidden = true;
+    $('bad').hidden = false;
   }
 </script>
 </html>

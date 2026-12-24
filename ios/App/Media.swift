@@ -51,6 +51,8 @@ final class MediaStore {
     func wipe() {
         small.removeAllObjects()
         for file in (try? FileManager.default.contentsOfDirectory(at: Self.folder, includingPropertiesForKeys: nil)) ?? [] { try? FileManager.default.removeItem(at: file) }
+        VoicePlayer.shared.stop()
+        VoiceRecorder.wipe()
         MediaPrep.clean()
     }
 }
@@ -60,11 +62,12 @@ final class MediaStore {
 /// Уменьшает и чистит файлы до отправки: место и время съёмки собеседнику не уходят.
 enum MediaPrep {
     enum Problem: LocalizedError {
-        case unreadable, video
+        case unreadable, video, voice
         var errorDescription: String? {
             switch self {
             case .unreadable: "Не получилось прочитать файл."
             case .video: "Не получилось подготовить видео."
+            case .voice: "Не получилось начать запись. Возможно, микрофон занят другим приложением."
             }
         }
     }
@@ -396,7 +399,7 @@ struct AttachmentView: View {
     var body: some View {
         switch item.kind {
         case .photo, .video: picture
-        case .audio, .file: file
+        case .voice, .audio, .file: file
         }
     }
 
@@ -406,7 +409,7 @@ struct AttachmentView: View {
             if let image = image ?? store.ready(item) { Image(uiImage: image).resizable().scaledToFill() } else {
                 Image(systemName: item.kind == .video ? "video" : "photo").font(.title).foregroundStyle(Color.dim)
             }
-            if let progress { ring(progress).frame(width: 48, height: 48).background(.black.opacity(0.5), in: Circle()) } else if item.kind == .video {
+            if let progress { ProgressRing(part: progress).padding(6).frame(width: 48, height: 48).background(.black.opacity(0.5), in: Circle()) } else if item.kind == .video {
                 Image(systemName: "play.fill").font(.title2).foregroundStyle(.white).frame(width: 52, height: 52).background(.black.opacity(0.5), in: Circle())
             }
         }
@@ -426,7 +429,7 @@ struct AttachmentView: View {
         HStack(spacing: 11) {
             ZStack {
                 RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.deep)
-                if let progress { ring(progress).padding(8) } else { Image(systemName: item.kind == .audio ? "waveform" : "doc").font(.system(size: 20)).foregroundStyle(.white) }
+                if let progress { ProgressRing(part: progress).padding(14) } else { Image(systemName: item.kind == .audio ? "waveform" : "doc").font(.system(size: 20)).foregroundStyle(.white) }
             }
             .frame(width: 44, height: 44)
             VStack(alignment: .leading, spacing: 1) {
@@ -439,10 +442,13 @@ struct AttachmentView: View {
         .accessibilityElement(children: .combine)
     }
 
-    private func ring(_ part: Double) -> some View {
+}
+
+struct ProgressRing: View {
+    let part: Double
+    var body: some View {
         Circle().stroke(.white.opacity(0.3), lineWidth: 3)
             .overlay { Circle().trim(from: 0, to: max(0.04, part)).stroke(.white, style: StrokeStyle(lineWidth: 3, lineCap: .round)).rotationEffect(.degrees(-90)) }
-            .padding(6)
             .animation(.linear(duration: 0.2), value: part)
             .accessibilityLabel("Готово \(Int(part * 100)) процентов")
     }
