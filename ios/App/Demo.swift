@@ -43,7 +43,7 @@ enum Demo {
             }
         }
     }
-    static let hasDetail = ["profile", "profile2", "safety", "me", "username", "everyone", "stranger", "about", "remove", "newcomers", "intruder", "emoji0", "emoji1", "stickers", "panel", "panelemoji", "panelovoshi", "edited", "editedbig", "media", "contact", "reactions", "crop", "attach", "appearance", "invite", "groupinfo", "newgroup", "notifications"].contains(screen)
+    static let hasDetail = ["profile", "admin", "profile2", "safety", "me", "username", "everyone", "stranger", "about", "remove", "newcomers", "intruder", "emoji0", "emoji1", "stickers", "panel", "panelemoji", "panelovoshi", "edited", "editedbig", "media", "contact", "reactions", "crop", "attach", "appearance", "invite", "groupinfo", "newgroup", "notifications"].contains(screen)
 
     @MainActor private static let draft: AttachDraft = {
         let draft = AttachDraft()
@@ -154,7 +154,7 @@ enum Demo {
         .init(sample: "v", from: "@misha", isOwn: true, "Видео", date: ago(30), attachment: .init(sample: .video, "b.mp4", size: 9_000_000, width: 1280, height: 720, duration: 34)),
         .init(sample: "f", from: "@anna", isOwn: false, "Билеты", date: ago(20), attachment: .init(sample: .file, "Билеты Бостон Казань.pdf", size: 418_000)),
         .init(sample: "p", from: "@anna", isOwn: false, "Вид из нашего окна", date: ago(18), attachment: .init(sample: .photo, "a.jpg", size: 1_200_000, width: 1600, height: 1200, caption: "Вид из нашего окна")),
-        .init(sample: "6", from: "@misha", isOwn: true, "Конечно! Уже считаем дни", date: ago(5), quote: .init(sampleFrom: "@anna", "Встретите нас?"), reactions: [.init(sample: "❤️")]),
+        .init(sample: "6", from: "@misha", isOwn: true, "Конечно! Уже считаем дни", date: ago(5), quote: .init(sampleFrom: "@anna", "Встретите нас?", of: "$5"), reactions: [.init(sample: "❤️")]),
         .init(sample: "7", from: "@misha", isOwn: true, "Папа греет машину", date: ago(4), status: .sent),
     ]
 

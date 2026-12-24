@@ -494,12 +494,17 @@ struct ChatScreen: View {
                     row(index, message) { seek($0, proxy) }
                         .background(Color.accent.opacity(flashed == message.id ? 0.18 : 0).padding(.horizontal, -12))
                 }
-                Color.clear.frame(height: 1).id(Self.end).onAppear { isAtEnd = true }.onDisappear { isAtEnd = false }
+                Color.clear.frame(height: 1).id(Self.end)
             }
             .padding(.horizontal, 12).padding(.bottom, 8)
             .frame(maxWidth: 824)
             .frame(maxWidth: .infinity)
             .animation(still ? nil : .snappy(duration: 0.22), value: chat.messages.count)
+            // Считаем по положению прокрутки. Появление последней строки не годится: ленивый список создаёт и убирает её с запасом,
+            // и у границы этого запаса кнопка «Вниз» могла без конца появляться и пропадать.
+            .onGeometryChange(for: Bool.self) { place in
+                place.size.height - (place.bounds(of: .scrollView(axis: .vertical))?.maxY ?? place.size.height) < 160
+            } action: { isAtEnd = $0 }
         }
         .defaultScrollAnchor(.bottom)
         .scrollDismissesKeyboard(.interactively)
