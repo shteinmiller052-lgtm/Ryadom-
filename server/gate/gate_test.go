@@ -867,3 +867,48 @@ func TestMediaDeletedOnlyWhenEveryPhoneSavedIt(t *testing.T) {
 	check("повтор после удаления", sent(mom, sonID, "photo") < 300 && saved(son, "photo") < 300)
 	check("плохой номер", saved(son, "../users") == 400 && saved(son) == 400)
 }
+
+func TestEntryClosesWithPhoneAndPerson(t *testing.T) {
+	w := newWorld(t)
+	admin, _ := w.join("Админ", "admin", "")
+	// enter проходит путь до пароля, но вход не подтверждает.
+	enter := func(token, name string, redeem bool) (phone, string, string) {
+		_, inv := w.call("POST", "/gate/v1/invites", token, map[string]string{})
+		p := newPhone()
+		code, c := w.call("POST", "/gate/v1/invites/claim", "", ClaimRequest{Token: tokenOf(inv["link"].(string)), Code: inv["code"].(string),
+			PublicKey: p.pub(), Birthday: "05-05", DisplayName: name, AsksName: true})
+		w.want(200, code, c)
+		id := c["claimId"].(string)
+		if !redeem {
+			return p, id, ""
+		}
+		code, r := w.call("POST", "/gate/v1/claims/"+id+"/redeem", "", p.sign(id, "redeem", time.Now().Unix()))
+		w.want(200, code, r)
+		user := r["userId"].(string)
+		w.mu.Lock()
+		w.users["t-"+user] = user
+		w.mu.Unlock()
+		return p, id, user
+	}
+	redeem := func(p phone, id string) int {
+		code, _ := w.call("POST", "/gate/v1/claims/"+id+"/redeem", "", p.sign(id, "redeem", time.Now().Unix()))
+		return code
+	}
+
+	p, id, user := enter(admin, "Юра", true)
+	w.want(200, redeem(p, id), "ответ потерялся: повтор разрешён")
+	before := w.created[user]
+	code, b := w.call("DELETE", "/gate/v1/admin/members/"+url.PathEscape(user)+"/devices/D", admin, nil)
+	w.want(200, code, b)
+	if w.created[user] != before+1 {
+		t.Fatal("пароль не сменился")
+	}
+	w.want(409, redeem(p, id), "после отключения телефона")
+
+	p, id, user = enter(admin, "Оля", true)
+	p2, id2, _ := enter("t-"+user, "Гость", false)
+	code, b = w.call("DELETE", "/gate/v1/admin/members/"+url.PathEscape(user), admin, nil)
+	w.want(200, code, b)
+	w.want(409, redeem(p, id), "после удаления")
+	w.want(409, redeem(p2, id2), "гость удалённого, не успевший войти")
+}

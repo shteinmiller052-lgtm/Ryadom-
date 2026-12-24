@@ -398,3 +398,25 @@ func (a *App) completeClaim(ctx context.Context, claimID, userID, displayName st
 	// Одноразовый пароль больше не нужен никому: заменяем его неизвестным.
 	return a.synapse.SetPassword(ctx, userID, displayName, randomID(48))
 }
+
+// closeEntry завершает начатые входы человека и меняет пароль. Телефоны, которые уже вошли, остаются в сети.
+func (a *App) closeEntry(ctx context.Context, userID string) error {
+	a.redeemMu.Lock()
+	defer a.redeemMu.Unlock()
+	if _, err := a.store.db.Exec(`UPDATE claims SET status='completed' WHERE user_id=? AND status='approved'`, userID); err != nil {
+		return err
+	}
+	return a.synapse.ResetPassword(ctx, userID, randomID(48))
+}
+
+// closeInvited: вместе с человеком перестают действовать его приглашения и ещё не законченные входы, его и по его приглашениям.
+func (a *App) closeInvited(userID string) error {
+	a.redeemMu.Lock()
+	defer a.redeemMu.Unlock()
+	if _, err := a.store.db.Exec(`UPDATE invites SET status='revoked' WHERE created_by=? AND status='open'`, userID); err != nil {
+		return err
+	}
+	_, err := a.store.db.Exec(`UPDATE claims SET status='rejected' WHERE status IN ('pending','approved') AND
+		(user_id=?1 OR invite_id IN (SELECT id FROM invites WHERE user_id=?1) OR user_id IS NULL AND invite_id IN (SELECT id FROM invites WHERE created_by=?1))`, userID)
+	return err
+}
