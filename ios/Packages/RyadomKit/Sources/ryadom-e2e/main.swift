@@ -190,6 +190,8 @@ func strangers(_ admin: Phone, _ mama: Phone, _ papa: Phone, open: GateClient, r
     let part = try await papa.gate.find(username: String(name.dropLast())), found = try await papa.gate.find(username: name)
     try check("находится только точное имя", part == nil && found?.userId == id && found?.displayName == "Марина" && found?.birthday == nil)
 
+    try await packs(mama, papa)
+
     // Пишет сразу, а звонит после добавления в контакты. Подруга его в контакты не добавляла.
     let call = UUID().uuidString.lowercased(), text = "Здравствуйте, это папа Миши"
     try await wait("телефон подруги подписан") { await friend.matrix.isDeviceTrusted() }

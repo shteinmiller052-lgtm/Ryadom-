@@ -231,6 +231,54 @@ final class LaunchTests: XCTestCase {
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS 'Пропущенный видеозвонок'")).firstMatch.exists, "Звонка нет в переписке")
     }
 
+    /// Свои наборы: кодировщик, каталог из панели и набор целиком.
+    func testPacks() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-demo", "YES", "-screen", "maker"]
+        app.launch()
+        let report = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'верно' OR label CONTAINS 'НЕВЕРНО'")).firstMatch
+        XCTAssertTrue(report.waitForExistence(timeout: 90))
+        print("КОДИРОВЩИК: " + report.label)
+        XCTAssertFalse(report.label.contains("НЕВЕРНО"), report.label)
+
+        app.launchArguments = ["-demo", "YES", "-screen", "panel"]
+        app.launch()
+        let plus = app.buttons["Каталог стикеров"]
+        XCTAssertTrue(plus.waitForExistence(timeout: 60))
+        app.buttons["Стикеры: Наша дача"].tap()
+        shoot(app, "свой набор в панели")
+        plus.tap()
+        let row = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Наша дача' AND label CONTAINS 'Картинок'")).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 30))
+        shoot(app, "каталог")
+        row.tap()
+        XCTAssertTrue(app.buttons["Убрать у себя"].waitForExistence(timeout: 30))
+        shoot(app, "набор")
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        app.buttons.matching(NSPredicate(format: "label CONTAINS 'Кот и я'")).firstMatch.tap()
+        XCTAssertTrue(app.buttons["Опубликовать"].waitForExistence(timeout: 30))
+        shoot(app, "правка набора")
+    }
+
+    /// Клавиатура убирается свайпом каждый раз: по длинному чату, по короткому и по самому полю.
+    func testKeyboardSwipe() {
+        for screen in ["chat", "edited", "contact"] {
+            let app = XCUIApplication()
+            app.launchArguments = ["-demo", "YES", "-screen", screen]
+            app.launch()
+            let field = app.textFields["Сообщение"].exists ? app.textFields["Сообщение"] : app.descendants(matching: .any).matching(NSPredicate(format: "placeholderValue == 'Сообщение' OR label == 'Сообщение'")).firstMatch
+            XCTAssertTrue(field.waitForExistence(timeout: 60))
+            for turn in 1 ... 4 {
+                field.tap()
+                XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 20), "Клавиатура не открылась: \(screen) \(turn)")
+                sleep(1)
+                let from = turn == 4 ? field.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)) : app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: turn == 3 ? 0.45 : 0.25))
+                from.press(forDuration: 0.02, thenDragTo: from.withOffset(CGVector(dx: 4, dy: turn == 2 ? 45 : 110)))
+                XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 10), "Клавиатура осталась: \(screen) \(turn)")
+            }
+        }
+    }
+
     /// Запись голосового: сдвиг влево отменяет, вверх закрепляет, отпускание отправляет.
     func testVoice() {
         let app = XCUIApplication()

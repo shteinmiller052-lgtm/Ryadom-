@@ -52,9 +52,9 @@ watch_hang() {
 watch_hang & hang=$!
 # Настоящие нажатия: отправка и завершение звонка у края кнопок.
 xctest=$(ls build/sim/Build/Products/*.xctestrun | head -1)
-limit 1500 xcodebuild test-without-building -xctestrun "$xctest" -destination "id=$phone" -only-testing:LaunchTests/LaunchTests/testTapsNearEdges -only-testing:LaunchTests/LaunchTests/testPermissions -only-testing:LaunchTests/LaunchTests/testVoice -only-testing:LaunchTests/LaunchTests/testStickers -only-testing:LaunchTests/LaunchTests/testSearch -only-testing:LaunchTests/LaunchTests/testJumpFromChats -only-testing:LaunchTests/LaunchTests/testQuoteAmongMedia -only-testing:LaunchTests/LaunchTests/testJumpsAndCards \
+limit 1900 xcodebuild test-without-building -xctestrun "$xctest" -destination "id=$phone" -only-testing:LaunchTests/LaunchTests/testTapsNearEdges -only-testing:LaunchTests/LaunchTests/testPermissions -only-testing:LaunchTests/LaunchTests/testVoice -only-testing:LaunchTests/LaunchTests/testStickers -only-testing:LaunchTests/LaunchTests/testSearch -only-testing:LaunchTests/LaunchTests/testJumpFromChats -only-testing:LaunchTests/LaunchTests/testQuoteAmongMedia -only-testing:LaunchTests/LaunchTests/testPacks -only-testing:LaunchTests/LaunchTests/testKeyboardSwipe -only-testing:LaunchTests/LaunchTests/testJumpsAndCards \
   -resultBundlePath build/taps.xcresult > $out/taps.log 2>&1; taps=$?; say "нажатия: $taps"
-grep -E "error:|Test Case|Executed" $out/taps.log
+grep -E "error:|Test Case|Executed|КОДИРОВЩИК" $out/taps.log
 # Переход к найденному однажды подвесил чат, поэтому повторяем его несколько раз.
 limit 900 xcodebuild test-without-building -xctestrun "$xctest" -destination "id=$phone" -only-testing:LaunchTests/LaunchTests/testHistoryAndMedia -test-iterations 4 \
   -resultBundlePath build/again.xcresult > $out/again.log 2>&1; again=$?; say "повторы: $again"; kill $hang

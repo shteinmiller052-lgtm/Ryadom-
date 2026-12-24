@@ -148,6 +148,10 @@ final class AppModel {
     func title(of chat: ChatSummary) -> String { chat.peerID.map(name(of:)) ?? chat.title }
 
     init() {
+        PackShelf.shared.gate = { [weak self] in
+            guard let self else { throw MatrixError.notReady }
+            return try await self.connect().1
+        }
         MediaStore.shared.session = { [weak self] in
             guard let self else { throw MatrixError.notReady }
             return try await self.connect().0
@@ -628,6 +632,7 @@ final class AppModel {
         PhotoStore.shared.wipe()
         MediaStore.shared.wipe()
         StickerBox.shared.forget()
+        PackShelf.shared.forget()
         chats = []
         members = []
         askedAbout = []
@@ -660,6 +665,7 @@ final class AppModel {
         link = .online
         recoveryKey = "ОБРАЗЕЦ"
         calls.showDemo(Demo.calls)
+        PackShelf.shared.showDemo()
         PhotoStore.shared.address = nil
         PhotoStore.shared.choose(Demo.photo, for: Demo.members[1].userId)
         switch Demo.screen {

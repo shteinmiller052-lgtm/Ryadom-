@@ -180,7 +180,7 @@ struct UsernameScreen: View {
             .padding(24).padding(.top, isFirst ? 24 : 0)
             .frame(maxWidth: 560).frame(maxWidth: .infinity)
         }
-        .scrollDismissesKeyboard(.interactively)
+        .scrollDismissesKeyboard(.immediately)
         .background(Backdrop())
         .navigationTitle(isFirst ? "" : "Короткое имя").navigationBarTitleDisplayMode(.inline)
         .onAppear { if name.isEmpty { name = model.me?.username ?? "" } }

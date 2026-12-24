@@ -46,6 +46,7 @@ final class StickerBox {
     func animation(of emoji: String) -> URL? { emojiFiles[BigEmoji.key(emoji)].map { StickerCatalog.folder.appendingPathComponent("emoji/\($0).json") } }
 
     func still(_ id: StickerID) -> UIImage? {
+        if id.isShared { return PackShelf.shared.ready(id) }
         guard let url = file(id, "webp") else { return nil }
         if let ready = stills.object(forKey: url as NSURL) { return ready }
         guard let image = UIImage(contentsOfFile: url.path) else { return nil }
@@ -75,7 +76,13 @@ final class StickerBox {
         return result
     }
 
-    func outgoing(_ id: StickerID) throws -> Outgoing {
+    func outgoing(_ id: StickerID) async throws -> Outgoing {
+        if id.isShared {
+            guard let data = await PackShelf.shared.data(id) else { throw URLError(.notConnectedToInternet) }
+            let copy = try MediaPrep.place(id.fileName)
+            try data.write(to: copy)
+            return .sticker(copy)
+        }
         guard let source = file(id, "webp") else { throw MediaPrep.Problem.unreadable }
         let copy = try MediaPrep.place(id.fileName)
         try FileManager.default.copyItem(at: source, to: copy)
@@ -164,16 +171,25 @@ struct StickerMessage: View {
     let item: Attachment
     @State private var turn = 0
     @State private var image: UIImage?
+    @State private var showsPack = false
 
     var body: some View {
         let box = StickerBox.shared, sticker = box.catalog?.sticker(id)
+        // Чужой набор показываем присланной картинкой: имя файла мог написать кто угодно.
+        let own = id.isShared ? nil : box.still(id)
         LiveArt(file: box.animation(of: id), loops: 3, turn: turn) {
-            if let picture = box.still(id) ?? image ?? MediaStore.shared.ready(item) { Image(uiImage: picture).resizable().scaledToFit() } else { Color.clear }
+            if let picture = own ?? image ?? MediaStore.shared.ready(item) { Image(uiImage: picture).resizable().scaledToFit() } else { Color.clear }
         }
         .frame(width: 176, height: 176)
         .contentShape(Rectangle())
-        .onTapGesture { turn += 1 }
-        .task { if sticker == nil { image = await MediaStore.shared.thumbnail(item) } }
+        .onTapGesture { if id.isShared { showsPack = true } else { turn += 1 } }
+        .task {
+            guard sticker == nil else { return }
+            image = await MediaStore.shared.thumbnail(item)
+            // С сервера вложение уже стёрто, но в каталоге картинка могла остаться.
+            if image == nil, id.isShared { image = await PackShelf.shared.image(id) }
+        }
+        .sheet(isPresented: $showsPack) { PackSheet(id: id.pack) }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(sticker.map { "Стикер: \($0.text)" } ?? "Стикер")
     }
@@ -216,12 +232,15 @@ struct EmojiArt: View {
 
 /// Панель вместо клавиатуры: недавние, эмодзи и наборы стикеров.
 struct StickerPanel: View {
-    private enum Tab: Hashable { case recent, emoji, pack(String) }
+    private enum Tab: Hashable { case recent, emoji, pack(String), shared(String) }
+
+    @Environment(AppModel.self) private var model
 
     let type: (String) -> Void
     let erase: () -> Void
     let send: (StickerID) -> Void
     @State private var tab: Tab
+    @State private var showsCatalog = false
 
     init(type: @escaping (String) -> Void, erase: @escaping () -> Void, send: @escaping (StickerID) -> Void) {
         self.type = type
@@ -240,6 +259,7 @@ struct StickerPanel: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 4) {
+                ScrollView(.horizontal, showsIndicators: false) { HStack(spacing: 4) {
                 if !box.recentStickers.isEmpty || !box.recentEmoji.isEmpty { button(.recent, "Недавние") { Image(systemName: "clock").font(.system(size: 19)) } }
                 button(.emoji, "Эмодзи") { Image(systemName: "face.smiling").font(.system(size: 20)) }
                 ForEach(box.catalog?.packs ?? []) { pack in
@@ -247,7 +267,14 @@ struct StickerPanel: View {
                         if let cover = box.still(.init(pack: pack.id, id: pack.cover)) { Image(uiImage: cover).resizable().scaledToFit().padding(4) }
                     }
                 }
-                Spacer(minLength: 0)
+                ForEach(PackShelf.shared.mine.added) { pack in
+                    button(.shared(pack.id), "Стикеры: \(pack.title)") { SharedSticker(id: .init(pack: pack.id, id: pack.cover)).padding(4) }
+                }
+                if model.me?.canStickers == true {
+                    Button { showsCatalog = true } label: { Image(systemName: "plus").font(.system(size: 19)).foregroundStyle(Color.dim).frame(width: 48, height: 44).contentShape(Rectangle()) }
+                        .buttonStyle(PressButton()).accessibilityLabel("Каталог стикеров")
+                }
+                } }
                 if tab == .emoji || tab == .recent {
                     Button(action: erase) { Image(systemName: "delete.left").font(.system(size: 19)).foregroundStyle(Color.dim).frame(width: 48, height: 44).contentShape(Rectangle()) }
                         .buttonStyle(PressButton()).buttonRepeatBehavior(.enabled).accessibilityLabel("Стереть")
@@ -261,6 +288,7 @@ struct StickerPanel: View {
                         StickerGrid(stickers: box.recentStickers, send: send)
                         EmojiGrid(emoji: box.recentEmoji, pick: type)
                     case .emoji: EmojiGroups(pick: type)
+                    case let .shared(id): StickerGrid(stickers: PackShelf.shared.mine.added.first { $0.id == id }?.items.map { .init(pack: id, id: $0.id) } ?? [], send: send)
                     case let .pack(id): StickerGrid(stickers: box.catalog?.packs.first { $0.id == id }?.stickers.map { .init(pack: id, id: $0.id) } ?? [], send: send)
                     }
                 }
@@ -268,6 +296,8 @@ struct StickerPanel: View {
             .id(tab)
         }
         .frame(maxWidth: 836)
+        .sheet(isPresented: $showsCatalog) { CatalogSheet() }
+        .task { if model.me?.canStickers == true { await PackShelf.shared.refresh() } }
     }
 
     private func button(_ target: Tab, _ title: String, @ViewBuilder _ label: () -> some View) -> some View {
@@ -289,8 +319,12 @@ private struct StickerGrid: View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 84, maximum: 120), spacing: 6)], spacing: 6) {
             ForEach(stickers, id: \.self) { id in
                 Button { send(id) } label: {
-                    LiveArt(file: StickerBox.shared.animation(of: id), loops: nil) {
-                        if let still = StickerBox.shared.still(id) { Image(uiImage: still).resizable().scaledToFit() }
+                    Group {
+                        if id.isShared { SharedSticker(id: id) } else {
+                            LiveArt(file: StickerBox.shared.animation(of: id), loops: nil) {
+                                if let still = StickerBox.shared.still(id) { Image(uiImage: still).resizable().scaledToFit() }
+                            }
+                        }
                     }
                     .aspectRatio(1, contentMode: .fit).contentShape(Rectangle())
                 }
@@ -358,6 +392,7 @@ struct AboutScreen: View {
         ("Noto Emoji", "Анимированные эмодзи. © Google, лицензия CC BY 4.0, файлы не изменены.", "https://creativecommons.org/licenses/by/4.0/"),
         ("Lottie", "Проигрывает анимации. © Airbnb, лицензия Apache 2.0.", "https://github.com/airbnb/lottie-ios"),
         ("Matrix Rust SDK", "Переписка и сквозное шифрование. Лицензия Apache 2.0.", "https://github.com/matrix-org/matrix-rust-sdk"),
+        ("libwebp", "Сохраняет стикеры. © Google, лицензия BSD.", "https://chromium.googlesource.com/webm/libwebp"),
         ("WebRTC", "Звонки. © Авторы WebRTC, лицензия BSD.", "https://webrtc.org"),
     ]
 
