@@ -74,6 +74,7 @@ docker compose exec gate gate bootstrap "Ваше имя"
 | Резервная копия | `./backup.sh`, затем скачайте папку `backups` на компьютер. Остаются 7 последних зашифрованных копий, незашифрованные скрипт не трогает |
 | Восстановить копию | на новом сервере после шагов 3 и 4, вместо шага 5: `apt -y install age && ./restore.sh ПАПКА_КОПИИ`, вставить сохранённую строку, затем `docker compose up -d --build` |
 | Копия каждую ночь | `echo '0 4 * * * root cd /opt/ryadom && ./backup.sh' > /etc/cron.d/ryadom` |
+| Включить поиск гифок | Ключ создаётся на [partner.klipy.com](https://partner.klipy.com), затем `./gif-key.sh`. Пустой ключ выключает поиск |
 | Обновить настройки Synapse | `./backup.sh`, затем та же команда `curl` с `--wildcards '*/server/synapse/*'`, затем `./setup.sh` и `docker compose restart synapse`. Секреты берутся из прежнего `.env` |
 | Обновить страницу приглашения | та же команда `curl` с `--wildcards '*/server/caddy/site/*'`, перезапуск не нужен |
 | Обновить программу | загрузить новую папку `server` поверх, затем `docker compose up -d --build` |
