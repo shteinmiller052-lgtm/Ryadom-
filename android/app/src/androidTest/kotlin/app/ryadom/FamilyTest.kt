@@ -6,6 +6,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.LinearGradient
 import android.graphics.Paint
+import android.graphics.Point
 import android.graphics.Shader
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
@@ -557,7 +558,13 @@ class FamilyTest {
         val model = app.model
         fun drag(to: Double, steps: Int) = device.run { swipe((displayWidth * .3).toInt(), displayHeight / 2, (displayWidth * to).toInt(), displayHeight / 2, steps) }
         val room = model.openRoom
-        drag(.5, 50) // раздумал: чат остаётся. Медленнее нельзя: занятый эмулятор примет это за долгое нажатие
+        // Раздумал: палец остановился посередине, чат остаётся. Первый шаг длинный, иначе занятый эмулятор примет движение за долгое нажатие.
+        device.run {
+            waitForIdle()
+            val y = displayHeight / 2; val from = (displayWidth * .25).toInt(); val to = (displayWidth * .5).toInt()
+            val way = (0..8).map { from + (to - from) * it / 8 } + List(40) { to }
+            swipe(way.map { Point(it, y) }.toTypedArray(), 1)
+        }
         Thread.sleep(1500)
         assertEquals("короткое движение чат не закрывает", room, model.openRoom)
         label("Записать голосовое")

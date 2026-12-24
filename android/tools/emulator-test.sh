@@ -23,7 +23,8 @@ echo no | "$tools/avdmanager" create avd --force -n ryadom -k "$image" -d pixel_
 sed -i '/^disk.dataPartition.size/d' "$ANDROID_AVD_HOME/ryadom.avd/config.ini"; echo 'disk.dataPartition.size=3G' >> "$ANDROID_AVD_HOME/ryadom.avd/config.ini"
 "$ANDROID_HOME/emulator/emulator" -avd ryadom -no-window -no-audio -no-boot-anim -no-snapshot -memory 3072 -cores "$(nproc)" -no-metrics \
   -gpu swiftshader_indirect -camera-back emulated -camera-front emulated -dns-server "$host" > "$work/emulator.log" 2>&1 &
-trap '"$adb" emu kill || true' EXIT
+# Если пропал сам эмулятор, причина видна только в его журнале.
+trap '"$adb" get-state > /dev/null 2>&1 || { echo "Эмулятор пропал:"; tail -30 "$work/emulator.log"; free -m; }; "$adb" emu kill || true' EXIT
 timeout 480 "$adb" wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 1; done' || { tail -30 "$work/emulator.log"; exit 1; }
 "$adb" shell "settings put system screen_off_timeout 1800000; settings put global window_animation_scale 0; settings put global hide_error_dialogs 1; settings put global transition_animation_scale 0; wm dismiss-keyguard"
 # Первые минуты система занята собой и не успевает рисовать.
