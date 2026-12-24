@@ -84,7 +84,18 @@ class FamilyTest {
         repeat(4) { try { return action() } catch (_: StaleObjectException) { Thread.sleep(500) } }
         return action()
     }
-    private fun press(what: () -> UiObject2) = steady { what().click() }
+    /** Касается, когда предмет стоит на месте: строки списка и экраны ещё едут, и на медленном эмуляторе палец попал бы в соседа. */
+    private fun press(what: () -> UiObject2) = steady {
+        var place = what().visibleBounds
+        for (attempt in 1..10) {
+            Thread.sleep(150)
+            instrumentation.uiAutomation.clearCache() // иначе видно прежнее место
+            val now = what().visibleBounds
+            if (now == place) break
+            place = now
+        }
+        what().click()
+    }
     private fun type(text: String?) = steady { field().text = text }
     private fun tap(text: String, seconds: Int = 90) = press { find(By.text(text), text, seconds) }
     private fun label(text: String, seconds: Int = 90) = find(By.desc(text), text, seconds)
