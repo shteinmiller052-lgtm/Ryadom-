@@ -213,6 +213,14 @@ final class ChatModel {
         }
     }
 
+    /// Голосовое сразу за данным, если следующее сообщение тоже голосовое.
+    func voice(after id: String) -> (id: String, item: Attachment)? {
+        guard let index = messages.firstIndex(where: { $0.id == id }), index + 1 < messages.count else { return nil }
+        let next = messages[index + 1]
+        guard next.eventID != nil, let item = next.attachment, item.kind == .voice else { return nil }
+        return (next.id, item)
+    }
+
     /// Файлы уходят по порядку, подпись и ответ у первого.
     func send(_ files: [Outgoing], caption: String, replyTo: String?) {
         guard let timeline else { return files.forEach(MediaPrep.discard) }
@@ -272,21 +280,7 @@ struct ChatScreen: View {
         ScrollView {
             LazyVStack(spacing: 0) {
                 Color.clear.frame(height: 1).onAppear { chat.loadOlder() }
-                ForEach(Array(chat.messages.enumerated()), id: \.element.id) { index, message in
-                    let isFirst = startsGroup(index), isLast = index == chat.messages.count - 1 || startsGroup(index + 1)
-                    if startsDay(index) { DayMark(date: message.date) }
-                    if let event = message.event { EventMark(text: model.text(event, by: message.sender)) } else {
-                        Bubble(message: message, showsSender: isGroup && isFirst, isLast: isLast, menu: { menu(message) }, open: { open($0) },
-                               resend: { chat.act { try await $0.resend(message.id) } }, discard: { chat.act { try await $0.discard(message.id) } }) { emoji in
-                            if let id = message.eventID { chat.act { try await $0.react(id, emoji: emoji) } }
-                        }
-                        .padding(.leading, isGroup && !message.isOwn ? 38 : 0)
-                        .overlay(alignment: .bottomLeading) {
-                            if isGroup, !message.isOwn, isLast { Avatar(name: model.name(of: message.sender), id: message.sender, size: 32) }
-                        }
-                        .padding(.top, isFirst ? 10 : 3)
-                    }
-                }
+                ForEach(Array(chat.messages.enumerated()), id: \.element.id) { index, message in row(index, message) }
             }
             .padding(.horizontal, 12).padding(.bottom, 8)
             .frame(maxWidth: 824)
@@ -311,48 +305,62 @@ struct ChatScreen: View {
         .toolbar(.hidden, for: .tabBar)
         .task(id: summary?.rooms ?? [roomID]) { await chat.open(summary?.rooms ?? [roomID], model) }
         .onChange(of: chat.messages.last?.id) { chat.act { await $0.markRead() } }
-        .onChange(of: isGroup, initial: true) { _, now in
-            if now { wasInGroup = true } else if wasInGroup, summary == nil {
-                showsProfile = false
-                model.chatPath = []
-            }
-        }
-        .onChange(of: model.calls.current?.id) { _, call in
-            guard call != nil else { return }
-            recorder.stop()
-            VoicePlayer.shared.stop()
-        }
-        .onAppear {
-            VoicePlayer.shared.next = { [chat] id in
-                guard let index = chat.messages.firstIndex(where: { $0.id == id }), index + 1 < chat.messages.count else { return nil }
-                let next = chat.messages[index + 1]
-                guard next.eventID != nil, let item = next.attachment, item.kind == .voice else { return nil }
-                return (next.id, item)
-            }
-        }
-        .onDisappear {
-            recorder.stop()
-            VoicePlayer.shared.stop()
-        }
+        .modifier(VoiceGuard(chat: chat, recorder: recorder))
+        .onChange(of: isGroup, initial: true) { _, now in watchGroup(now) }
         .sensoryFeedback(.impact(weight: .light), trigger: sent)
         .quickLookPreview($preview)
-        .sheet(isPresented: $attach.isShown, onDismiss: attach.cancel) {
-            AttachSheet(draft: attach) { files, caption in
-                chat.send(files, caption: caption, replyTo: replyTo?.eventID)
-                replyTo = nil
-                sent += 1
-            }
-        }
-        .sheet(isPresented: $showsProfile) {
-            NavigationStack {
-                Group { if let peer { ProfileScreen(member: peer) } else { GroupScreen(roomID: roomID) } }
-                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Закрыть") { showsProfile = false } } }
-            }
-        }
+        .sheet(isPresented: $attach.isShown, onDismiss: attach.cancel) { attachSheet }
+        .sheet(isPresented: $showsProfile) { profileSheet }
         .confirmationDialog("Удалить сообщение у всех?", isPresented: Binding(get: { toDelete != nil }, set: { if !$0 { toDelete = nil } }), titleVisibility: .visible) {
             Button("Удалить у всех", role: .destructive) { if let id = toDelete?.eventID { chat.act { try await $0.delete(id) } } }
         }
         .alert("Рядом", isPresented: Binding(get: { chat.error != nil }, set: { if !$0 { chat.error = nil } })) { Button("Понятно") {} } message: { Text(chat.error ?? "") }
+    }
+
+    @ViewBuilder private func row(_ index: Int, _ message: ChatMessage) -> some View {
+        let isFirst = startsGroup(index), isLast = index == chat.messages.count - 1 || startsGroup(index + 1)
+        if startsDay(index) { DayMark(date: message.date) }
+        if let event = message.event { EventMark(text: model.text(event, by: message.sender)) } else {
+            bubble(message, isFirst: isFirst, isLast: isLast)
+                .padding(.leading, isGroup && !message.isOwn ? 38 : 0)
+                .overlay(alignment: .bottomLeading) {
+                    if isGroup, !message.isOwn, isLast { Avatar(name: model.name(of: message.sender), id: message.sender, size: 32) }
+                }
+                .padding(.top, isFirst ? 10 : 3)
+        }
+    }
+
+    private func bubble(_ message: ChatMessage, isFirst: Bool, isLast: Bool) -> some View {
+        Bubble(message: message, showsSender: isGroup && isFirst, isLast: isLast, menu: { menu(message) }, open: { open($0) },
+               resend: { chat.act { try await $0.resend(message.id) } }, discard: { chat.act { try await $0.discard(message.id) } }) { emoji in
+            if let id = message.eventID { chat.act { try await $0.react(id, emoji: emoji) } }
+        }
+    }
+
+    private var attachSheet: some View {
+        AttachSheet(draft: attach) { files, caption in
+            chat.send(files, caption: caption, replyTo: replyTo?.eventID)
+            replyTo = nil
+            sent += 1
+        }
+    }
+
+    private var profileSheet: some View {
+        NavigationStack {
+            Group { if let peer { ProfileScreen(member: peer) } else { GroupScreen(roomID: roomID) } }
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Закрыть") { showsProfile = false } } }
+        }
+    }
+
+    private func watchGroup(_ isShown: Bool) {
+        if isShown { wasInGroup = true } else if wasInGroup {
+            Task { // список может на миг опустеть при обновлении
+                try? await Task.sleep(for: .seconds(2))
+                guard summary == nil, model.chatPath.last == roomID else { return }
+                showsProfile = false
+                model.chatPath = []
+            }
+        }
     }
 
     private func open(_ item: Attachment) {
@@ -432,26 +440,8 @@ struct ChatScreen: View {
                     .padding(.leading, 14).padding(.top, 4)
                 }
                 HStack(alignment: .bottom, spacing: 0) {
-                    HStack(alignment: .bottom, spacing: 0) {
-                        if editing == nil { AttachButton(draft: attach).disabled(!chat.isReady) }
-                        TextField("Сообщение", text: $draft, axis: .vertical)
-                            .lineLimit(1 ... 6).font(.callout).foregroundStyle(Color.ink)
-                            .padding(.leading, editing == nil ? 2 : 14).padding(.trailing, 6).padding(.vertical, 11)
-                            .frame(minHeight: 44)
-                    }
-                    // Поле остаётся на месте, чтобы клавиатура не прыгала.
-                    .opacity(recorder.state == .idle ? 1 : 0).allowsHitTesting(recorder.state == .idle).accessibilityHidden(recorder.state != .idle)
-                    .overlay { RecordingBar(recorder: recorder, shift: shift) }
-                    if showsMic { MicButton(recorder: recorder, shift: $shift, send: sendVoice).disabled(!chat.isReady).opacity(chat.isReady ? 1 : 0.45) } else {
-                        Button(action: { if recorder.state == .idle { send() } else { sendVoice() } }) {
-                            Image(systemName: editing == nil ? "arrow.up" : "checkmark").font(.system(size: 18, weight: .semibold)).foregroundStyle(.white)
-                                .frame(width: 44, height: 44)
-                                .background(Color.deep, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                        }
-                        .buttonStyle(PressButton())
-                        .accessibilityLabel("Отправить")
-                        .disabled(recorder.state == .idle ? !canSend : !chat.isReady)
-                    }
+                    entry
+                    if showsMic { mic } else { sendButton }
                 }
                 .padding(4)
             }
@@ -460,6 +450,34 @@ struct ChatScreen: View {
         }
         .padding(.horizontal, 10).padding(.bottom, 8)
         .frame(maxWidth: 836)
+    }
+
+    private var entry: some View {
+        HStack(alignment: .bottom, spacing: 0) {
+            if editing == nil { AttachButton(draft: attach).disabled(!chat.isReady) }
+            TextField("Сообщение", text: $draft, axis: .vertical)
+                .lineLimit(1 ... 6).font(.callout).foregroundStyle(Color.ink)
+                .padding(.leading, editing == nil ? 2 : 14).padding(.trailing, 6).padding(.vertical, 11)
+                .frame(minHeight: 44)
+        }
+        // Поле остаётся на месте, чтобы клавиатура не прыгала.
+        .opacity(recorder.state == .idle ? 1 : 0).allowsHitTesting(recorder.state == .idle).accessibilityHidden(recorder.state != .idle)
+        .overlay { RecordingBar(recorder: recorder, shift: shift) }
+    }
+
+    private var mic: some View {
+        MicButton(recorder: recorder, shift: $shift, send: sendVoice).disabled(!chat.isReady).opacity(chat.isReady ? 1 : 0.45)
+    }
+
+    private var sendButton: some View {
+        Button { if recorder.state == .idle { send() } else { sendVoice() } } label: {
+            Image(systemName: editing == nil ? "arrow.up" : "checkmark").font(.system(size: 18, weight: .semibold)).foregroundStyle(.white)
+                .frame(width: 44, height: 44)
+                .background(Color.deep, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        }
+        .buttonStyle(PressButton())
+        .accessibilityLabel("Отправить")
+        .disabled(recorder.state == .idle ? !canSend : !chat.isReady)
     }
 
     /// Пустое поле предлагает микрофон. Пока палец держит кнопку, менять её нельзя: касание бы оборвалось.
@@ -484,6 +502,25 @@ struct ChatScreen: View {
         editing = nil
         replyTo = nil
         sent += 1
+    }
+}
+
+/// Звонок и уход из чата останавливают запись и прослушивание. Записанное остаётся неотправленным.
+private struct VoiceGuard: ViewModifier {
+    @Environment(AppModel.self) private var model
+    let chat: ChatModel
+    let recorder: VoiceRecorder
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: model.calls.current?.id) { _, call in if call != nil { halt() } }
+            .onAppear { VoicePlayer.shared.next = { [chat] in chat.voice(after: $0) } }
+            .onDisappear(perform: halt)
+    }
+
+    private func halt() {
+        recorder.stop()
+        VoicePlayer.shared.stop()
     }
 }
 
