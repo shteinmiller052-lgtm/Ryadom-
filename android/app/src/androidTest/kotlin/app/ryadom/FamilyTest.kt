@@ -484,6 +484,8 @@ class FamilyTest {
         text("Катя")
         shot("newcomer")
         press { text("Я тоже здесь") }
+        label("Записать голосовое")
+        Thread.sleep(700) // пока чат выезжает, на экране ещё есть поле поиска из списка
         type("Добро пожаловать")
         press { label("Отправить") }
         waitFor("ответ у Кати") { hers.messages.value.any { it.text == "Добро пожаловать" && it.isContent } }
@@ -555,7 +557,7 @@ class FamilyTest {
         val model = app.model
         fun drag(to: Double, steps: Int) = device.run { swipe((displayWidth * .3).toInt(), displayHeight / 2, (displayWidth * to).toInt(), displayHeight / 2, steps) }
         val room = model.openRoom
-        drag(.5, 100) // раздумал: чат остаётся
+        drag(.5, 50) // раздумал: чат остаётся. Медленнее нельзя: занятый эмулятор примет это за долгое нажатие
         Thread.sleep(1500)
         assertEquals("короткое движение чат не закрывает", room, model.openRoom)
         label("Записать голосовое")
