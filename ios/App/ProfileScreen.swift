@@ -53,11 +53,11 @@ struct ProfileScreen: View {
                         NavigationLink { DevicesScreen(member: member) } label: { InfoRow(icon: "iphone", title: "Устройства и доступ") }
                     }
                     Button { isPicking = true } label: {
-                        InfoRow(icon: "camera", title: photos.image(of: member.userId) == nil ? "Выбрать фото" : "Заменить фото",
-                                detail: isMine ? "Это фото выбрали вы, его видите только вы." : "Новое фото будете видеть только вы.")
+                        InfoRow(icon: "camera", title: isMine ? "Заменить фото для себя" : "Поставить фото для себя",
+                                detail: "Увидите только вы, у других ничего не изменится")
                     }
                     if isMine {
-                        Button { photos.choose(nil, for: member.userId) } label: { InfoRow(icon: "trash", title: "Убрать моё фото", tint: .danger) }
+                        Button { photos.choose(nil, for: member.userId) } label: { InfoRow(icon: "trash", title: "Убрать фото для себя", tint: .danger) }
                     }
                     if canChoose {
                         if isContact {
@@ -99,12 +99,6 @@ struct ProfileScreen: View {
                 }
                 .foregroundStyle(.white)
                 Spacer(minLength: 12)
-                Button { isPicking = true } label: {
-                    Image(systemName: "camera").font(.system(size: 19)).foregroundStyle(.white).frame(width: 44, height: 44)
-                        .background(.black.opacity(0.5), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                }
-                .buttonStyle(PressButton())
-                .accessibilityLabel("Выбрать фото")
             }
             .padding(.leading, 18).padding(.trailing, 12).padding(.bottom, 14)
         }
