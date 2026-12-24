@@ -456,7 +456,9 @@ func (a *App) routes() http.Handler {
 			return nil, err
 		}
 		a.store.dropDevice(u, "")
-		_, _ = a.store.db.Exec(`UPDATE invites SET status='revoked' WHERE created_by=? AND status='open'`, u)
+		if err := a.closeInvited(u); err != nil {
+			return nil, err
+		}
 		a.store.audit(s.UserID, "member.remove", u)
 		if err := a.synapse.Deactivate(r.Context(), u); err != nil {
 			_, _ = a.store.db.Exec(`UPDATE members SET removed_at=NULL WHERE user_id=?`, u) // чтобы можно было повторить
@@ -469,6 +471,9 @@ func (a *App) routes() http.Handler {
 }
 
 func (a *App) revokeDevice(ctx context.Context, actor, user, device string) error {
+	if err := a.closeEntry(ctx, user); err != nil {
+		return err
+	}
 	if err := a.synapse.DeleteDevice(ctx, user, device); err != nil {
 		return err
 	}
