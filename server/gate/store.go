@@ -33,6 +33,11 @@ CREATE TABLE IF NOT EXISTS push_tokens (
   PRIMARY KEY (user_id, device_id, kind));
 CREATE TABLE IF NOT EXISTS contacts (
   owner TEXT NOT NULL, user TEXT NOT NULL, added_at INTEGER NOT NULL, PRIMARY KEY (owner, user));
+CREATE TABLE IF NOT EXISTS media_sent (
+  media_id TEXT PRIMARY KEY, sender TEXT NOT NULL, recipient TEXT NOT NULL, at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS media_saved (
+  media_id TEXT NOT NULL, user_id TEXT NOT NULL, device_id TEXT NOT NULL, at INTEGER NOT NULL,
+  PRIMARY KEY (media_id, user_id, device_id));
 CREATE TABLE IF NOT EXISTS audit (at INTEGER NOT NULL, actor TEXT NOT NULL, action TEXT NOT NULL, subject TEXT NOT NULL);
 `
 

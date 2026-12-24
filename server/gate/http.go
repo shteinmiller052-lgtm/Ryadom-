@@ -464,6 +464,7 @@ func (a *App) routes() http.Handler {
 		}
 		return nil, nil
 	}))
+	a.mediaRoutes(m)
 	return m
 }
 
