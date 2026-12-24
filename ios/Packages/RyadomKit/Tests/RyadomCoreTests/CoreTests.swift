@@ -181,6 +181,15 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(m.handle(.reconnectTimeout), [])
     }
 
+    func testSearchMatches() throws {
+        let anna = try JSONDecoder().decode(Member.self, from: Data(#"{"userId":"@a","displayName":"Анна Соколова","username":"anna_sokolova"}"#.utf8))
+        let plain = try JSONDecoder().decode(Member.self, from: Data(#"{"userId":"@b","displayName":"Нина"}"#.utf8))
+        for query in ["", "сокол", "SOKOL", "@anna", "@SOKO", " анна ", "@"] { XCTAssertTrue(anna.matches(query), query) }
+        for query in ["@анна", "борис", "@nina"] { XCTAssertFalse(anna.matches(query), query) }
+        XCTAssertTrue(plain.matches("ни"))
+        XCTAssertFalse(plain.matches("@"))
+    }
+
     func testInvitedChain() throws {
         let people = try JSONDecoder().decode([Member].self, from: Data("""
         [{"userId":"@a","displayName":"А"},{"userId":"@b","displayName":"Б","invitedBy":"@a"},{"userId":"@c","displayName":"В","invitedBy":"@b"},

@@ -9,31 +9,66 @@ struct ChatsScreen: View {
     @State private var search = ""
     @State private var isFullShown = false
     @State private var isWriting = false
+    @State private var finder = PeopleFinder()
 
     private var chats: [ChatSummary] {
         let sorted = model.visibleChats.sorted {
             $0.isFavourite != $1.isFavourite ? $0.isFavourite : ($0.date ?? .distantPast) > ($1.date ?? .distantPast)
         }
-        return search.isEmpty ? sorted : sorted.filter { model.title(of: $0).localizedCaseInsensitiveContains(search) }
+        return search.isEmpty ? sorted : sorted.filter { chat in
+            if let person = chat.peerID.flatMap(model.person) { return person.matches(search) }
+            return model.title(of: chat).localizedCaseInsensitiveContains(search.trimmingCharacters(in: .whitespaces))
+        }
     }
+    /// Контакты, с которыми чата ещё нет.
+    private var people: [Member] {
+        if search.isEmpty { return [] }
+        let peers = Set(model.visibleChats.compactMap(\.peerID))
+        return model.contacts.filter { !peers.contains($0.userId) && $0.matches(search) }
+            .sorted { $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending }
+    }
+    private var handle: String? { PeopleFinder.handle(in: search, known: people + chats.compactMap { $0.peerID.flatMap(model.person) }, model) }
+    private var stranger: Member? { finder.person(for: handle) }
 
     var body: some View {
         @Bindable var model = model
         // На широком экране чат открывается справа, а не поверх списка.
         NavigationStack(path: isWide ? .constant([]) : $model.chatPath) {
-            List(chats) { chat in
-                Button { model.chatPath = [chat.id] } label: { ChatRow(chat: chat) }
-                    .buttonStyle(RowButton(isSelected: isWide && chat.rooms.contains(model.chatPath.last ?? "")))
+            List {
+                ForEach(chats) { chat in
+                    Button { model.chatPath = [chat.id] } label: { ChatRow(chat: chat) }
+                        .buttonStyle(RowButton(isSelected: isWide && chat.rooms.contains(model.chatPath.last ?? "")))
+                        .plainRow()
+                        .contextMenu { pin(chat) }
+                        .swipeActions(edge: .leading) { pin(chat).tint(Color.accent) }
+                }
+                if !people.isEmpty {
+                    header("Контакты")
+                    ForEach(people) { person($0).plainRow() }
+                }
+                if let stranger {
+                    header("Найден по короткому имени")
+                    HStack(spacing: 0) {
+                        person(stranger)
+                        if !model.isContact(stranger.userId) {
+                            Button { Task { await model.setContact(stranger, true) } } label: {
+                                Image(systemName: "person.badge.plus").font(.system(size: 19)).foregroundStyle(Color.link).frame(width: 48, height: 48).contentShape(Rectangle())
+                            }
+                            .buttonStyle(PressButton())
+                            .accessibilityLabel("Добавить в контакты: \(stranger.displayName)")
+                        }
+                    }
                     .plainRow()
-                    .contextMenu { pin(chat) }
-                    .swipeActions(edge: .leading) { pin(chat).tint(Color.accent) }
+                }
             }
             .listStyle(.plain)
             .environment(\.defaultMinListRowHeight, 0)
             .contentMargins(.bottom, 80, for: .scrollContent) // последний чат не прячется под кнопкой
             .clearList()
             .overlay {
-                if model.visibleChats.isEmpty { empty } else if chats.isEmpty { ContentUnavailableView.search(text: search) }
+                if search.isEmpty { if model.visibleChats.isEmpty { empty } } else if chats.isEmpty, people.isEmpty, stranger == nil {
+                    NobodyFound(isLooking: finder.isLooking(for: handle))
+                }
             }
             .overlay(alignment: .bottomTrailing) {
                 if !model.contacts.isEmpty, search.isEmpty { newChat }
@@ -47,7 +82,9 @@ struct ChatsScreen: View {
                     ToolbarItem(placement: .topBarTrailing) { Label("Нет сети", systemImage: "wifi.slash").labelStyle(.titleAndIcon).font(.footnote).foregroundStyle(Color.dim) }
                 }
             }
-            .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: "Поиск")
+            .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: model.me?.canInvite == true ? "Имя или @короткое_имя" : "Поиск")
+            .textInputAutocapitalization(.never).autocorrectionDisabled()
+            .task(id: handle) { await finder.look(for: handle, model) }
             .refreshable { await model.refresh() }
             .alert("На iPhone мало места", isPresented: $isFullShown) { Button("Понятно") {} } message: {
                 Text("Новые фото и файлы не сохраняются, а с сервера они удаляются через неделю. Освободите место, и приложение докачает их само.")
@@ -55,6 +92,18 @@ struct ChatsScreen: View {
             .navigationDestination(for: String.self) { ChatScreen(roomID: $0) }
             .sheet(isPresented: $isWriting) { NewChatSheet() }
         }
+    }
+
+    private func header(_ text: String) -> some View { SectionTitle(text).padding(.horizontal, 10).padding(.top, 16).padding(.bottom, 4).plainRow() }
+
+    private func person(_ member: Member) -> some View {
+        Button {
+            Task {
+                await model.openChat(with: member)
+                search = ""
+            }
+        } label: { PersonLabel(member: member) }
+            .buttonStyle(RowButton())
     }
 
     private func pin(_ chat: ChatSummary) -> some View {
@@ -139,13 +188,29 @@ extension Date {
 
 extension Locale { static let russian = Locale(identifier: "ru_RU") }
 
+private struct PersonLabel: View {
+    let member: Member
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Avatar(name: member.displayName, id: member.userId, size: 42)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(member.displayName).font(.callout.weight(.semibold)).foregroundStyle(Color.ink).lineLimit(1)
+                if let handle = member.handle { Text(handle).font(.subheadline).foregroundStyle(Color.dim).lineLimit(1) }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, 8)
+    }
+}
+
 struct NewChatSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State private var search = ""
 
     private var people: [Member] {
-        model.contacts.filter { search.isEmpty || $0.displayName.localizedCaseInsensitiveContains(search) }
+        model.contacts.filter { $0.matches(search) }
             .sorted { $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending }
     }
 
@@ -160,11 +225,7 @@ struct NewChatSheet: View {
                         dismiss()
                         Task { await model.openChat(with: member) }
                     } label: {
-                        HStack(spacing: 12) {
-                            Avatar(name: member.displayName, id: member.userId, size: 42)
-                            Text(member.displayName).font(.callout.weight(.semibold)).foregroundStyle(Color.ink)
-                        }
-                        .padding(.vertical, 8)
+                        PersonLabel(member: member)
                     }
                     .buttonStyle(RowButton()).plainRow()
                 }
@@ -342,6 +403,7 @@ private struct RoomChangeCard: View {
                 Text("Так бывает только при вмешательстве. Отправка и звонки остановлены. Расскажите администратору.").font(.subheadline)
             }
         }
+        .fixedSize(horizontal: false, vertical: true) // имена видны все, без многоточия
         .padding(16).frame(maxWidth: .infinity, alignment: .leading)
         .background(Color.panel, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
     }

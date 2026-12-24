@@ -104,6 +104,26 @@ final class LaunchTests: XCTestCase {
         XCTAssertFalse(app.buttons["Стереть"].exists)
     }
 
+    /// Поиск в «Чатах»: свой чат по части короткого имени и незнакомый человек по точному.
+    func testSearch() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-demo", "YES", "-screen", "chats"]
+        app.launch()
+        let field = app.searchFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 60))
+        field.tap()
+        field.typeText("@sokol")
+        let anna = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Анна Соколова'")).firstMatch
+        XCTAssertTrue(anna.waitForExistence(timeout: 30), "Чат не нашёлся по короткому имени")
+        XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label CONTAINS 'Лиза Орлова'")).firstMatch.exists)
+        shoot(app, "поиск своего чата")
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 6))
+        field.typeText("@marti_77")
+        XCTAssertTrue(app.staticTexts["Найден по короткому имени"].waitForExistence(timeout: 30), "Незнакомый человек не нашёлся")
+        XCTAssertTrue(app.buttons["Добавить в контакты: Марта Лис"].exists)
+        shoot(app, "поиск незнакомого")
+    }
+
     /// Запись голосового: сдвиг влево отменяет, вверх закрепляет, отпускание отправляет.
     func testVoice() {
         let app = XCUIApplication()

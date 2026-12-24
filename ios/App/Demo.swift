@@ -78,6 +78,8 @@ enum Demo {
     ] + (screen == "stranger" ? [.init(sample: "!stranger", peer: "@denis", preview: "Привет! Это Денис с дачи", date: ago(1), unread: 1)] : [])
         + (["stickers", "panel", "panelemoji", "panelovoshi"].contains(screen) ? [.init(sample: "!stickers", peer: "@liza", preview: "😻 Стикер", date: ago(1))] : [])
         + (screen.hasPrefix("edited") ? [.init(sample: "!edited", peer: "@liza", preview: "Проверка", date: ago(1))] : [])
+    /// Кого «находит» поиск по короткому имени.
+    static let stranger: Member = decode(#"{"userId":"@marta","displayName":"Марта Лис","username":"marti_77"}"#)
     static let strangers: [Member] = decode(#"[{"userId":"@denis","displayName":"Денис Громов","username":"denis_gromov"}]"#)
 
     static let group = GroupInfo(id: "!group", name: "Новый год", people: [

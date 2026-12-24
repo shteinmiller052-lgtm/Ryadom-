@@ -35,6 +35,15 @@ public struct Member: Codable, Identifiable, Hashable, Sendable {
     public var id: String { userId }
     public var isAdmin: Bool { role == "admin" }
 
+    /// Подходит ли человек под поиск: часть имени или короткого имени. С «@» впереди ищем только по короткому.
+    public func matches(_ query: String) -> Bool {
+        let text = query.trimmingCharacters(in: .whitespaces)
+        if text.isEmpty { return true }
+        let short = username ?? ""
+        if text.hasPrefix("@") { return !short.isEmpty && (text.count == 1 || short.localizedCaseInsensitiveContains(text.dropFirst())) }
+        return displayName.localizedCaseInsensitiveContains(text) || short.localizedCaseInsensitiveContains(text)
+    }
+
     /// Кого пригласил этот человек, кого пригласили они, и так далее.
     public static func invited(by user: String, among people: [Member]) -> [Member] {
         var found: [Member] = [], hosts: Set<String> = [user]

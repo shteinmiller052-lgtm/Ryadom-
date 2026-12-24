@@ -8,21 +8,13 @@ struct ContactsScreen: View {
     @State private var search = ""
     @State private var path: [Member] = []
 
-    /// Кого нашёл сервер по короткому имени и по какому запросу.
-    @State private var found: (query: String, person: Member?)?
+    @State private var finder = PeopleFinder()
 
     private var canInvite: Bool { model.me?.isAdmin == true || model.me?.canInvite == true }
-    /// Запрос, похожий на чьё-то короткое имя. Остальное серверу не отправляем.
-    private var handle: String? {
-        model.me?.canInvite == true ? Username.clean(search) : nil
-    }
-    /// Найденный, если его ещё нет среди показанных контактов.
-    private var stranger: Member? {
-        guard let handle, found?.query == handle, let person = found?.person, !people.contains(where: { $0.id == person.id }) else { return nil }
-        return person
-    }
+    private var handle: String? { PeopleFinder.handle(in: search, known: people, model) }
+    private var stranger: Member? { finder.person(for: handle) }
     private var people: [Member] {
-        model.contacts.filter { search.isEmpty || $0.displayName.localizedCaseInsensitiveContains(search) || handle.map($0.isNamed) == true }
+        model.contacts.filter { $0.matches(search) }
             .sorted { $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending }
     }
     private var letters: [(letter: String, people: [Member])] {
@@ -63,7 +55,7 @@ struct ContactsScreen: View {
                     ContentUnavailableView {
                         Label("Пока здесь только вы", systemImage: "person.2").symbolVariant(.none)
                     } description: { Text(canInvite ? "Пригласите человека или найдите его по короткому имени." : "Администратор скоро пригласит остальных.") }
-                } else if !search.isEmpty, people.isEmpty, stranger == nil { nobody }
+                } else if !search.isEmpty, people.isEmpty, stranger == nil { NobodyFound(isLooking: finder.isLooking(for: handle)) }
             }
             .navigationTitle("Контакты").toolbarTitleDisplayMode(.inlineLarge)
             .toolbar {
@@ -73,25 +65,39 @@ struct ContactsScreen: View {
             }
             .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: model.me?.canInvite == true ? "Имя или @короткое_имя" : "Найти контакт")
             .textInputAutocapitalization(.never).autocorrectionDisabled()
-            .task(id: handle) { await look() }
+            .task(id: handle) { await finder.look(for: handle, model) }
             .refreshable { await model.refresh() }
             .navigationDestination(for: Member.self) { ProfileScreen(member: $0) }
             .sheet(isPresented: $isInviting) { InviteSheet() }
         }
     }
 
-    @ViewBuilder private var nobody: some View {
-        if let handle, found?.query != handle { ProgressView() } else {
-            ContentUnavailableView {
-                Label("Никого не нашли", systemImage: "magnifyingglass")
-            } description: { Text(model.me?.canInvite == true ? "Чтобы найти нового человека, введите его короткое имя целиком, например @marti_77." : "Проверьте, как написано имя.") }
-        }
+    private func header(_ text: String) -> some View { SectionTitle(text).padding(.horizontal, 10).padding(.top, 16).padding(.bottom, 4).plainRow() }
+}
+
+/// Поиск незнакомого человека на сервере по короткому имени. Общий для «Чатов» и «Контактов».
+@MainActor @Observable
+final class PeopleFinder {
+    /// Кого нашёл сервер и по какому запросу.
+    private var found: (query: String, person: Member?)?
+
+    /// Запрос, похожий на чьё-то короткое имя. Остальное серверу не отправляем, как и имена тех, кто уже показан.
+    static func handle(in search: String, known: [Member], _ model: AppModel) -> String? {
+        guard model.me?.canInvite == true, let handle = Username.clean(search), handle != model.me?.username,
+              !known.contains(where: { $0.username == handle }) else { return nil }
+        return handle
     }
 
-    private func look() async {
-        guard let handle else { return }
+    func person(for handle: String?) -> Member? { found?.query == handle ? found?.person : nil }
+    func isLooking(for handle: String?) -> Bool { handle != nil && found?.query != handle }
+
+    func look(for handle: String?, _ model: AppModel) async {
+        guard let handle, found?.query != handle else { return }
         do {
             try await Task.sleep(for: .milliseconds(400)) // ждём, пока человек допишет
+            #if DEBUG
+            if Demo.isOn { found = (handle, handle == Demo.stranger.username ? Demo.stranger : nil); return }
+            #endif
             let person = try await model.connect().1.find(username: handle)
             if let person { model.meet([person]) }
             if !Task.isCancelled { found = (handle, person) }
@@ -101,8 +107,19 @@ struct ContactsScreen: View {
             model.alert = error.userText
         }
     }
+}
 
-    private func header(_ text: String) -> some View { SectionTitle(text).padding(.horizontal, 10).padding(.top, 16).padding(.bottom, 4).plainRow() }
+struct NobodyFound: View {
+    @Environment(AppModel.self) private var model
+    let isLooking: Bool
+
+    var body: some View {
+        if isLooking { ProgressView() } else {
+            ContentUnavailableView {
+                Label("Никого не нашли", systemImage: "magnifyingglass")
+            } description: { Text(model.me?.canInvite == true ? "Чтобы найти нового человека, введите его короткое имя целиком, например @marti_77." : "Проверьте, как написано имя.") }
+        }
+    }
 }
 
 private struct ContactRow: View {
@@ -235,10 +252,6 @@ struct InviteSheet: View {
         guard let image = filter.outputImage, let cg = CIContext().createCGImage(image, from: image.extent) else { return nil }
         return UIImage(cgImage: cg)
     }
-}
-
-extension Member {
-    func isNamed(_ handle: String) -> Bool { username == handle }
 }
 
 extension Birthday {
