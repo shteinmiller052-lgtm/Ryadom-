@@ -104,9 +104,12 @@ enum Demo {
 
     static func messages(in room: String) -> [ChatMessage] { room == "!group" ? groupMessages : room == "!stickers" ? stickerMessages : room == "!gifs" ? gifMessages : room == "!edited" ? editedMessages : room == "!contact" ? contactMessages : room == "!long" ? longMessages : messages }
 
-    private static let longMessages: [ChatMessage] = (1 ... 400).map { i in
-        ChatMessage(sample: "l\(i)", from: i % 3 == 0 ? "@liza" : "@misha", isOwn: i % 3 != 0, "Сообщение номер \(i)" + String(repeating: ". Ещё немного текста", count: i % 7), date: ago(Double(410 - i) * 30),
-                    quote: i == 398 ? .init(sampleFrom: "@liza", "Сообщение номер 30", of: "$l30") : nil)
+    private static let longMessages: [ChatMessage] = (1 ... 400).map { (i: Int) -> ChatMessage in
+        let isOwn = i % 3 != 0
+        let text = "Сообщение номер \(i)" + String(repeating: ". Ещё немного текста", count: i % 7)
+        let quote: ChatMessage.Quote? = i == 398 ? .init(sampleFrom: "@liza", "Сообщение номер 30", of: "$l30") : nil
+        let minutes = Double(410 - i) * 30
+        return ChatMessage(sample: "l\(i)", from: isOwn ? "@misha" : "@liza", isOwn: isOwn, text, date: ago(minutes), quote: quote)
     }
 
     /// Карточки, @имена и ответ на далёкое сообщение.
