@@ -83,6 +83,7 @@ jobs:
           key: "sim-${{ github.run_id }}-${{ matrix.mode }}"
           restore-keys: sim-
       - name: Снимки
+        env: { MODE: "${{ matrix.mode }}" }
         run: bash tools/screens.sh
       - uses: actions/cache/save@v4
         if: always()
