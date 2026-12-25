@@ -80,11 +80,19 @@ final class Presence {
 struct SeenLabel: View {
     @Environment(AppModel.self) private var model
     let user: String
+    @State private var tick = 0
 
+    // Без TimelineView: в шапке чата она с каждым обновлением начинала бы отсчёт заново и обновляла шапку снова.
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 30)) { _ in
+        ZStack {
             if let seen = model.presence.of(user), let text = seen.text(isShort: true) {
-                Text(text).foregroundStyle(seen.online ? Color.link : .dim).lineLimit(1)
+                Text(text).foregroundStyle(seen.online ? Color.link : .dim).lineLimit(1).id(tick)
+            }
+        }
+        .task {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(30))
+                tick += 1
             }
         }
     }
