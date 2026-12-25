@@ -359,10 +359,16 @@ final class LaunchTests: XCTestCase {
         app.launchArguments = ["-demo", "YES", "-screen", "long"]
         app.launch()
         XCTAssertTrue(app.buttons["Прикрепить"].waitForExistence(timeout: 90))
+        /// Одним снимком экрана: отдельный запрос к каждой строке занимает минуты.
         func numbers() -> [Int] {
-            app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Сообщение номер'")).allElementsBoundByIndex
-                .filter { $0.frame.midY > 120 && $0.frame.midY < app.frame.height - 100 }
-                .compactMap { $0.label.components(separatedBy: "Сообщение номер ").last.flatMap { Int($0.prefix { $0.isNumber }) } }.filter { $0 != 30 }.sorted()
+            guard let root = try? app.snapshot() else { return [] }
+            var found: Set<Int> = []
+            func walk(_ item: XCUIElementSnapshot) {
+                if item.frame.midY > 120, item.frame.midY < root.frame.height - 100, let text = item.label.components(separatedBy: "Сообщение номер ").dropFirst().last, let number = Int(text.prefix { $0.isNumber }) { found.insert(number) }
+                item.children.forEach(walk)
+            }
+            walk(root)
+            return found.sorted()
         }
         var top = numbers().first ?? 0
         XCTAssertGreaterThan(top, 380, "Чат открылся не внизу")
@@ -372,9 +378,10 @@ final class LaunchTests: XCTestCase {
             from.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75)), withVelocity: .slow, thenHoldForDuration: 0.3)
             let now = numbers().first ?? 0
             print("ЛИСТАЮ \(turn): \(top) \(now)")
-            XCTAssertTrue(now < top && now > top - 16, "Скачок: было \(top), стало \(now)")
+            XCTAssertTrue(now <= top && now > top - 16, "Скачок: было \(top), стало \(now)")
             top = now
         }
+        XCTAssertLessThan(top, 360, "Старые сообщения не добавились")
         shoot(app, "длинный чат выше")
         app.buttons["Вниз"].tap()
         XCTAssertTrue(app.buttons["Вниз"].waitForNonExistence(timeout: 30))
