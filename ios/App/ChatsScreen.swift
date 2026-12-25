@@ -518,10 +518,15 @@ struct ChatScreen: View {
             // и у границы этого запаса кнопка «Вниз» могла без конца появляться и пропадать.
             .onGeometryChange(for: Bool.self) { place in
                 place.size.height - (place.bounds(of: .scrollView(axis: .vertical))?.maxY ?? place.size.height) < 160
-            } action: { isAtEnd = $0 }
+            } action: { now in
+                isAtEnd = now
+                // Пока читают старое, верхняя строка не уходит из-за новых сообщений внизу.
+                if !now, first == nil { first = lines.dropFirst(start).first?.id }
+            }
             .onGeometryChange(for: Bool.self) { place in
                 (place.bounds(of: .scrollView(axis: .vertical))?.minY ?? .infinity) < 1200
             } action: { isNearTop = $0 }
+            .background(PlaceKeeper(top: lines.dropFirst(start).first?.id))
         }
         .defaultScrollAnchor(.bottom)
         .scrollDismissesKeyboard(.immediately)
@@ -976,6 +981,39 @@ private struct DayMark: View {
 
 /// Служебная строка группы.
 /// Строка переписки: сообщение или звонок.
+/// Когда сверху добавляются старые сообщения, то, что сейчас читают, остаётся на месте. ScrollView сам держит только низ.
+private struct PlaceKeeper: UIViewRepresentable {
+    let top: String?
+
+    func makeUIView(context: Context) -> Probe { Probe() }
+
+    func updateUIView(_ view: Probe, context: Context) {
+        if view.top != top, view.top != nil { view.isWaiting = true }
+        view.top = top
+    }
+
+    final class Probe: UIView {
+        var top: String?
+        var isWaiting = false
+        private var watch: NSKeyValueObservation?
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            var parent = superview
+            while let view = parent, !(view is UIScrollView) { parent = view.superview }
+            guard window != nil, let scroll = parent as? UIScrollView else { watch = nil; return }
+            watch = scroll.observe(\.contentSize, options: [.old, .new]) { [weak self] scroll, change in
+                MainActor.assumeIsolated {
+                    guard let self, self.isWaiting, let old = change.oldValue, let new = change.newValue, old.height != new.height else { return }
+                    self.isWaiting = false
+                    // Через bounds, а не contentOffset: так не обрывается прокрутка по инерции.
+                    scroll.bounds.origin.y += new.height - old.height
+                }
+            }
+        }
+    }
+}
+
 /// Строка вдали от экрана заменяется пустым местом той же высоты: не занимает память и не крутит анимации.
 private struct MessageRow<Content: View>: View {
     @ViewBuilder let content: () -> Content
