@@ -35,14 +35,12 @@ xcrun simctl status_bar "$phone" override --time 9:41 || true
 (( MODE % 2 )) || for n in 1 2; do (while :; do :; done) & done # медленная машина зависает чаще
 xctest=$(ls build/sim/Build/Products/*.xctestrun | head -1)
 end=$((SECONDS + 2700))
-kinds=(0 A S R V); n=$MODE
+n=0
 while (( SECONDS < end )); do
-  k=${kinds[$((n % 5))]}; n=$((n + 1))
-  TEST_RUNNER_LIST=$k limit 420 xcodebuild test-without-building -xctestrun "$xctest" -destination "id=$phone" -only-testing:LaunchTests/LaunchTests/testListStress > $out/r$n-$k.log 2>&1
-  code=$?
+  n=$((n + 1)); t=testKeyboardManyTimes; (( n % 4 == 2 )) && t=testLongChat
+  limit 900 xcodebuild test-without-building -xctestrun "$xctest" -destination "id=$phone" -only-testing:LaunchTests/LaunchTests/$t > $out/r$n.log 2>&1
+  say "ИТОГ $t: $?, запусков $(grep -c 'СВАЙПЫ ПРОШЛИ' $out/r$n.log)"; grep -E "error:|ЛИСТАЮ" $out/r$n.log
   cp "$(xcrun simctl get_app_container "$phone" "$id" data)"/tmp/stall-*.txt $out/; find $out -name 'stall-*' -size 0 -delete
-  last=$(ls -t $out/stall-$k-* 2>/dev/null | head -1)
-  say "ИТОГ $k: $code, свайпов $(grep -c 'СВАЙП' $out/r$n-$k.log), файл ${last:-нет} $( [[ -z $last ]] || grep -c LazySubviewPlacements $last ) $( [[ -z $last ]] || grep -o 'стоит [0-9]*' $last | sort -k2 -n | tail -1)"
   xcrun simctl terminate "$phone" "$id"
 done
 exit 0

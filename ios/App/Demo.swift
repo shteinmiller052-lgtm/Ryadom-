@@ -32,6 +32,7 @@ enum Demo {
             case "gifs": ChatScreen(roomID: "!gifs")
             case "media": MediaScreen(rooms: ["!anna"])
             case "contact": ChatScreen(roomID: "!contact")
+            case "long": ChatScreen(roomID: "!long")
             case "reactions": ReactionSheet { _ in }
             case "stranger": ChatScreen(roomID: "!stranger")
             case "maker": Text(makerReport).padding()
@@ -86,6 +87,7 @@ enum Demo {
     ] + (screen == "stranger" ? [.init(sample: "!stranger", peer: "@denis", preview: "Привет! Это Денис с дачи", date: ago(1), unread: 1)] : [])
         + (["stickers", "panel", "panelemoji", "panelovoshi", "panelgif"].contains(screen) ? [.init(sample: "!stickers", peer: "@liza", preview: "😻 Стикер", date: ago(1))] : [])
         + (screen == "gifs" ? [.init(sample: "!gifs", peer: "@liza", preview: "GIF", date: ago(1))] : [])
+        + (screen == "long" ? [.init(sample: "!long", peer: "@liza", preview: "Сообщение номер 400", date: ago(1))] : [])
         + (screen.hasPrefix("edited") ? [.init(sample: "!edited", peer: "@liza", preview: "Проверка", date: ago(1))] : [])
     static let seen: [String: Seen] = ["@anna": .init(userId: "@anna", online: true, lastSeen: 1), "@liza": .init(userId: "@liza", online: false, lastSeen: Int64(Date.now.timeIntervalSince1970) - 320)]
     /// Кого «находит» поиск по короткому имени.
@@ -100,7 +102,12 @@ enum Demo {
 
     private static func wave(_ seed: Double) -> [Float] { (0 ..< 100).map { Float(0.12 + 0.88 * abs(sin(Double($0) * seed) * cos(Double($0) * 0.13))) } }
 
-    static func messages(in room: String) -> [ChatMessage] { room == "!group" ? groupMessages : room == "!stickers" ? stickerMessages : room == "!gifs" ? gifMessages : room == "!edited" ? editedMessages : room == "!contact" ? contactMessages : messages }
+    static func messages(in room: String) -> [ChatMessage] { room == "!group" ? groupMessages : room == "!stickers" ? stickerMessages : room == "!gifs" ? gifMessages : room == "!edited" ? editedMessages : room == "!contact" ? contactMessages : room == "!long" ? longMessages : messages }
+
+    private static let longMessages: [ChatMessage] = (1 ... 400).map { i in
+        ChatMessage(sample: "l\(i)", from: i % 3 == 0 ? "@liza" : "@misha", isOwn: i % 3 != 0, "Сообщение номер \(i)" + String(repeating: ". Ещё немного текста", count: i % 7), date: ago(Double(410 - i) * 30),
+                    quote: i == 398 ? .init(sampleFrom: "@liza", "Сообщение номер 30", of: "$l30") : nil)
+    }
 
     /// Карточки, @имена и ответ на далёкое сообщение.
     private static let contactMessages: [ChatMessage] = {
@@ -242,7 +249,7 @@ private nonisolated(unsafe) var lastBeat = Date()
 enum StallWatch {
     @MainActor static func start() {
         guard stallFile < 0 else { return }
-        let path = NSTemporaryDirectory() + "stall-\(ChatScreen.probe)-\(Int(Date().timeIntervalSince1970)).txt"
+        let path = NSTemporaryDirectory() + "stall-\(Int(Date().timeIntervalSince1970)).txt"
         stallFile = open(path, O_CREAT | O_WRONLY | O_APPEND, 0o644)
         _ = backtrace(stallFrames, 1) // первый вызов загружает библиотеку, в обработчике это опасно
         // Обработчик выполняется на самом главном потоке и ничего не выделяет.
@@ -262,7 +269,8 @@ enum StallWatch {
                 let line = "=== \(Date()), стоит \(Int(Date().timeIntervalSince(lastBeat))) с\n"
                 _ = line.withCString { write(stallFile, $0, strlen($0)) }
                 pthread_kill(main, SIGUSR2)
-                left -= 1; total -= 1
+                left -= 1
+                total -= 1
             }
         }
     }

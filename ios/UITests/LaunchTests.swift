@@ -335,19 +335,56 @@ final class LaunchTests: XCTestCase {
         }
     }
 
-    func testListStress() {
-        let app = XCUIApplication()
-        app.launchArguments = ["-demo", "YES", "-screen", "chat", "-list", ProcessInfo.processInfo.environment["LIST"] ?? "0"]
-        app.launch()
-        let field = app.descendants(matching: .any).matching(NSPredicate(format: "placeholderValue == 'Сообщение' OR label == 'Сообщение'")).firstMatch
-        XCTAssertTrue(field.waitForExistence(timeout: 60))
-        for turn in 1 ... 40 {
-            field.tap()
-            _ = app.keyboards.firstMatch.waitForExistence(timeout: 10)
-            let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: turn % 3 == 0 ? 0.45 : 0.25))
-            from.press(forDuration: 0.02, thenDragTo: from.withOffset(CGVector(dx: 4, dy: turn % 2 == 0 ? 45 : 110)))
-            NSLog("СВАЙП \(turn)")
+    /// Раньше чат иногда замирал навсегда, когда клавиатура меняла высоту экрана, чаще всего сразу после открытия.
+    func testKeyboardManyTimes() {
+        for _ in 1 ... 8 {
+            let app = XCUIApplication()
+            app.launchArguments = ["-demo", "YES", "-screen", "chat"]
+            app.launch()
+            let field = app.descendants(matching: .any).matching(NSPredicate(format: "placeholderValue == 'Сообщение' OR label == 'Сообщение'")).firstMatch
+            XCTAssertTrue(field.waitForExistence(timeout: 60))
+            for turn in 1 ... 4 {
+                field.tap()
+                _ = app.keyboards.firstMatch.waitForExistence(timeout: 10)
+                let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: turn % 3 == 0 ? 0.45 : 0.25))
+                from.press(forDuration: 0.02, thenDragTo: from.withOffset(CGVector(dx: 4, dy: turn % 2 == 0 ? 45 : 110)))
+            }
+            print("СВАЙПЫ ПРОШЛИ")
         }
+    }
+
+    /// Длинная переписка листается вверх без скачков, цитата ведёт к далёкому сообщению, «Вниз» возвращает.
+    func testLongChat() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-demo", "YES", "-screen", "long"]
+        app.launch()
+        XCTAssertTrue(app.buttons["Прикрепить"].waitForExistence(timeout: 90))
+        func numbers() -> [Int] {
+            app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Сообщение номер'")).allElementsBoundByIndex
+                .filter { $0.frame.midY > 120 && $0.frame.midY < app.frame.height - 100 }
+                .compactMap { $0.label.components(separatedBy: "Сообщение номер ").last.flatMap { Int($0.prefix { $0.isNumber }) } }.filter { $0 != 30 }.sorted()
+        }
+        var top = numbers().first ?? 0
+        XCTAssertGreaterThan(top, 380, "Чат открылся не внизу")
+        shoot(app, "длинный чат внизу")
+        for turn in 1 ... 12 {
+            let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25))
+            from.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75)), withVelocity: .slow, thenHoldForDuration: 0.3)
+            let now = numbers().first ?? 0
+            print("ЛИСТАЮ \(turn): \(top) \(now)")
+            XCTAssertTrue(now < top && now > top - 14, "Скачок: было \(top), стало \(now)")
+            top = now
+        }
+        shoot(app, "длинный чат выше")
+        app.buttons["Вниз"].tap()
+        XCTAssertTrue(app.buttons["Вниз"].waitForNonExistence(timeout: 30))
+        XCTAssertGreaterThan(numbers().first ?? 0, 380, "Вниз не вернулись")
+        app.buttons.matching(NSPredicate(format: "label CONTAINS 'Сообщение номер 30'")).allElementsBoundByIndex.last?.tap()
+        sleep(3)
+        shoot(app, "длинный чат цитата")
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Сообщение номер 31'")).allElementsBoundByIndex.contains { $0.frame.midY > 100 && $0.frame.midY < app.frame.height }, "Цитата не привела к сообщению 30")
+        app.buttons["Вниз"].tap()
+        XCTAssertTrue(app.buttons["Вниз"].waitForNonExistence(timeout: 30))
     }
 
     /// Запись голосового: сдвиг влево отменяет, вверх закрепляет, отпускание отправляет.

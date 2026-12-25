@@ -62,7 +62,7 @@ jobs:
     if: true
     runs-on: macos-26-intel
     timeout-minutes: 75
-    strategy: { fail-fast: false, matrix: { mode: [1, 2, 3, 4] } }
+    strategy: { fail-fast: false, matrix: { mode: [1, 2, 3] } }
     defaults: { run: { working-directory: ios } }
     steps:
       - uses: actions/checkout@v5
