@@ -32,20 +32,13 @@ shoot() { # устройство, имя файла, тема, экран
 
 limit 120 xcrun simctl install "$phone" $app; say "установлено: $?"
 xcrun simctl status_bar "$phone" override --time 9:41 || true
-# Если приложение зависло, сохраняем, чем занят главный поток.
-watch_hang() {
-  local busy=0 n=0
-  while sleep 4; do
-    p=$(pgrep -f "Ryadom.app/Ryadom" | head -1); [[ $p ]] || { busy=0; continue; }
-    ps -o %cpu= -p "$p" | awk '{exit !($1 > 85)}' && busy=$((busy + 1)) || busy=0
-    if (( busy >= 4 && n < 3 )); then n=$((n + 1)); say "приложение занято, снимаю стек"; limit 280 sudo sample "$p" 2 -mayDie -file $out/hang-$n.txt > /dev/null 2>&1; busy=0; fi
-  done
-}
-watch_hang & hang=$!
+[[ $MODE == 1 ]] || for n in $(seq $((MODE * 2 - 2))); do (while :; do :; done) & done # медленная машина зависает чаще
 xctest=$(ls build/sim/Build/Products/*.xctestrun | head -1)
-for n in 1 2 3 4 5 6 7; do
-  limit 420 xcodebuild test-without-building -xctestrun "$xctest" -destination "id=$phone" -only-testing:LaunchTests/LaunchTests/testHistoryAndMedia -only-testing:LaunchTests/LaunchTests/testQuoteAmongMedia -resultBundlePath build/r$n.xcresult > $out/r$n.log 2>&1
+end=$((SECONDS + 2400))
+for n in $(seq 30); do
+  (( SECONDS < end )) || break
+  limit 600 xcodebuild test-without-building -xctestrun "$xctest" -destination "id=$phone" -only-testing:LaunchTests/LaunchTests/testKeyboardSwipe -only-testing:LaunchTests/LaunchTests/testQuoteAmongMedia -only-testing:LaunchTests/LaunchTests/testHistoryAndMedia > $out/r$n.log 2>&1
   say "ИТОГ $n: $?"; grep -E "error:|Test Case.*(passed|failed)" $out/r$n.log
+  cp "$(xcrun simctl get_app_container "$phone" "$id" data)"/tmp/stall-*.txt $out/; find $out -name 'stall-*' -size 0 -delete; ls -l $out | grep stall
 done
-limit 60 xcrun xcresulttool export attachments --path build/r1.xcresult --output-path $out/again > /dev/null 2>&1
-kill $hang; exit 0
+exit 0

@@ -662,6 +662,7 @@ final class AppModel {
     #if DEBUG
     /// Выдуманные люди и сообщения для снимков экранов в проверке. Сети нет.
     private func showDemo() {
+        StallWatch.start()
         me = Demo.me
         members = Demo.members
         others = Dictionary(uniqueKeysWithValues: Demo.strangers.map { ($0.userId, $0) })
