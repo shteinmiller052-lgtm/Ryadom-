@@ -505,7 +505,7 @@ struct ChatScreen: View {
             // угадывание иногда не сходится, экран замирает навсегда. Здесь все высоты настоящие.
             VStack(spacing: 0) {
                 ForEach(Array(lines.enumerated().dropFirst(start)), id: \.element.id) { index, line in
-                    ChatRow { row(index, lines) { seek($0, proxy) } }
+                    MessageRow { row(index, lines) { seek($0, proxy) } }
                         .background(Color.accent.opacity(flashed == line.id ? 0.18 : 0).padding(.horizontal, -12))
                 }
                 Color.clear.frame(height: 1).id(Self.end)
@@ -977,7 +977,7 @@ private struct DayMark: View {
 /// Служебная строка группы.
 /// Строка переписки: сообщение или звонок.
 /// Строка вдали от экрана заменяется пустым местом той же высоты: не занимает память и не крутит анимации.
-private struct ChatRow<Content: View>: View {
+private struct MessageRow<Content: View>: View {
     @ViewBuilder let content: () -> Content
     @State private var isNear = true
     @State private var size: CGSize?
