@@ -653,7 +653,6 @@ struct ChatScreen: View {
         Button {
             jump?.cancel()
             proxy.scrollTo(Self.end, anchor: .bottom)
-            first = nil
         } label: {
             Image(systemName: "chevron.down").font(.system(size: 18, weight: .semibold)).foregroundStyle(Color.link).frame(width: 44, height: 44).contentShape(Circle())
         }
