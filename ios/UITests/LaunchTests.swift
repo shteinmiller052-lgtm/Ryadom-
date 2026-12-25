@@ -368,6 +368,7 @@ final class LaunchTests: XCTestCase {
                 item.children.forEach(walk)
             }
             walk(root)
+            found.remove(30) // это цитата внизу чата
             return found.sorted()
         }
         var top = numbers().first ?? 0
