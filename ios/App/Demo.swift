@@ -49,7 +49,7 @@ enum Demo {
             }
         }
     }
-    static let hasDetail = ["profile", "maker", "catalog", "pack", "packeditor", "admin", "profile2", "safety", "me", "username", "everyone", "stranger", "about", "remove", "newcomers", "intruder", "emoji0", "emoji1", "stickers", "panel", "panelemoji", "panelovoshi", "panelgif", "gifs", "edited", "editedbig", "media", "contact", "reactions", "crop", "attach", "appearance", "invite", "groupinfo", "newgroup", "notifications"].contains(screen)
+    static let hasDetail = ["profile", "maker", "catalog", "pack", "packeditor", "admin", "profile2", "safety", "me", "username", "everyone", "stranger", "about", "remove", "newcomers", "intruder", "emoji0", "emoji1", "stickers", "panel", "panelemoji", "panelovoshi", "panelgif", "gifs", "edited", "editedbig", "media", "contact", "long", "reactions", "crop", "attach", "appearance", "invite", "groupinfo", "newgroup", "notifications"].contains(screen)
 
     @MainActor private static let draft: AttachDraft = {
         let draft = AttachDraft()
@@ -246,6 +246,7 @@ enum Demo {
 
 private nonisolated(unsafe) let stallFrames = UnsafeMutablePointer<UnsafeMutableRawPointer?>.allocate(capacity: 400)
 private nonisolated(unsafe) var stallFile: Int32 = -1
+private nonisolated(unsafe) var stallDepth: Int32 = 0
 private nonisolated(unsafe) var lastBeat = Date()
 
 /// Если главный поток занят дольше шести секунд, пишет в файл, чем именно. Снаружи снять стек зависшего симулятора не удаётся.
@@ -255,8 +256,8 @@ enum StallWatch {
         let path = NSTemporaryDirectory() + "stall-\(Int(Date().timeIntervalSince1970)).txt"
         stallFile = open(path, O_CREAT | O_WRONLY | O_APPEND, 0o644)
         _ = backtrace(stallFrames, 1) // первый вызов загружает библиотеку, в обработчике это опасно
-        // Обработчик выполняется на самом главном потоке и ничего не выделяет.
-        signal(SIGUSR2) { _ in backtrace_symbols_fd(stallFrames, backtrace(stallFrames, 400), stallFile) }
+        // Обработчик выполняется на самом главном потоке. Имена функций ищет уже наш поток: поиск берёт замки, которые главный мог держать.
+        signal(SIGUSR2) { _ in stallDepth = backtrace(stallFrames, 400) }
         let main = pthread_self()
         Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { _ in lastBeat = Date() }
         Thread.detachNewThread {
@@ -271,7 +272,10 @@ enum StallWatch {
                 guard left > 0 || Int(Date().timeIntervalSince(lastBeat)) % 20 == 0 else { continue }
                 let line = "=== \(Date()), стоит \(Int(Date().timeIntervalSince(lastBeat))) с\n"
                 _ = line.withCString { write(stallFile, $0, strlen($0)) }
+                stallDepth = 0
                 pthread_kill(main, SIGUSR2)
+                Thread.sleep(forTimeInterval: 0.2)
+                backtrace_symbols_fd(stallFrames, stallDepth, stallFile)
                 left -= 1
                 total -= 1
             }
