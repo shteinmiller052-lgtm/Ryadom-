@@ -40,16 +40,6 @@ for s in ${SCREENS:-contacts chats calls chat}; do shoot "$phone" light-$s light
 # Самый крупный из обычных размеров шрифта системы.
 shoot "$phone" light-editedbig light editedbig 28 "-UIPreferredContentSizeCategoryName UICTContentSizeCategoryXXXL"
 
-# Если приложение зависло, сохраняем, чем занят главный поток.
-watch_hang() {
-  local busy=0 n=0
-  while sleep 4; do
-    p=$(pgrep -f "Ryadom.app/Ryadom" | head -1); [[ $p ]] || { busy=0; continue; }
-    ps -o %cpu= -p "$p" | awk '{exit !($1 > 85)}' && busy=$((busy + 1)) || busy=0
-    if (( busy >= 4 && n < 3 )); then n=$((n + 1)); say "приложение занято, снимаю стек"; limit 280 sudo sample "$p" 2 -mayDie -file $out/hang-$n.txt > /dev/null 2>&1; busy=0; fi
-  done
-}
-watch_hang & hang=$!
 # Настоящие нажатия: отправка и завершение звонка у края кнопок.
 xctest=$(ls build/sim/Build/Products/*.xctestrun | head -1)
 limit 2100 xcodebuild test-without-building -xctestrun "$xctest" -destination "id=$phone" -only-testing:LaunchTests/LaunchTests/testTapsNearEdges -only-testing:LaunchTests/LaunchTests/testPermissions -only-testing:LaunchTests/LaunchTests/testVoice -only-testing:LaunchTests/LaunchTests/testStickers -only-testing:LaunchTests/LaunchTests/testSearch -only-testing:LaunchTests/LaunchTests/testJumpFromChats -only-testing:LaunchTests/LaunchTests/testQuoteAmongMedia -only-testing:LaunchTests/LaunchTests/testManyJumps -only-testing:LaunchTests/LaunchTests/testPacks -only-testing:LaunchTests/LaunchTests/testGifs -only-testing:LaunchTests/LaunchTests/testKeyboardSwipe -only-testing:LaunchTests/LaunchTests/testJumpsAndCards \
@@ -57,8 +47,9 @@ limit 2100 xcodebuild test-without-building -xctestrun "$xctest" -destination "i
 grep -E "error:|Test Case|Executed|КОДИРОВЩИК" $out/taps.log
 # Переход к найденному однажды подвесил чат, поэтому повторяем его несколько раз.
 limit 900 xcodebuild test-without-building -xctestrun "$xctest" -destination "id=$phone" -only-testing:LaunchTests/LaunchTests/testHistoryAndMedia -test-iterations 2 \
-  -resultBundlePath build/again.xcresult > $out/again.log 2>&1; again=$?; say "повторы: $again"; kill $hang
+  -resultBundlePath build/again.xcresult > $out/again.log 2>&1; again=$?; say "повторы: $again"
 grep -E "error:|Test Case" $out/again.log
+cp "$(xcrun simctl get_app_container "$phone" "$id" data)"/tmp/stall-*.txt $out/ 2>/dev/null; find $out -name 'stall-*' -size 0 -delete # чем был занят главный поток, если приложение зависало
 limit 60 xcrun xcresulttool export attachments --path build/taps.xcresult --output-path $out/taps > /dev/null 2>&1
 limit 60 xcrun xcresulttool export attachments --path build/again.xcresult --output-path $out/again > /dev/null 2>&1
 cp ~/Library/Logs/DiagnosticReports/Ryadom* $out/ 2>/dev/null

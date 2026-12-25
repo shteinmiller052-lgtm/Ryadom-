@@ -233,4 +233,33 @@ enum Demo {
         }
     }
 }
+
+private nonisolated(unsafe) let stallFrames = UnsafeMutablePointer<UnsafeMutableRawPointer?>.allocate(capacity: 400)
+private nonisolated(unsafe) var stallFile: Int32 = -1
+private nonisolated(unsafe) var lastBeat = Date()
+
+/// Если главный поток занят дольше шести секунд, пишет в файл, чем именно. Снаружи снять стек зависшего симулятора не удаётся.
+enum StallWatch {
+    @MainActor static func start() {
+        guard stallFile < 0 else { return }
+        let path = NSTemporaryDirectory() + "stall-\(Int(Date().timeIntervalSince1970)).txt"
+        stallFile = open(path, O_CREAT | O_WRONLY | O_APPEND, 0o644)
+        _ = backtrace(stallFrames, 1) // первый вызов загружает библиотеку, в обработчике это опасно
+        // Обработчик выполняется на самом главном потоке и ничего не выделяет.
+        signal(SIGUSR2) { _ in backtrace_symbols_fd(stallFrames, backtrace(stallFrames, 400), stallFile) }
+        let main = pthread_self()
+        Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { _ in lastBeat = Date() }
+        Thread.detachNewThread {
+            var left = 25
+            while left > 0 {
+                Thread.sleep(forTimeInterval: 0.4)
+                guard Date().timeIntervalSince(lastBeat) > 6 else { continue }
+                let line = "=== \(Date()), стоит \(Int(Date().timeIntervalSince(lastBeat))) с\n"
+                _ = line.withCString { write(stallFile, $0, strlen($0)) }
+                pthread_kill(main, SIGUSR2)
+                left -= 1
+            }
+        }
+    }
+}
 #endif
