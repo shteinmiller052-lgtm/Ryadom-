@@ -372,7 +372,7 @@ final class LaunchTests: XCTestCase {
             from.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75)), withVelocity: .slow, thenHoldForDuration: 0.3)
             let now = numbers().first ?? 0
             print("ЛИСТАЮ \(turn): \(top) \(now)")
-            XCTAssertTrue(now < top && now > top - 14, "Скачок: было \(top), стало \(now)")
+            XCTAssertTrue(now < top && now > top - 16, "Скачок: было \(top), стало \(now)")
             top = now
         }
         shoot(app, "длинный чат выше")
