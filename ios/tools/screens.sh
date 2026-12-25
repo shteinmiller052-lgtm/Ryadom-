@@ -32,13 +32,17 @@ shoot() { # устройство, имя файла, тема, экран
 
 limit 120 xcrun simctl install "$phone" $app; say "установлено: $?"
 xcrun simctl status_bar "$phone" override --time 9:41 || true
-[[ $MODE == 1 ]] || for n in $(seq $((MODE * 2 - 2))); do (while :; do :; done) & done # медленная машина зависает чаще
+(( MODE % 2 )) || for n in 1 2; do (while :; do :; done) & done # медленная машина зависает чаще
 xctest=$(ls build/sim/Build/Products/*.xctestrun | head -1)
-end=$((SECONDS + 2400))
-for n in $(seq 30); do
-  (( SECONDS < end )) || break
-  limit 600 xcodebuild test-without-building -xctestrun "$xctest" -destination "id=$phone" -only-testing:LaunchTests/LaunchTests/testKeyboardSwipe -only-testing:LaunchTests/LaunchTests/testQuoteAmongMedia -only-testing:LaunchTests/LaunchTests/testHistoryAndMedia > $out/r$n.log 2>&1
-  say "ИТОГ $n: $?"; grep -E "error:|Test Case.*(passed|failed)" $out/r$n.log
-  cp "$(xcrun simctl get_app_container "$phone" "$id" data)"/tmp/stall-*.txt $out/; find $out -name 'stall-*' -size 0 -delete; ls -l $out | grep stall
+end=$((SECONDS + 2700))
+kinds=(0 A S R V); n=$MODE
+while (( SECONDS < end )); do
+  k=${kinds[$((n % 5))]}; n=$((n + 1))
+  TEST_RUNNER_LIST=$k limit 420 xcodebuild test-without-building -xctestrun "$xctest" -destination "id=$phone" -only-testing:LaunchTests/LaunchTests/testListStress > $out/r$n-$k.log 2>&1
+  code=$?
+  cp "$(xcrun simctl get_app_container "$phone" "$id" data)"/tmp/stall-*.txt $out/; find $out -name 'stall-*' -size 0 -delete
+  last=$(ls -t $out/stall-$k-* 2>/dev/null | head -1)
+  say "ИТОГ $k: $code, свайпов $(grep -c 'СВАЙП' $out/r$n-$k.log), файл ${last:-нет} $( [[ -z $last ]] || grep -c LazySubviewPlacements $last ) $( [[ -z $last ]] || grep -o 'стоит [0-9]*' $last | sort -k2 -n | tail -1)"
+  xcrun simctl terminate "$phone" "$id"
 done
 exit 0

@@ -493,25 +493,30 @@ struct ChatScreen: View {
     private func thread(_ proxy: ScrollViewProxy) -> some View {
         let lines = lines
         return ScrollView {
-            LazyVStack(spacing: 0) {
+            Group {
+                if Self.probe == "V" { VStack(spacing: 0) { probeRows(lines, proxy) } }
+                else if Self.probe == "0" {
+                    LazyVStack(spacing: 0) {
                 Color.clear.frame(height: 1).onAppear { chat.loadOlder() }
                 ForEach(Array(lines.enumerated()), id: \.element.id) { index, line in
                     row(index, lines) { seek($0, proxy) }
                         .background(Color.accent.opacity(flashed == line.id ? 0.18 : 0).padding(.horizontal, -12))
                 }
                 Color.clear.frame(height: 1).id(Self.end)
+                    }
+                } else { LazyVStack(spacing: 0) { probeRows(lines, proxy) } }
             }
             .padding(.horizontal, 12).padding(.bottom, 8)
             .frame(maxWidth: 824)
             .frame(maxWidth: .infinity)
-            .animation(still ? nil : .snappy(duration: 0.22), value: lines.count)
+            .animation(still || Self.probe != "0" ? nil : .snappy(duration: 0.22), value: lines.count)
             // Считаем по положению прокрутки. Появление последней строки не годится: ленивый список создаёт и убирает её с запасом,
             // и у границы этого запаса кнопка «Вниз» могла без конца появляться и пропадать.
             .onGeometryChange(for: Bool.self) { place in
                 place.size.height - (place.bounds(of: .scrollView(axis: .vertical))?.maxY ?? place.size.height) < 160
-            } action: { isAtEnd = $0 }
+            } action: { if Self.probe != "R" { isAtEnd = $0 } }
         }
-        .defaultScrollAnchor(.bottom)
+        .modifier(ProbeAnchor(isPlain: Self.probe != "S"))
         .scrollDismissesKeyboard(.immediately)
         .background(ChatWall())
         .overlay(alignment: .bottomTrailing) { if !isAtEnd { downButton(proxy) } }
@@ -569,6 +574,16 @@ struct ChatScreen: View {
     }
 
     private static let end = "end"
+    static let probe = UserDefaults.standard.string(forKey: "list") ?? "0"
+
+    @ViewBuilder private func probeRows(_ lines: [ChatLine], _ proxy: ScrollViewProxy) -> some View {
+        Color.clear.frame(height: 1).onAppear { chat.loadOlder() }
+        ForEach(Array(lines.enumerated()), id: \.element.id) { index, line in
+            VStack(spacing: 0) { row(index, lines) { seek($0, proxy) } }
+                .background(Color.accent.opacity(flashed == line.id ? 0.18 : 0).padding(.horizontal, -12))
+        }
+        Color.clear.frame(height: 1).id(Self.end)
+    }
 
     private func open(_ link: PersonLink) {
         Task {
@@ -947,6 +962,13 @@ private struct DayMark: View {
 
 /// Служебная строка группы.
 /// Строка переписки: сообщение или звонок.
+private struct ProbeAnchor: ViewModifier {
+    let isPlain: Bool
+    func body(content: Content) -> some View {
+        if !isPlain, #available(iOS 18, *) { content.defaultScrollAnchor(.bottom, for: .initialOffset) } else { content.defaultScrollAnchor(.bottom) }
+    }
+}
+
 private enum ChatLine: Identifiable {
     case message(ChatMessage), call(CallHistoryItem)
 

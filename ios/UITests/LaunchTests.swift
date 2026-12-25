@@ -335,6 +335,21 @@ final class LaunchTests: XCTestCase {
         }
     }
 
+    func testListStress() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-demo", "YES", "-screen", "chat", "-list", ProcessInfo.processInfo.environment["LIST"] ?? "0"]
+        app.launch()
+        let field = app.descendants(matching: .any).matching(NSPredicate(format: "placeholderValue == 'Сообщение' OR label == 'Сообщение'")).firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 60))
+        for turn in 1 ... 40 {
+            field.tap()
+            _ = app.keyboards.firstMatch.waitForExistence(timeout: 10)
+            let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: turn % 3 == 0 ? 0.45 : 0.25))
+            from.press(forDuration: 0.02, thenDragTo: from.withOffset(CGVector(dx: 4, dy: turn % 2 == 0 ? 45 : 110)))
+            NSLog("СВАЙП \(turn)")
+        }
+    }
+
     /// Запись голосового: сдвиг влево отменяет, вверх закрепляет, отпускание отправляет.
     func testVoice() {
         let app = XCUIApplication()
