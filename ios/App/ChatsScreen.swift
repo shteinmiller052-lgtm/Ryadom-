@@ -381,12 +381,17 @@ final class ChatModel {
         }
     }
 
+    /// Сколько порций истории пришло. В порции может не оказаться ни одной видимой строки, тогда нужна следующая.
+    private(set) var portions = 0
+
     func loadOlder() {
         guard isReady, !isLoadingOlder, let timeline else { return }
         isLoadingOlder = true
         Task {
-            if let isStart = try? await timeline.loadOlder() { isWhole = isStart }
+            let isStart = try? await timeline.loadOlder()
+            if isStart != nil { try? await Task.sleep(for: .milliseconds(150)) } // лента приходит следом за ответом
             isLoadingOlder = false
+            if let isStart { isWhole = isStart; portions += 1 }
         }
     }
 }
@@ -470,6 +475,9 @@ struct ChatScreen: View {
     @State private var showsContacts = false
     @State private var flashed: String?
     @State private var isAtEnd = true
+    @State private var isNearTop = false
+    /// Верхняя из показанных строк. Пусто: показаны последние.
+    @State private var first: String?
     @State private var jump: Task<Void, Never>?
     @FocusState private var isTyping: Bool
     /// Группа, из которой нас удалили, исчезает из списка, и чат закрывается.
@@ -491,12 +499,13 @@ struct ChatScreen: View {
     }
 
     private func thread(_ proxy: ScrollViewProxy) -> some View {
-        let lines = lines
+        let lines = lines, start = start(of: lines)
         return ScrollView {
-            LazyVStack(spacing: 0) {
-                Color.clear.frame(height: 1).onAppear { chat.loadOlder() }
-                ForEach(Array(lines.enumerated()), id: \.element.id) { index, line in
-                    row(index, lines) { seek($0, proxy) }
+            // LazyVStack здесь нельзя: он угадывает высоту строк, и вместе с привязкой к низу при смене высоты клавиатуры
+            // угадывание иногда не сходится, экран замирает навсегда. Здесь все высоты настоящие.
+            VStack(spacing: 0) {
+                ForEach(Array(lines.enumerated().dropFirst(start)), id: \.element.id) { index, line in
+                    ChatRow { row(index, lines) { seek($0, proxy) } }
                         .background(Color.accent.opacity(flashed == line.id ? 0.18 : 0).padding(.horizontal, -12))
                 }
                 Color.clear.frame(height: 1).id(Self.end)
@@ -510,9 +519,16 @@ struct ChatScreen: View {
             .onGeometryChange(for: Bool.self) { place in
                 place.size.height - (place.bounds(of: .scrollView(axis: .vertical))?.maxY ?? place.size.height) < 160
             } action: { isAtEnd = $0 }
+            .onGeometryChange(for: Bool.self) { place in
+                (place.bounds(of: .scrollView(axis: .vertical))?.minY ?? .infinity) < 1200
+            } action: { isNearTop = $0 }
         }
         .defaultScrollAnchor(.bottom)
         .scrollDismissesKeyboard(.immediately)
+        .task(id: Reach(isNearTop: isNearTop, start: start, count: lines.count, portions: chat.portions, isReady: chat.isReady)) {
+            guard isNearTop else { return }
+            if start > 0 { first = lines[max(0, start - Self.portion)].id } else if !chat.isWhole { chat.loadOlder() }
+        }
         .background(ChatWall())
         .overlay(alignment: .bottomTrailing) { if !isAtEnd { downButton(proxy) } }
         .overlay(alignment: .top) { if chat.isSeeking { seeking } }
@@ -569,6 +585,16 @@ struct ChatScreen: View {
     }
 
     private static let end = "end"
+    /// Столько строк показываем сразу и столько добавляем, когда долистали почти до верха.
+    private static let portion = 40
+
+    private struct Reach: Equatable {
+        let isNearTop: Bool, start: Int, count: Int, portions: Int, isReady: Bool
+    }
+
+    private func start(of lines: [ChatLine]) -> Int {
+        first.flatMap { first in lines.firstIndex { $0.id == first } } ?? max(0, lines.count - Self.portion)
+    }
 
     private func open(_ link: PersonLink) {
         Task {
@@ -584,10 +610,12 @@ struct ChatScreen: View {
         jump?.cancel()
         jump = Task {
             guard let id = await chat.seek(eventID) else { return }
-            // Без движения: плавная прокрутка через ещё не созданные строки разной высоты заставляет ленивый список пересчитывать их на каждом кадре.
+            let lines = lines
+            if let place = lines.firstIndex(where: { $0.id == id }), place < start(of: lines) + Self.portion / 2 {
+                first = lines[max(0, place - Self.portion / 2)].id
+                try? await Task.sleep(for: .milliseconds(100)) // строки сначала должны появиться
+            }
             proxy.scrollTo(id, anchor: .center)
-            try? await Task.sleep(for: .milliseconds(100))
-            proxy.scrollTo(id, anchor: .center) // высота далёких строк сначала приблизительная
             withAnimation(still ? nil : .easeIn(duration: 0.15)) { flashed = id }
             try? await Task.sleep(for: .seconds(1))
             withAnimation(still ? nil : .easeOut(duration: 0.4)) { flashed = nil }
@@ -620,6 +648,7 @@ struct ChatScreen: View {
         Button {
             jump?.cancel()
             proxy.scrollTo(Self.end, anchor: .bottom)
+            first = nil
         } label: {
             Image(systemName: "chevron.down").font(.system(size: 18, weight: .semibold)).foregroundStyle(Color.link).frame(width: 44, height: 44).contentShape(Circle())
         }
@@ -947,6 +976,34 @@ private struct DayMark: View {
 
 /// Служебная строка группы.
 /// Строка переписки: сообщение или звонок.
+/// Строка вдали от экрана заменяется пустым местом той же высоты: не занимает память и не крутит анимации.
+private struct ChatRow<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+    @State private var isNear = true
+    @State private var size: CGSize?
+
+    var body: some View {
+        Group {
+            if isNear || size == nil {
+                VStack(spacing: 0, content: content).frame(maxWidth: .infinity)
+                    .onGeometryChange(for: CGSize.self, of: \.size) { size = $0 }
+            } else {
+                Color.clear.frame(height: size?.height)
+            }
+        }
+        .onGeometryChange(for: Row.self) { place in
+            guard let seen = place.bounds(of: .scrollView(axis: .vertical)) else { return Row(isNear: true, width: place.size.width) }
+            return Row(isNear: seen.maxY > -900 && seen.minY < place.size.height + 900, width: place.size.width)
+        } action: { row in
+            // Телефон повернули: прежняя высота больше не верна.
+            if let size, abs(size.width - row.width) > 0.5 { self.size = nil }
+            isNear = row.isNear
+        }
+    }
+
+    private struct Row: Equatable { let isNear: Bool, width: CGFloat }
+}
+
 private enum ChatLine: Identifiable {
     case message(ChatMessage), call(CallHistoryItem)
 

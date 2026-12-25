@@ -45,10 +45,10 @@ xctest=$(ls build/sim/Build/Products/*.xctestrun | head -1)
 limit 2100 xcodebuild test-without-building -xctestrun "$xctest" -destination "id=$phone" -only-testing:LaunchTests/LaunchTests/testTapsNearEdges -only-testing:LaunchTests/LaunchTests/testPermissions -only-testing:LaunchTests/LaunchTests/testVoice -only-testing:LaunchTests/LaunchTests/testStickers -only-testing:LaunchTests/LaunchTests/testSearch -only-testing:LaunchTests/LaunchTests/testJumpFromChats -only-testing:LaunchTests/LaunchTests/testQuoteAmongMedia -only-testing:LaunchTests/LaunchTests/testManyJumps -only-testing:LaunchTests/LaunchTests/testPacks -only-testing:LaunchTests/LaunchTests/testGifs -only-testing:LaunchTests/LaunchTests/testKeyboardSwipe -only-testing:LaunchTests/LaunchTests/testJumpsAndCards \
   -resultBundlePath build/taps.xcresult > $out/taps.log 2>&1; taps=$?; say "нажатия: $taps"
 grep -E "error:|Test Case|Executed|КОДИРОВЩИК" $out/taps.log
-# Переход к найденному однажды подвесил чат, поэтому повторяем его несколько раз.
-limit 900 xcodebuild test-without-building -xctestrun "$xctest" -destination "id=$phone" -only-testing:LaunchTests/LaunchTests/testHistoryAndMedia -test-iterations 2 \
+# Места, где чат когда-то замирал: клавиатура сразу после открытия, переход к найденному, длинная переписка.
+limit 1800 xcodebuild test-without-building -xctestrun "$xctest" -destination "id=$phone" -only-testing:LaunchTests/LaunchTests/testHistoryAndMedia -only-testing:LaunchTests/LaunchTests/testKeyboardManyTimes -only-testing:LaunchTests/LaunchTests/testLongChat \
   -resultBundlePath build/again.xcresult > $out/again.log 2>&1; again=$?; say "повторы: $again"
-grep -E "error:|Test Case" $out/again.log
+grep -E "error:|Test Case|ЛИСТАЮ" $out/again.log
 cp "$(xcrun simctl get_app_container "$phone" "$id" data)"/tmp/stall-*.txt $out/ 2>/dev/null; find $out -name 'stall-*' -size 0 -delete # чем был занят главный поток, если приложение зависало
 limit 60 xcrun xcresulttool export attachments --path build/taps.xcresult --output-path $out/taps > /dev/null 2>&1
 limit 60 xcrun xcresulttool export attachments --path build/again.xcresult --output-path $out/again > /dev/null 2>&1
