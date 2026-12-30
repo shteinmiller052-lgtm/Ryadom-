@@ -107,10 +107,12 @@ Xiaomi, Huawei, Honor, Oppo и Vivo закрывают фоновые прило
 Android ставит обновление, только если оно подписано тем же ключом, что и прежняя версия. Ключ в репозитории не хранится. Потеряете его — всем придётся удалить приложение и войти заново.
 
 ```
-RYADOM_KEYSTORE=/путь/ryadom.jks RYADOM_KEYSTORE_PASSWORD=… RYADOM_BUILD=2 ./gradlew :app:assembleRelease
+RYADOM_KEYSTORE=/путь/ryadom.jks RYADOM_KEYSTORE_PASSWORD=… RYADOM_BUILD=2 ./gradlew clean :app:assembleRelease -Pkotlin.incremental=false --no-build-cache
 ```
 
 `RYADOM_BUILD` должен расти с каждой версией.
+
+Файл для людей собирается только с нуля. Сборка по частям оставила в версии 22 устаревший класс, и экран звонка падал, хотя исходный код проверку прошёл. `python3 tools/check-dex.py <dexdump> Ryadom.apk` находит такие ошибки в готовом файле, а в Actions печатается отпечаток проверенного кода: `unzip -p Ryadom.apk 'classes*.dex' | sha256sum` должен дать тот же.
 
 `tools/publish.sh Ryadom.apk "Что нового"` кладёт версию в релиз, и все телефоны предложат обновиться. Делать это только после проверки.
 

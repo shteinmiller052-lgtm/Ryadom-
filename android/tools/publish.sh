@@ -6,6 +6,7 @@ set -euo pipefail
 apk=${1:?APK}; shift
 repo=${RYADOM_REPO:-shteinmiller052-lgtm/Ryadom-}; tag=android
 build=$(aapt2 dump badging "$apk" | sed -n "s/^package:.* versionCode='\([0-9]*\)'.*/\1/p")
+python3 "$(dirname "$0")/check-dex.py" "$(dirname "$(command -v aapt2)")/dexdump" "$apk" # испорченный файл до людей не дойдёт
 work=$(mktemp -d); name=Ryadom-$build.apk; cp "$apk" "$work/$name"
 python3 - "$work" "$name" "$build" "$@" <<'PY'
 import hashlib, json, sys

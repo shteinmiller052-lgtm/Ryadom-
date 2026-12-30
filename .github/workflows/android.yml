@@ -25,6 +25,8 @@ jobs:
             # Ошибки компилятора видны прямо на странице сборки.
             grep -E '^e: |FAILED|error:|requires' build.log | sort -u | head -40 | sed 's/^/::error::/'
             tail -40 build.log; exit 1; }
+          python3 tools/check-dex.py "$(ls "$ANDROID_HOME"/build-tools/*/dexdump | sort -V | tail -1)" app/build/outputs/apk/release/app-release.apk
+          echo "Отпечаток кода: $(unzip -p app/build/outputs/apk/release/app-release.apk 'classes*.dex' | sha256sum)" # с ним сверяется файл для людей
           mkdir -p build # её нет, если всё взято из кэша
           cp app/build/outputs/apk/release/app-release.apk build/current.apk
           RYADOM_BUILD=2 ./gradlew --console=plain :app:assembleRelease > build.log 2>&1 || { tail -40 build.log; exit 1; }
