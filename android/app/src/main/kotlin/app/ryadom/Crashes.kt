@@ -5,6 +5,7 @@ import android.app.ApplicationExitInfo
 import android.content.Context
 import android.os.Build
 import android.util.Log
+import androidx.core.content.pm.PackageInfoCompat
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -26,6 +27,9 @@ class Crashes(private val context: Context) {
     private val starts = File(folder, "starts.txt")
     private val seen = File(folder, "seen.txt")
     private val startedAt = System.currentTimeMillis()
+    private val installed = runCatching { context.packageManager.getPackageInfo(context.packageName, 0) }.getOrNull()
+    private val updatedAt = installed?.lastUpdateTime ?: 0
+    private val version = installed?.let(PackageInfoCompat::getLongVersionCode) ?: 0
 
     /** Последний сбой, который человек ещё не видел. */
     var pending: String? = null
@@ -40,12 +44,13 @@ class Crashes(private val context: Context) {
     fun start() {
         val system = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, error ->
-            runCatching { fatal.writeText(stamp(System.currentTimeMillis()) + " поток " + thread.name + ", работало " + (System.currentTimeMillis() - startedAt) / 1000 + " с\n" + describe(error)) }
+            runCatching { fatal.writeText("Версия $version, " + stamp(System.currentTimeMillis()) + " поток " + thread.name + ", работало " + (System.currentTimeMillis() - startedAt) / 1000 + " с\n" + describe(error)) }
             if (system != null) system.uncaughtException(thread, error) else exitProcess(2)
         }
         runCatching {
             val exits = exits()
-            val report = listOfNotNull(fatal.takeIf { it.exists() }?.readText(), *exits.map { it.second }.toTypedArray())
+            // Сбой прежней версии после обновления не показывается: он остаётся в настройках, в «Отчёте об ошибке».
+            val report = listOfNotNull(fatal.takeIf { it.exists() && it.lastModified() > updatedAt }?.readText(), *exits.map { it.second }.toTypedArray())
             if (report.isNotEmpty()) pending = report.joinToString("\n\n")
             // Короткие запуски, которые закончились сбоем: три подряд за десять минут означают, что само не пройдёт.
             val now = System.currentTimeMillis()
@@ -92,7 +97,7 @@ class Crashes(private val context: Context) {
     /** Что о закрытиях приложения знает сама система. Так видны и сбои внутри библиотек, которые Kotlin поймать не может. */
     private fun exits(): List<Pair<Long, String>> {
         if (Build.VERSION.SDK_INT < 30) return emptyList()
-        val since = seen.takeIf { it.exists() }?.readText()?.toLongOrNull() ?: 0
+        val since = maxOf(seen.takeIf { it.exists() }?.readText()?.toLongOrNull() ?: 0, updatedAt)
         val list = context.getSystemService(ActivityManager::class.java).getHistoricalProcessExitReasons(null, 0, 12)
         return list.filter { it.timestamp > since && it.reason in REASONS }.take(4).map { exit ->
             val name = REASONS.getValue(exit.reason)

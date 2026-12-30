@@ -56,7 +56,13 @@ val LocalWide = staticCompositionLocalOf { false }
 
 @Composable
 fun Root(model: AppModel, activity: MainActivity) = RyadomTheme(model) {
-    model.crash?.let { return@RyadomTheme CrashScreen(it, onOpen = model::leaveCrash) }
+    // Отчёт о прошлом сбое подождёт, пока идёт разговор: иначе он закрыл бы дорогу обратно в звонок.
+    model.crash?.takeIf { model.calls.current == null }?.let { return@RyadomTheme CrashScreen(it, onOpen = model::leaveCrash) }
+    UnderCallBar(model.calls) { Inside(model, activity) }
+}
+
+@Composable
+private fun Inside(model: AppModel, activity: MainActivity) {
     if (model.isLocked && model.isSignedIn) {
         // Под замком переписка не рисуется совсем.
         Lock { activity.unlock { model.isLocked = false } }

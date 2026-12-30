@@ -44,6 +44,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -109,7 +110,7 @@ fun Chip(title: String, isOn: Boolean, onSelect: () -> Unit) = Box(Modifier.clip
 
 /** Экран звонка всегда тёмный: так спокойнее глазам ночью. */
 @Composable
-fun CallScreen(call: CallCenter.Call, calls: CallCenter, onCamera: () -> Unit = {}, onAnswer: () -> Unit) = Box(Modifier.fillMaxSize().background(Night)) {
+fun CallScreen(call: CallCenter.Call, calls: CallCenter, onShrink: () -> Unit = {}, onCamera: () -> Unit = {}, onAnswer: () -> Unit) = Box(Modifier.fillMaxSize().background(Night)) {
     val glass = rememberLayerBackdrop()
     val pictures = call.pictures
     val peerPicture = pictures?.peer.takeIf { call.isPeerCameraOn && call.connectedAt != null }
@@ -171,8 +172,49 @@ fun CallScreen(call: CallCenter.Call, calls: CallCenter, onCamera: () -> Unit = 
             }
         }
     }
+    if (shown > 0f && !call.isIncomingRinging) CompositionLocalProvider(LocalGlass provides glass) {
+        GlassAction(Glyphs.Down, "Свернуть", Modifier.align(Alignment.TopStart).alpha(shown).systemBarsPadding().padding(12.dp), tint = Color.Black.copy(alpha = .35f), ink = Color.White, onClick = onShrink)
+    }
     if (pictures != null && ownPicture != null && !isOwnLarge) OwnPicture(call, pictures, calls::flipCamera, 96.dp * shown)
     else if (isOwnLarge) GlassAction(Glyphs.Flip, "Переключить камеру", Modifier.align(Alignment.TopEnd).systemBarsPadding().padding(12.dp), tint = Color.Black.copy(alpha = .35f), ink = Color.White, onClick = calls::flipCamera)
+}
+
+/** Разговор в маленьком окне. Касания туда не доходят, кнопки рисует сама система. */
+@Composable
+fun SmallCall(call: CallCenter.Call) = Box(Modifier.fillMaxSize().background(Night), Alignment.Center) {
+    val pictures = call.pictures
+    val peer = pictures?.peer.takeIf { call.isPeerCameraOn && call.connectedAt != null }
+    when {
+        peer != null -> VideoPicture(peer, pictures!!.egl, isMirrored = false, Modifier.fillMaxSize(), fills = true)
+        pictures != null && call.isCameraOn && call.connectedAt == null -> VideoPicture(pictures.own, pictures.egl, call.isFront, Modifier.fillMaxSize(), fills = true)
+        else -> Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Avatar(call.name, call.peer, 56.dp)
+            Text(call.name, Modifier.padding(horizontal = 6.dp), color = Color.White, fontSize = 13.sp, lineHeight = 17.sp, textAlign = TextAlign.Center, maxLines = 2)
+        }
+    }
+    if (call.phase == CallMachine.Phase.Reconnecting) Text("Восстанавливаем связь…", Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Color.Black.copy(alpha = .55f)).padding(4.dp), color = Color.White, fontSize = 11.sp, lineHeight = 14.sp, textAlign = TextAlign.Center)
+}
+
+/** Высота полосы без строки состояния. */
+private val BAR = 40.dp
+
+/** Пока идёт разговор, над «Рядом» стоит полоса, которая возвращает на экран звонка. */
+@Composable
+fun UnderCallBar(calls: CallCenter, content: @Composable () -> Unit) {
+    val call = calls.current?.takeIf { it.phase !is CallMachine.Phase.Ended }
+    Box(Modifier.fillMaxSize()) {
+        // Место под строкой состояния содержимое оставляет само, поэтому сдвигается только на саму полосу.
+        Box(Modifier.fillMaxSize().padding(top = if (call != null) BAR else 0.dp)) { content() }
+        if (call != null) Row(Modifier.fillMaxWidth().background(Color(0xFF1B7F39)).clickable(onClickLabel = "Вернуться к звонку", role = Role.Button, onClick = calls::showScreen).statusBarsPadding().height(BAR).padding(horizontal = 16.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+            Icon(if (call.isCameraOn || call.isPeerCameraOn) Glyphs.Video else Glyphs.Phone, null, Modifier.size(20.dp), tint = Color.White)
+            Text(if (call.isIncomingRinging) "${call.statusText}: ${call.name}" else "Вернуться к звонку", Modifier.weight(1f), color = Color.White, fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val since = call.connectedAt
+            if (since != null) {
+                val now by produceState(System.currentTimeMillis()) { while (true) { delay(500); value = System.currentTimeMillis() } }
+                Text(duration((now - since).coerceAtLeast(0) / 1000), color = Color.White, fontSize = 15.sp, style = TextStyle(fontFeatureSettings = "tnum"))
+            }
+        }
+    }
 }
 
 /** Своя картинка в углу. Её можно перетащить, а нажатие переключает камеру. */

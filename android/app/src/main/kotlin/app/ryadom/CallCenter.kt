@@ -103,6 +103,8 @@ class CallCenter(private val model: AppModel) {
         private set
     var history by mutableStateOf(listOf<CallHistoryItem>())
         private set
+    /** Разговор свёрнут в маленькое окно поверх других приложений. */
+    var isSmall by mutableStateOf(false)
     private val early = mutableMapOf<String, MutableList<Pair<CallSignal, SignalSender>>>()
     private val finished = ArrayDeque<String>()
     private val scope get() = model.scope
@@ -243,7 +245,8 @@ class CallCenter(private val model: AppModel) {
         override fun onSpeaker(on: Boolean) { scope.launch { call.isSpeaker = on } }
     }
 
-    private fun showScreen() {
+    /** Экран звонка: новый, вернувшийся из-под других приложений или развёрнутый из маленького окна. */
+    fun showScreen() {
         model.app.startActivity(Intent(model.app, CallActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
@@ -554,7 +557,9 @@ class CallService : Service() {
     }
 }
 
-/** Кнопка «Отклонить» или «Завершить» в уведомлении. */
+/** Кнопки «Отклонить» и «Завершить» в уведомлении, «Завершить» и «Микрофон» в маленьком окне. */
 class CallActionReceiver : BroadcastReceiver() {
-    override fun onReceive(context: Context, intent: Intent) = (context.applicationContext as RyadomApplication).model.calls.hangUp()
+    override fun onReceive(context: Context, intent: Intent) = (context.applicationContext as RyadomApplication).model.calls.run { if (intent.action == MUTE) toggleMute() else hangUp() }
+
+    companion object { const val MUTE = "app.ryadom.MUTE" }
 }

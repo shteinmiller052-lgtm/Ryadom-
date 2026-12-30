@@ -58,10 +58,12 @@
         </activity>
         <activity
             android:name=".CallActivity"
+            android:configChanges="orientation|screenLayout|screenSize|smallestScreenSize"
             android:excludeFromRecents="true"
             android:exported="false"
             android:launchMode="singleInstance"
             android:showWhenLocked="true"
+            android:supportsPictureInPicture="true"
             android:taskAffinity="app.ryadom.call"
             android:turnScreenOn="true" />
         <provider

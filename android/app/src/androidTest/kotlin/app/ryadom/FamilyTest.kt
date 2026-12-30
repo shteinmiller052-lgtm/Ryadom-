@@ -417,6 +417,21 @@ class FamilyTest {
         waitFor("мама знает о камере") { mama.signals.any { it.callId == incoming.call && it.body == CallSignal.Body.Camera(true) } }
         waitFor("мама видит картинку") { incoming.hasNewFrames() }
         shot("own-camera")
+        // Из видеозвонка ушли в другое приложение: он в маленьком окне, и камера снимает дальше
+        device.pressHome()
+        waitFor("звонок в маленьком окне") { model.calls.isSmall }
+        waitFor("камера снимает и в маленьком окне") { incoming.hasNewFrames() }
+        shot("small-call")
+        app.startActivity(app.packageManager.getLaunchIntentForPackage(app.packageName)) // как с иконки
+        text("Вернуться к звонку")
+        shot("call-bar")
+        press { text("Вернуться к звонку") }
+        waitFor("звонок снова на весь экран") { !model.calls.isSmall }
+        press { label("Свернуть") }
+        waitFor("звонок свёрнут кнопкой") { model.calls.isSmall }
+        press { text("Вернуться к звонку") }
+        waitFor("звонок развёрнут") { !model.calls.isSmall }
+        label("Завершить звонок")
         press { label("Ваша камера") }
         waitFor("камера переключилась") { model.calls.current?.isFront == false }
         waitFor("картинка с другой камеры") { incoming.hasNewFrames() }
