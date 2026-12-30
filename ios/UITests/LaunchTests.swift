@@ -69,7 +69,7 @@ final class LaunchTests: XCTestCase {
         field.tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 30), "Под свёрнутым звонком нельзя писать")
         shoot(app, "звонок свёрнут")
-        back.press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.45)))
+        back.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.45)))
         sleep(1)
         XCTAssertLessThan(back.frame.midX, app.frame.midX, "Окно не перетащилось")
         back.tap()
