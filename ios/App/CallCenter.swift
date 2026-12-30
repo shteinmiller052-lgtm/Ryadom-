@@ -30,6 +30,11 @@ final class CallCenter: NSObject {
         fileprivate(set) var isFront = true
         fileprivate(set) var ownVideo: RTCVideoTrack?
         fileprivate(set) var peerVideo: RTCVideoTrack?
+        /// Звонок свёрнут в маленькое окно, видно остальное приложение.
+        var isSmall = false
+        var hasVideo: Bool { isCameraOn || isPeerCameraOn }
+        /// Картинка собеседника, если её можно показать.
+        var peerTrack: RTCVideoTrack? { isPeerCameraOn && connectedAt != nil ? peerVideo : nil }
         /// Короткое пояснение на экране звонка.
         fileprivate(set) var hint: String?
         fileprivate(set) var machine: CallMachine
@@ -95,11 +100,13 @@ final class CallCenter: NSObject {
         let audio = RTCAudioSession.sharedInstance()
         audio.useManualAudio = true // микрофон включается, только когда CallKit это разрешил
         audio.isAudioEnabled = false
-        // В фоне iOS выключает камеру. Собеседник увидит аватар, а не застывший кадр.
-        for (name, on) in [(UIApplication.didEnterBackgroundNotification, false), (UIApplication.willEnterForegroundNotification, true)] {
-            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+        // Камера работает и в маленьком окне поверх других приложений. Но iOS отбирает её, если окно закрыли, убрали за край
+        // или камеру занял кто-то ещё. Тогда собеседник увидит аватар, а не застывший кадр.
+        for (name, on) in [(AVCaptureSession.wasInterruptedNotification, false), (AVCaptureSession.interruptionEndedNotification, true)] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+                let session = note.object as? AVCaptureSession
                 MainActor.assumeIsolated {
-                    guard let self, let call = self.current, call.isCameraOn, call.canVideo else { return }
+                    guard let self, let call = self.current, call.isCameraOn, call.canVideo, session === call.media?.session else { return }
                     self.tellCamera(on, call)
                 }
             }
@@ -535,9 +542,14 @@ final class CallCenter: NSObject {
     #if DEBUG
     func showDemo(_ items: [CallHistoryItem]) { history = items }
 
-    func startDemo(to member: Member, video: Bool = false) {
+    func startDemo(to member: Member, video: Bool = false, demoVideo: RTCVideoTrack? = nil) {
         let call = Call(id: "demo", uuid: UUID(), peer: member.userId, name: member.displayName, ownDevice: "demo", direction: .outgoing, isVideo: video)
         call.canVideo = video
+        if let demoVideo {
+            call.peerVideo = demoVideo
+            call.isPeerCameraOn = true
+            call.connectedAt = .now
+        }
         current = call
     }
     #endif

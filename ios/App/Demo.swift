@@ -2,6 +2,7 @@
 import RyadomCore
 import RyadomMatrix
 import SwiftUI
+import WebRTC
 
 /// Выдуманный круг для снимков экранов: `-demo YES -screen profile` при запуске. Только в отладочной сборке.
 enum Demo {
@@ -39,6 +40,7 @@ enum Demo {
             case "catalog": CatalogSheet()
             case "pack": NavigationStack { PackScreen(id: "u-00000000000000aa") }
             case "packeditor": NavigationStack { PackEditor(id: "u-00000000000000bb") {} }
+            case "frames": DemoFrames()
             case "crop": CropScreen(image: photo) { _ in }
             case "attach": AttachSheet(draft: draft) { _, _ in }
             case "appearance": AppearanceScreen()
@@ -49,7 +51,7 @@ enum Demo {
             }
         }
     }
-    static let hasDetail = ["profile", "maker", "catalog", "pack", "packeditor", "admin", "profile2", "safety", "me", "username", "everyone", "stranger", "about", "remove", "newcomers", "intruder", "emoji0", "emoji1", "stickers", "panel", "panelemoji", "panelovoshi", "panelgif", "gifs", "edited", "editedbig", "media", "contact", "long", "reactions", "crop", "attach", "appearance", "invite", "groupinfo", "newgroup", "notifications"].contains(screen)
+    static let hasDetail = ["profile", "maker", "catalog", "pack", "packeditor", "admin", "profile2", "safety", "me", "username", "everyone", "stranger", "about", "remove", "newcomers", "intruder", "emoji0", "emoji1", "stickers", "panel", "panelemoji", "panelovoshi", "panelgif", "gifs", "edited", "editedbig", "media", "contact", "long", "reactions", "frames", "crop", "attach", "appearance", "invite", "groupinfo", "newgroup", "notifications"].contains(screen)
 
     @MainActor private static let draft: AttachDraft = {
         let draft = AttachDraft()
@@ -279,6 +281,52 @@ enum StallWatch {
                 left -= 1
                 total -= 1
             }
+        }
+    }
+}
+
+/// Движущаяся картинка вместо собеседника: верх красный, слева зелёная полоса, белый квадрат едет вниз. Кадр лежит на боку, как с датчика.
+final class DemoVideo: NSObject {
+    static let shared = DemoVideo()
+    private let source = CallMedia.factory.videoSource()
+    private lazy var capturer = RTCVideoCapturer(delegate: source)
+    private(set) lazy var track = CallMedia.factory.videoTrack(with: source, trackId: "demo")
+    private var timer: Timer?
+    private var step = 0
+
+    override private init() {
+        super.init()
+        timer = Timer.scheduledTimer(withTimeInterval: 1.0 / 8, repeats: true) { [weak self] _ in self?.send() }
+    }
+
+    private func send() {
+        step += 1
+        let width = 320, height = 180 // после поворота на 90° по часовой: 180 на 320
+        let buffer = RTCMutableI420Buffer(width: Int32(width), height: Int32(height))
+        for y in 0 ..< height {
+            for x in 0 ..< width {
+                // Точка на прямом кадре: вправо идёт height - 1 - y, вниз идёт x.
+                let right = height - 1 - y, down = x
+                let isSquare = abs(right - 90) < 20 && abs(down - (70 + step * 4 % 200)) < 20
+                let color: (UInt8, UInt8, UInt8) = isSquare ? (235, 128, 128) : down < 45 ? (81, 90, 240) : right < 25 ? (145, 54, 34) : (70, 150, 118)
+                buffer.mutableDataY[y * Int(buffer.strideY) + x] = color.0
+                if x % 2 == 0, y % 2 == 0 {
+                    buffer.mutableDataU[y / 2 * Int(buffer.strideU) + x / 2] = color.1
+                    buffer.mutableDataV[y / 2 * Int(buffer.strideV) + x / 2] = color.2
+                }
+            }
+        }
+        let time = Int64(Date().timeIntervalSince1970 * 1_000_000_000)
+        source.capturer(capturer, didCapture: RTCVideoFrame(buffer: buffer, rotation: ._90, timeStampNs: time))
+    }
+}
+
+/// Слева обычный вывод, справа вывод для окна поверх других приложений: картинки должны совпадать.
+private struct DemoFrames: View {
+    var body: some View {
+        HStack(spacing: 8) {
+            VideoView(track: DemoVideo.shared.track).frame(width: 180, height: 320).clipped()
+            SampleVideo(track: DemoVideo.shared.track).frame(width: 180, height: 320)
         }
     }
 }
