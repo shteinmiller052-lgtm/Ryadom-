@@ -451,6 +451,15 @@ class FamilyTest {
         waitFor("новый ответ пришёл") { mama.signals.count { it.callId == incoming.call && it.body is CallSignal.Body.Answer } > answers }
         runBlocking { incoming.media.acceptAnswer((mama.signals.last { it.callId == incoming.call && it.body is CallSignal.Body.Answer }.body as CallSignal.Body.Answer).sdp) }
         waitFor("картинка мамы не застыла") { incoming.takeCandidates(); val before = seen.get(); Thread.sleep(3000); seen.get() > before + 3 }
+        // Ушли в другое приложение, пока видно маму: она остаётся в маленьком окне
+        device.pressHome()
+        waitFor("мама в маленьком окне") { model.calls.isSmall }
+        waitFor("картинка в окне идёт") { val before = seen.get(); Thread.sleep(3000); seen.get() > before + 3 }
+        shot("small-video")
+        app.startActivity(app.packageManager.getLaunchIntentForPackage(app.packageName))
+        press { text("Вернуться к звонку") }
+        waitFor("видео снова на весь экран") { !model.calls.isSmall }
+        label("Видео собеседника")
         runBlocking { incoming.media.setCamera(false); incoming.say(CallSignal.Body.Camera(false)) }
         press { label("Завершить звонок") }
         waitFor("отбой дошёл") { mama.has(incoming.call, CallSignal.Body.Hangup::class.java) }
