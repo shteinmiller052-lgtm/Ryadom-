@@ -65,51 +65,6 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     }
 }
 
-/// Экран звонка в отдельном окне: он появляется поверх любых открытых листов и выше блокировки,
-/// на вызов отвечают без Face ID.
-@MainActor
-final class CallWindow {
-    private let model: AppModel
-    private var window: UIWindow?
-
-    init(_ model: AppModel) {
-        self.model = model
-        watch()
-    }
-
-    private func watch() {
-        withObservationTracking { _ = model.calls.current } onChange: { [weak self] in
-            Task { @MainActor in
-                self?.update()
-                self?.watch()
-            }
-        }
-    }
-
-    /// Вызывается и при появлении интерфейса: звонок мог поднять приложение в фоне, когда сцены ещё нет.
-    func update() {
-        let fade = UIAccessibility.isReduceMotionEnabled ? 0 : 0.22
-        guard let call = model.calls.current else {
-            guard let old = window else { return }
-            window = nil
-            UIView.animate(withDuration: fade) { old.alpha = 0 } completion: { _ in old.isHidden = true }
-            return
-        }
-        guard window == nil, let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else { return }
-        scene.windows.forEach { $0.endEditing(true) }
-        let new = UIWindow(windowScene: scene)
-        new.windowLevel = .normal + 1
-        new.overrideUserInterfaceStyle = .dark
-        let screen = UIHostingController(rootView: CallScreen(call: call).environment(model).environment(\.locale, .russian))
-        screen.view.backgroundColor = UIColor(Color.hex(0x17212B)) // без чёрной вспышки до первого кадра
-        new.rootViewController = screen
-        new.alpha = 0
-        new.makeKeyAndVisible()
-        UIView.animate(withDuration: fade) { new.alpha = 1 }
-        window = new
-    }
-}
-
 /// Приложение открыто и разблокировано: человек в сети.
 private struct PresenceReporter: ViewModifier {
     @Environment(AppModel.self) private var model

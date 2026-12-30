@@ -30,18 +30,13 @@ shoot() { # устройство, имя файла, тема, экран
   limit 40 xcrun simctl io "$1" screenshot "$out/$2.png" > /dev/null 2>&1 || say "нет снимка: $2"
 }
 
-limit 120 xcrun simctl install "$phone" $app; say "установлено: $?"
-xcrun simctl status_bar "$phone" override --time 9:41 || true
-(( MODE % 2 )) || for n in 1 2; do (while :; do :; done) & done # медленная машина зависает чаще
+[[ $MODE == 2 ]] && { xcrun simctl shutdown "$phone"; phone=$(xcrun simctl list devices available | grep -E "iPad (Pro|Air)" | head -1 | grep -oE "[0-9A-F-]{36}"); say "iPad $phone"; limit 420 xcrun simctl bootstatus "$phone" -b > $out/boot2.log 2>&1; }
 xctest=$(ls build/sim/Build/Products/*.xctestrun | head -1)
-end=$((SECONDS + 1200))
-n=0
-while (( SECONDS < end )); do
-  n=$((n + 1)); t=testLongChat; (( n > 4 )) && break
-  limit 900 xcodebuild test-without-building -xctestrun "$xctest" -destination "id=$phone" -only-testing:LaunchTests/LaunchTests/$t -resultBundlePath build/r$n.xcresult > $out/r$n.log 2>&1
-  say "ИТОГ $t: $?, запусков $(grep -c 'СВАЙПЫ ПРОШЛИ' $out/r$n.log)"; grep -E "error:|ЛИСТАЮ" $out/r$n.log
-  cp "$(xcrun simctl get_app_container "$phone" "$id" data)"/tmp/stall-*.txt $out/; find $out -name 'stall-*' -size 0 -delete
-  xcrun simctl terminate "$phone" "$id"
+for n in 1 2 3; do
+  limit 900 xcodebuild test-without-building -xctestrun "$xctest" -destination "id=$phone" -only-testing:LaunchTests/LaunchTests/testSmallCall -resultBundlePath build/r$n.xcresult > $out/r$n.log 2>&1
+  code=$?; say "ИТОГ testSmallCall: $code"; grep -E "error:" $out/r$n.log
   limit 60 xcrun xcresulttool export attachments --path build/r$n.xcresult --output-path $out/r$n > /dev/null 2>&1
+  [[ $code == 0 ]] && break
 done
+cp ~/Library/Logs/DiagnosticReports/Ryadom* $out/ 2>/dev/null
 exit 0

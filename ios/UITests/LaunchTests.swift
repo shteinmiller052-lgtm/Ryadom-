@@ -50,6 +50,46 @@ final class LaunchTests: XCTestCase {
         shoot(app, "после разрешений")
     }
 
+    /// Звонок сворачивается, под ним работает чат, нажатие возвращает на весь экран. При уходе из приложения видео остаётся в окне.
+    func testSmallCall() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-demo", "YES", "-screen", "frames"]
+        app.launch()
+        sleep(12)
+        shoot(app, "кадры")
+        app.launchArguments = ["-demo", "YES", "-screen", "videochat"]
+        app.launch()
+        let shrink = app.buttons["Свернуть звонок"], back = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Вернуться к звонку'")).firstMatch
+        XCTAssertTrue(shrink.waitForExistence(timeout: 90))
+        shoot(app, "видеозвонок")
+        shrink.tap()
+        XCTAssertTrue(back.waitForExistence(timeout: 30))
+        let field = app.descendants(matching: .any).matching(NSPredicate(format: "placeholderValue == %@", "Сообщение")).firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 30))
+        field.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 30), "Под свёрнутым звонком нельзя писать")
+        shoot(app, "звонок свёрнут")
+        back.press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.45)))
+        sleep(1)
+        XCTAssertLessThan(back.frame.midX, app.frame.midX, "Окно не перетащилось")
+        back.tap()
+        XCTAssertTrue(shrink.waitForExistence(timeout: 30), "Звонок не развернулся")
+        XCUIDevice.shared.press(.home)
+        sleep(5)
+        let screen = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        screen.name = "поверх других"
+        screen.lifetime = .keepAlways
+        add(screen)
+        app.activate()
+        XCTAssertTrue(shrink.waitForExistence(timeout: 30), "После возврата нет экрана звонка")
+        app.launchArguments = ["-demo", "YES", "-screen", "call"]
+        app.launch()
+        XCTAssertTrue(shrink.waitForExistence(timeout: 90))
+        shrink.tap()
+        XCTAssertTrue(back.waitForExistence(timeout: 30))
+        shoot(app, "обычный звонок свёрнут")
+    }
+
     /// Нажатия у края кнопок, а не по рисунку: раньше стекло реагировало, а кнопка нет.
     func testTapsNearEdges() {
         let app = XCUIApplication()

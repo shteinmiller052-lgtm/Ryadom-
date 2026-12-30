@@ -7,7 +7,7 @@ import WebRTC
 final class CallMedia: NSObject {
     enum State { case connected, disconnected, failed }
 
-    private static let factory: RTCPeerConnectionFactory = {
+    static let factory: RTCPeerConnectionFactory = {
         RTCInitializeSSL()
         return RTCPeerConnectionFactory(encoderFactory: RTCDefaultVideoEncoderFactory(), decoderFactory: RTCDefaultVideoDecoderFactory())
     }()
@@ -17,6 +17,7 @@ final class CallMedia: NSObject {
     /// Своя картинка. Дорожка есть в каждом звонке, поэтому камеру можно включить без нового согласования.
     let ownVideo: RTCVideoTrack
     private let capturer: RTCCameraVideoCapturer
+    var session: AVCaptureSession { capturer.captureSession }
     private(set) var isFront = true
     private var isCapturing = false
     var onCandidate: ((CallSignal.Candidate) -> Void)?
@@ -39,6 +40,12 @@ final class CallMedia: NSObject {
         ownVideo = Self.factory.videoTrack(with: source, trackId: "video")
         ownVideo.isEnabled = false
         super.init()
+        // С iOS 18 приложениям со звонками камера доступна и в окне поверх других приложений.
+        if session.isMultitaskingCameraAccessSupported {
+            session.beginConfiguration()
+            session.isMultitaskingCameraAccessEnabled = true
+            session.commitConfiguration()
+        }
         connection.delegate = self
         connection.add(microphone, streamIds: ["call"])
         if let sender = connection.add(ownVideo, streamIds: ["call"]) {

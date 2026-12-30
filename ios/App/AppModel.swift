@@ -1,3 +1,4 @@
+import AVFoundation
 import LocalAuthentication
 import Observation
 import RyadomCore
@@ -686,6 +687,11 @@ final class AppModel {
             return
         case "video": calls.startDemo(to: members[1], video: true)
         case "call": calls.startDemo(to: members[1])
+        case "videochat":
+            chatPath = ["!anna"]
+            try? AVAudioSession.sharedInstance().setCategory(.playAndRecord, mode: .videoChat)
+            try? AVAudioSession.sharedInstance().setActive(true)
+            calls.startDemo(to: members[1], video: true, demoVideo: DemoVideo.shared.track)
         case "welcome": stage = .welcome; return
         case "code":
             invite = InviteLink("https://chat.example.com/i#t=" + String(repeating: "a", count: 32))

@@ -66,13 +66,28 @@ struct CallScreen: View {
     let call: CallCenter.Call
     @State private var hidesControls = false
 
-    private var peerTrack: RTCVideoTrack? { call.isPeerCameraOn && call.connectedAt != nil ? call.peerVideo : nil }
+    private var peerTrack: RTCVideoTrack? { call.peerTrack }
     private var ownTrack: RTCVideoTrack? { call.isCameraOn ? call.ownVideo : nil }
     /// Пока собеседника не видно, своя картинка занимает весь экран.
     private var isOwnLarge: Bool { peerTrack == nil && ownTrack != nil && call.connectedAt == nil }
     private var hasLargeVideo: Bool { peerTrack != nil || isOwnLarge }
 
     var body: some View {
+        Group { if call.isSmall { CallPlate(call: call) } else { full } }
+            .animation(still ? nil : .smooth(duration: 0.22), value: call.statusText)
+            .animation(still ? nil : .smooth(duration: 0.22), value: hidesControls)
+            .onChange(of: call.hasVideo, initial: true) { _, isVideo in
+                // С видео телефон держат перед собой: экран не гаснет ни у уха, ни сам.
+                UIDevice.current.isProximityMonitoringEnabled = !isVideo
+                UIApplication.shared.isIdleTimerDisabled = isVideo
+            }
+            .onDisappear {
+                UIDevice.current.isProximityMonitoringEnabled = false
+                UIApplication.shared.isIdleTimerDisabled = false
+            }
+    }
+
+    private var full: some View {
         ZStack {
             background
             if let track = peerTrack { VideoView(track: track).ignoresSafeArea().accessibilityLabel("Видео собеседника") }
@@ -101,18 +116,19 @@ struct CallScreen: View {
             .padding(.horizontal, 16).padding(.vertical, hasLargeVideo ? 8 : 24)
             .opacity(isHidden ? 0 : 1).allowsHitTesting(!isHidden)
             if !isOwnLarge, let track = ownTrack { small(track) }
+            if !isHidden { shrink }
         }
-        .animation(still ? nil : .smooth(duration: 0.22), value: call.statusText)
-        .animation(still ? nil : .smooth(duration: 0.22), value: hidesControls)
-        .onChange(of: call.isCameraOn || call.isPeerCameraOn, initial: true) { _, isVideo in
-            // С видео телефон держат перед собой: экран не гаснет ни у уха, ни сам.
-            UIDevice.current.isProximityMonitoringEnabled = !isVideo
-            UIApplication.shared.isIdleTimerDisabled = isVideo
+    }
+
+    /// Сворачивает звонок, чтобы читать и писать в чатах, не прерывая разговора.
+    private var shrink: some View {
+        Button { call.isSmall = true } label: {
+            Image(systemName: "arrow.down.right.and.arrow.up.left").font(.system(size: 17, weight: .semibold)).foregroundStyle(.white)
+                .frame(width: 44, height: 44).background(.white.opacity(0.18), in: Circle()).contentShape(Circle())
         }
-        .onDisappear {
-            UIDevice.current.isProximityMonitoringEnabled = false
-            UIApplication.shared.isIdleTimerDisabled = false
-        }
+        .buttonStyle(PressButton()).accessibilityLabel("Свернуть звонок")
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .padding(.leading, 14).padding(.top, 8)
     }
 
     private var isHidden: Bool { hidesControls && peerTrack != nil }
@@ -183,7 +199,7 @@ struct CallScreen: View {
 }
 
 /// Картинка с камеры. Вертикальная заполняет экран, горизонтальная видна целиком.
-private struct VideoView: UIViewRepresentable {
+struct VideoView: UIViewRepresentable {
     let track: RTCVideoTrack
     var isMirrored = false
 
