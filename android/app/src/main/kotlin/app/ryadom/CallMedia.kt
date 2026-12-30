@@ -12,6 +12,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import org.webrtc.AudioSource
 import org.webrtc.AudioTrack
 import org.webrtc.Camera2Enumerator
 import org.webrtc.CameraVideoCapturer
@@ -30,9 +31,28 @@ import org.webrtc.RtpTransceiver
 import org.webrtc.SdpObserver
 import org.webrtc.SessionDescription
 import org.webrtc.SurfaceTextureHelper
+import org.webrtc.VideoSink
 import org.webrtc.VideoSource
 import org.webrtc.VideoTrack
 import org.webrtc.audio.JavaAudioDeviceModule
+
+/**
+ * Картинка одной камеры для экрана. Экран бывает закрыт, когда разговор заканчивается, и отпускает картинку позже, чем WebRTC
+ * освобождает свои потоки. Обращение к дорожке в этот момент роняет всё приложение, поэтому после [close] она не трогается.
+ */
+class CallPicture(private val track: VideoTrack, val egl: EglBase.Context) {
+    private val sinks = mutableSetOf<VideoSink>()
+    private var isClosed = false
+
+    @Synchronized fun show(on: VideoSink) { if (!isClosed && sinks.add(on)) track.addSink(on) }
+    @Synchronized fun hide(from: VideoSink) { if (!isClosed && sinks.remove(from)) track.removeSink(from) }
+    @Synchronized internal fun close() {
+        if (isClosed) return
+        isClosed = true
+        sinks.forEach(track::removeSink)
+        sinks.clear()
+    }
+}
 
 /**
  * Звук и видео одного разговора. WebRTC сам шифрует его DTLS-SRTP, а отпечаток ключа
@@ -47,10 +67,12 @@ class CallMedia(private val context: Context, servers: List<IceServer>, private 
     private val microphone: AudioTrack
     /** Общий для кодеков и экрана: картинка не копируется через память. */
     private val egl = EglBase.create()
-    val eglContext: EglBase.Context get() = egl.eglBaseContext
     private val source: VideoSource
-    /** Своя картинка. Дорожка есть в каждом звонке, поэтому камеру можно включить без нового согласования. */
-    val ownVideo: VideoTrack
+    private val sound: AudioSource
+    /** Дорожка есть в каждом звонке, поэтому камеру можно включить без нового согласования. */
+    private val ownVideo: VideoTrack
+    /** Своя картинка. */
+    val ownPicture: CallPicture
     private var camera: Camera? = null
     private val cameraLock = Mutex()
     @Volatile var isFront = true
@@ -76,10 +98,12 @@ class CallMedia(private val context: Context, servers: List<IceServer>, private 
             keyType = PeerConnection.KeyType.ECDSA
         }
         connection = checkNotNull(factory.createPeerConnection(config, Observer())) { "Не удалось подготовить звонок." }
-        microphone = factory.createAudioTrack("audio", factory.createAudioSource(MediaConstraints()))
+        sound = factory.createAudioSource(MediaConstraints())
+        microphone = factory.createAudioTrack("audio", sound)
         connection.addTrack(microphone, listOf("call"))
         source = factory.createVideoSource(false)
         ownVideo = factory.createVideoTrack("video", source)
+        ownPicture = CallPicture(ownVideo, egl.eglBaseContext)
         ownVideo.setEnabled(false)
         connection.addTrack(ownVideo, listOf("call")).run {
             // При плохой связи уменьшается картинка, а голос остаётся разборчивым.
@@ -87,11 +111,13 @@ class CallMedia(private val context: Context, servers: List<IceServer>, private 
         }
     }
 
-    private val videoLine get() = connection.transceivers.firstOrNull { it.mediaType == MediaStreamTrack.MediaType.MEDIA_TYPE_VIDEO }
+    /** Запрашивается один раз: каждый новый запрос освобождает прежние дорожки, и картинка собеседника застывает. */
+    private val videoLine by lazy { connection.transceivers.firstOrNull { it.mediaType == MediaStreamTrack.MediaType.MEDIA_TYPE_VIDEO } }
 
     /** Обе стороны умеют видео. Известно после обмена предложением и ответом. */
     val canVideo get() = !closed && videoLine?.currentDirection == RtpTransceiver.RtpTransceiverDirection.SEND_RECV
-    val peerVideo: VideoTrack? by lazy { videoLine?.receiver?.track() as? VideoTrack }
+    private val peer = lazy { (videoLine?.receiver?.track() as? VideoTrack)?.let { CallPicture(it, egl.eglBaseContext) } }
+    val peerPicture: CallPicture? by peer
 
     private inner class Camera(front: Boolean) : CameraVideoCapturer.CameraEventsHandler {
         private val cameras = Camera2Enumerator(context)
@@ -161,8 +187,13 @@ class CallMedia(private val context: Context, servers: List<IceServer>, private 
         // Освобождение ждёт потоки WebRTC, поэтому главный поток его не выполняет.
         Thread {
             runBlocking { cameraLock.withLock { camera?.stop(); camera = null } }
+            ownPicture.close()
+            if (peer.isInitialized()) peer.value?.close()
             connection.dispose()
+            ownVideo.dispose()
+            microphone.dispose()
             source.dispose()
+            sound.dispose()
             factory.dispose()
             egl.release()
         }.start()

@@ -26,8 +26,6 @@ import app.ryadom.matrix.MatrixError
 import app.ryadom.matrix.MatrixSession
 import app.ryadom.matrix.requireSame
 import java.util.UUID
-import org.webrtc.EglBase
-import org.webrtc.VideoTrack
 import kotlin.math.abs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -79,7 +77,7 @@ class CallCenter(private val model: AppModel) {
             internal set
         var isFront by mutableStateOf(true)
             internal set
-        /** Картинки двух камер и то, чем их рисовать. */
+        /** Картинки двух камер. */
         var pictures by mutableStateOf<Pictures?>(null)
             internal set
         /** Короткое пояснение на экране звонка. */
@@ -97,7 +95,7 @@ class CallCenter(private val model: AppModel) {
         }
     }
 
-    class Pictures(val own: VideoTrack, val peer: VideoTrack?, val egl: EglBase.Context)
+    class Pictures(val own: CallPicture, val peer: CallPicture?)
 
     var current by mutableStateOf<Call?>(null)
         private set
@@ -274,7 +272,7 @@ class CallCenter(private val model: AppModel) {
                 }
             },
             onCameraLost = { scope.launch { if (call.isCameraOn) { setCamera(false, call); call.hint = "Камера отключилась"; tellCamera(call) } } },
-        ).also { it.isMuted = call.isMuted; call.media = it; call.pictures = Pictures(it.ownVideo, null, it.eglContext) }
+        ).also { it.isMuted = call.isMuted; call.media = it; call.pictures = Pictures(it.ownPicture, null) }
     }
 
     /** Кандидаты копятся четверть секунды и уходят одним сообщением. */
@@ -507,7 +505,7 @@ class CallCenter(private val model: AppModel) {
     private suspend fun settleVideo(call: Call) {
         val media = call.media ?: return
         call.canVideo = media.canVideo
-        call.pictures = Pictures(media.ownVideo, media.peerVideo, media.eglContext)
+        call.pictures = Pictures(media.ownPicture, media.peerPicture)
         if (!call.canVideo && call.isCameraOn) {
             setCamera(false, call)
             call.hint = "У собеседника версия без видео"

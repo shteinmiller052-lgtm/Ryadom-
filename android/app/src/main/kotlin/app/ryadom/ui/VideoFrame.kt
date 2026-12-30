@@ -10,37 +10,34 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
+import app.ryadom.CallPicture
 import org.webrtc.EglBase
 import org.webrtc.EglRenderer
 import org.webrtc.GlRectDrawer
 import org.webrtc.VideoFrame
 import org.webrtc.VideoSink
-import org.webrtc.VideoTrack
 
 /** Картинка с камеры. Вертикальная заполняет место целиком, горизонтальная видна вся. */
 @Composable
-fun VideoPicture(track: VideoTrack, egl: EglBase.Context, isMirrored: Boolean, modifier: Modifier = Modifier, fills: Boolean = false) = key(track) {
+fun VideoPicture(picture: CallPicture, isMirrored: Boolean, modifier: Modifier = Modifier, fills: Boolean = false) = key(picture) {
     var ratio by remember { mutableFloatStateOf(0f) }
     Box(modifier, Alignment.Center) {
-        AndroidView({ VideoTexture(it, egl) { size -> ratio = size }.apply { show(track) } }, if (ratio > 1f && !fills) Modifier.aspectRatio(ratio) else Modifier.fillMaxSize(),
+        AndroidView({ VideoTexture(it, picture) { size -> ratio = size } }, if (ratio > 1f && !fills) Modifier.aspectRatio(ratio) else Modifier.fillMaxSize(),
             onRelease = VideoTexture::release) { it.setMirror(isMirrored) }
     }
 }
 
 /** В отличие от SurfaceView её можно скруглять, двигать и класть под другие элементы. */
-private class VideoTexture(context: Context, egl: EglBase.Context, private val onRatio: (Float) -> Unit) : TextureView(context), TextureView.SurfaceTextureListener, VideoSink {
-    private val renderer = EglRenderer("video").apply { init(egl, EglBase.CONFIG_PLAIN, GlRectDrawer()) }
-    private var track: VideoTrack? = null
+private class VideoTexture(context: Context, private val picture: CallPicture, private val onRatio: (Float) -> Unit) : TextureView(context), TextureView.SurfaceTextureListener, VideoSink {
+    private val renderer = EglRenderer("video").apply { init(picture.egl, EglBase.CONFIG_PLAIN, GlRectDrawer()) }
     @Volatile private var ratio = 0f
 
-    init { surfaceTextureListener = this; isOpaque = false }
+    init { surfaceTextureListener = this; isOpaque = false; picture.show(this) }
 
-    fun show(track: VideoTrack) { this.track = track; track.addSink(this) }
     fun setMirror(on: Boolean) = renderer.setMirror(on)
 
     fun release() {
-        runCatching { track?.removeSink(this) } // звонок мог закончиться раньше экрана
-        track = null
+        picture.hide(this)
         renderer.release()
     }
 

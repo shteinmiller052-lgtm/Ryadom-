@@ -166,7 +166,7 @@ class FamilyTest {
             private var taken = 0
             private val frames = java.util.concurrent.atomic.AtomicInteger()
             /** Кадры с камеры собеседника, которые дошли сюда. */
-            fun watch() = checkNotNull(media.peerVideo).addSink { frames.incrementAndGet() }
+            fun watch() = checkNotNull(media.peerPicture).show { frames.incrementAndGet() }
             // Занятый эмулятор рисует два-три кадра в секунду, поэтому ждём кадры, а не скорость.
             fun hasNewFrames(): Boolean { val before = frames.get(); Thread.sleep(3000); return frames.get() > before + 3 }
             suspend fun say(body: CallSignal.Body) = matrix.send(CallSignal(call, matrix.deviceId, body), peer, null)
@@ -442,6 +442,15 @@ class FamilyTest {
         label("Видео собеседника")
         Thread.sleep(3000)
         shot("video-call")
+        // Сеть у мамы сменилась: связь согласуется заново, а картинка на экране идёт дальше
+        val seen = java.util.concurrent.atomic.AtomicInteger()
+        checkNotNull(model.calls.current?.pictures?.peer).show { seen.incrementAndGet() }
+        waitFor("кадры мамы идут") { seen.get() > 0 }
+        val answers = mama.signals.count { it.callId == incoming.call && it.body is CallSignal.Body.Answer }
+        runBlocking { incoming.say(CallSignal.Body.Offer(incoming.media.makeOffer(restart = true), video = true, restart = true)) }
+        waitFor("новый ответ пришёл") { mama.signals.count { it.callId == incoming.call && it.body is CallSignal.Body.Answer } > answers }
+        runBlocking { incoming.media.acceptAnswer((mama.signals.last { it.callId == incoming.call && it.body is CallSignal.Body.Answer }.body as CallSignal.Body.Answer).sdp) }
+        waitFor("картинка мамы не застыла") { incoming.takeCandidates(); val before = seen.get(); Thread.sleep(3000); seen.get() > before + 3 }
         runBlocking { incoming.media.setCamera(false); incoming.say(CallSignal.Body.Camera(false)) }
         press { label("Завершить звонок") }
         waitFor("отбой дошёл") { mama.has(incoming.call, CallSignal.Body.Hangup::class.java) }
@@ -463,9 +472,18 @@ class FamilyTest {
         waitFor("исходящий соединён") { outgoing.takeCandidates(); outgoing.state == CallMedia.State.Connected && model.calls.current?.phase == CallMachine.Phase.Active }
         outgoing.watch()
         waitFor("мама видит звонящего") { outgoing.hasNewFrames() }
+        // Экран погас, и разговор закончился без него: на этом падала версия 23
+        device.sleep()
+        waitFor("камера стоит при погасшем экране") { mama.signals.lastOrNull { it.callId == offer.callId && it.body is CallSignal.Body.Camera }?.body == CallSignal.Body.Camera(false) }
         runBlocking { outgoing.say(CallSignal.Body.Hangup); mama.gate.endCall(offer.callId) }
         outgoing.media.close()
         waitFor("отбой собеседника принят") { model.calls.current == null }
+        Thread.sleep(3000) // WebRTC успевает освободить потоки
+        device.wakeUp()
+        shell("wm dismiss-keyguard")
+        Thread.sleep(3000)
+        app.startActivity(Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        label("Видеозвонок")
 
         // Пропущенный
         device.pressHome()

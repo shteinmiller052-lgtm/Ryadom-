@@ -130,8 +130,8 @@ fun CallScreen(call: CallCenter.Call, calls: CallCenter, onShrink: () -> Unit = 
             Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = if (canBlur) .5f else .75f)))
         }
         if (pictures != null) {
-            if (peerPicture != null) VideoPicture(peerPicture, pictures.egl, isMirrored = false, Modifier.fillMaxSize().semantics { contentDescription = "Видео собеседника" })
-            else if (isOwnLarge) VideoPicture(pictures.own, pictures.egl, call.isFront, Modifier.fillMaxSize().semantics { contentDescription = "Ваша камера" })
+            if (peerPicture != null) VideoPicture(peerPicture, isMirrored = false, Modifier.fillMaxSize().semantics { contentDescription = "Видео собеседника" })
+            else if (isOwnLarge) VideoPicture(pictures.own, call.isFront, Modifier.fillMaxSize().semantics { contentDescription = "Ваша камера" })
         }
     }
     // Подложка держит белый текст читаемым на светлой картинке.
@@ -185,8 +185,8 @@ fun SmallCall(call: CallCenter.Call) = Box(Modifier.fillMaxSize().background(Nig
     val pictures = call.pictures
     val peer = pictures?.peer.takeIf { call.isPeerCameraOn && call.connectedAt != null }
     when {
-        peer != null -> VideoPicture(peer, pictures!!.egl, isMirrored = false, Modifier.fillMaxSize(), fills = true)
-        pictures != null && call.isCameraOn && call.connectedAt == null -> VideoPicture(pictures.own, pictures.egl, call.isFront, Modifier.fillMaxSize(), fills = true)
+        peer != null -> VideoPicture(peer, isMirrored = false, Modifier.fillMaxSize(), fills = true)
+        pictures != null && call.isCameraOn && call.connectedAt == null -> VideoPicture(pictures.own, call.isFront, Modifier.fillMaxSize(), fills = true)
         else -> Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Avatar(call.name, call.peer, 56.dp)
             Text(call.name, Modifier.padding(horizontal = 6.dp), color = Color.White, fontSize = 13.sp, lineHeight = 17.sp, textAlign = TextAlign.Center, maxLines = 2)
@@ -228,7 +228,7 @@ private fun BoxScope.OwnPicture(call: CallCenter.Call, pictures: CallCenter.Pict
         Box(Modifier.align(Alignment.TopEnd).offset { IntOffset(shift.x.roundToInt(), (top.toPx() + shift.y).roundToInt()) }.size(108.dp, 152.dp).shadow(12.dp, PanelShape).clip(PanelShape).background(Color.Black)
             .pointerInput(room) { detectDragGestures { change, by -> change.consume(); shift = Offset((shift.x + by.x).coerceIn(-(room.width - size.width).coerceAtLeast(0f), 0f), (shift.y + by.y).coerceIn(0f, (room.height - size.height - 96.dp.toPx()).coerceAtLeast(0f))) } }
             .clickable(onClickLabel = "Переключить камеру", role = Role.Button, onClick = onFlip).semantics { contentDescription = "Ваша камера" }) {
-            VideoPicture(pictures.own, pictures.egl, call.isFront, Modifier.fillMaxSize(), fills = true)
+            VideoPicture(pictures.own, call.isFront, Modifier.fillMaxSize(), fills = true)
             Icon(Glyphs.Flip, null, Modifier.align(Alignment.BottomEnd).padding(7.dp).size(30.dp).background(Color.Black.copy(alpha = .5f), CircleShape).padding(6.dp), tint = Color.White)
         }
     }
