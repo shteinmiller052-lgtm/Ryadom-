@@ -47,8 +47,7 @@ run() { # метод, приставка к снимкам, адрес обно�
 }
 "$adb" logcat -c
 "$adb" logcat -b crash -b main > "$work/live.txt" &
-run trustsRealCertificates 0-
-[[ $failed = 1 ]] || run joinChatAndCall 1-
+run joinChatAndCall 1-
 [[ $failed = 1 ]] || run opensAfterRestart 2-
 if [[ $failed = 0 ]]; then
   # Три сбоя подряд сразу после запуска: вместо переписки должен открыться отчёт.
@@ -64,6 +63,8 @@ if [[ $failed = 0 ]]; then
   "$adb" shell dumpsys package app.ryadom | grep -m1 versionCode | tee "$work/version"
   if grep -q 'versionCode=2 ' "$work/version"; then failed=0; run opensAfterRestart 4-; else failed=1; fi
 fi
+# В конце: дорога до настоящего сервера иногда рвётся, и это не должно мешать остальным проверкам.
+run trustsRealCertificates 0-
 "$adb" logcat -d -b crash -b main > "$shots/logcat.txt"
 grep -E ' [EWF] (Ryadom|AndroidRuntime|DEBUG|matrix|rustls)' "$shots/logcat.txt" | tail -60 || true
 for f in $("$adb" shell 'ls /data/local/tmp/ryadom-*.png'); do "$adb" pull -q "${f%$'\r'}" "$shots/" || true; done
